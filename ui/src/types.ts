@@ -11,6 +11,7 @@ export interface Adapter {
 }
 export interface Settings {
   theme: "light" | "dark" | "pure_dark" | "system" | "custom";
+  last_mode?: "coding" | "study" | null;
   custom_theme: string;
   permission_mode: "ask_all" | "ask_writes" | "full_access";
   max_iterations: number;
@@ -20,6 +21,8 @@ export interface Settings {
   hotkey: string;
   /** Phase 3Q-2b: remembered width of the Files explorer split (CSS px). */
   explorer_width?: number;
+  /** Terminal docking: remembered height of the bottom drawer (CSS px). */
+  terminal_height?: number;
   workspaces: WorkspaceEntry[];
   active_workspace_id?: string | null;
   providers: { web: WebProfile[]; ollama?: LocalCfg | null; lmstudio?: LocalCfg | null };

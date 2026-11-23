@@ -1,19 +1,27 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { getState, resetTask, setState, toast, useStore } from "../store";
+import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { getState, refreshTasks, resetTask, setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
+import { ConfirmDialog } from "./ui";
 import type { ContextPreview } from "../contextPreview";
 import { ContextPicker } from "./ContextPicker";
 import { extractAttachmentText, validateAttachment, type AttachmentFile } from "../attachments";
 import { isAgentRunning } from "../agentState";
 import type { DocRec } from "../editorTabs";
 import { docDir, docDirty, docName } from "../editorTabs";
+import { workspaceName } from "../shell";
+import { addWorkspace } from "./Sidebar";
+import type { Skill } from "../skills";
+import {
+  MAX_TASK_SKILLS, filterSkills, mergeSkillSelection, removeSlashToken, skillKey, slashTokenAt,
+} from "../composerSkills";
 import {
   MAX_EDITOR_CONTEXT_ITEMS, addEditorContext, buildEditorContext, contextsForWorkspace,
   editorContextDetail, formatEditorContext, removeEditorContext,
 } from "../editorContext";
 
 type LocalAttachment = { id: string; file: File; status: string; promptText: string };
+type SlashState = { start: number; end: number; query: string };
 
 const MODE_LABEL: Record<string, string> = {
   ask_all: "Ask every time",
@@ -28,12 +36,43 @@ const PROMPTS: Record<string, string> = {
   "Music brief": "Help me draft a creative music brief for this project, including mood, genre, tempo, and instrumentation.",
 };
 
+// The welcome cards that used to sit on the homepage were removed for a calmer
+// first screen; their prompts live here so nothing became unreachable. Every
+// entry writes real text into the composer — no placeholder actions.
+const STARTER_GROUPS: { head: string; items: { label: string; text: string; icon: IconName }[] }[] = [
+  {
+    head: "Start here",
+    items: [
+      { label: "Review this project", icon: "layers", text: "Review this workspace, summarize the project, and suggest a short prioritized task list." },
+      { label: "Explain this codebase", icon: "code", text: "Explain the main files and architecture in this workspace in clear, beginner-friendly language." },
+      { label: "Plan next steps", icon: "arrow-up-right", text: "Inspect this workspace and identify the three most useful next engineering tasks, with reasons." },
+    ],
+  },
+  {
+    head: "Briefs and search",
+    items: [
+      { label: "Project review brief", icon: "layers", text: PROMPTS["Project review"] },
+      { label: "Image brief", icon: "spark", text: PROMPTS["Image brief"] },
+      { label: "Search project", icon: "search", text: PROMPTS["Search project"] },
+      { label: "Music brief", icon: "spark", text: PROMPTS["Music brief"] },
+    ],
+  },
+];
+
+/** Rows the capsule grows to before it scrolls internally. */
+const MAX_FIELD_ROWS = 8;
+
 export function Composer() {
   const s = useStore();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [menu, setMenu] = useState<null | "provider" | "mode" | "editor">(null);
-  const [skills, setSkills] = useState<any[]>([]);
+  const [menu, setMenu] = useState<null | "provider" | "mode" | "editor" | "project" | "ideas">(null);
+  const [skills, setSkills] = useState<Skill[]>([]);
+  const [skillsError, setSkillsError] = useState<string | null>(null);
+  // Persistent selection (Skills popover). Survives sends and workspace reloads.
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
+  // Prompt-only selection (3S-3 "/" picker); cleared after an accepted send.
+  const [promptSkills, setPromptSkills] = useState<string[]>([]);
+  const [slash, setSlash] = useState<(SlashState & { index: number }) | null>(null);
   const [skillBudget, setSkillBudget] = useState(8192);
   // Step 3: project context. `contextToggle` is null until the user decides,
   // so the saved settings value is the default without overriding a choice.
@@ -57,6 +96,38 @@ export function Composer() {
   const previewExclude = Array.from(new Set([...contextExclude, ...editorContexts.map((item) => item.path)]));
   const hasText = !!s.composerText.trim() || editorContexts.length > 0 ||
     attachments.some((attachment) => attachment.status.startsWith("Ready"));
+  const projectName = workspaceName(s.activeWorkspacePath);
+  // The outgoing selection is the ordered union of both, so the label and cap
+  // always describe what would actually be sent.
+  const selection = mergeSkillSelection(selectedSkills, promptSkills);
+  // One count for the outgoing union: a chip for a skill that is also checked
+  // must not read as two selections.
+  const skillsLabel = selection.length ? `Skills · ${selection.length}` : "Skills · none";
+  const skillName = (key: string) => skills.find((skill) => skillKey(skill) === key)?.name ?? key;
+
+  // Dialog-backed replacement for window.confirm: suspends the caller until
+  // the user answers, then resumes with true (confirm) or false (cancel).
+  const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string } | null>(null);
+  const ask = (title: string, message: string): Promise<boolean> =>
+    new Promise((resolve) => setConfirm({ resolve, title, message }));
+
+  // Auto-grow: one row at rest, up to MAX_FIELD_ROWS rows, then internal scroll.
+  // Row height comes from the resolved style so the cap survives a theme or
+  // zoom change; a zero-height box (jsdom) is left alone.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const style = window.getComputedStyle(el);
+    const lineHeight = parseFloat(style.lineHeight) || 20;
+    const verticalPadding = (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0);
+    const max = Math.round(lineHeight * MAX_FIELD_ROWS + verticalPadding);
+    const content = el.scrollHeight - verticalPadding;
+    if (!Number.isFinite(content) || content <= 0) { el.style.height = ""; el.style.overflowY = ""; return; }
+    const next = Math.min(Math.round(content + verticalPadding), max);
+    el.style.height = `${next}px`;
+    el.style.overflowY = content > max ? "auto" : "hidden";
+  }, [s.composerText]);
 
   const addAttachments = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -93,7 +164,55 @@ export function Composer() {
   };
   const removeAttachment = (id: string) => setAttachments((current) => current.filter((attachment) => attachment.id !== id));
 
-  useEffect(() => { void cmd.skillsList().then(setSkills).catch(() => setSkills([])); }, []);
+  // 3S-3: the library is no longer read once on mount. A workspace switch can
+  // change the visible workspace skills, and Settings/Marketplace writes bump
+  // `skillsRevision`. A failed read is surfaced as a retryable error instead of
+  // masquerading as an empty library.
+  const reloadSkills = useCallback(async () => {
+    try {
+      const next = await cmd.skillsList();
+      setSkills(Array.isArray(next) ? next : []);
+      setSkillsError(null);
+    } catch (error) {
+      setSkillsError(String(error));
+    }
+  }, []);
+  useEffect(() => {
+    void reloadSkills();
+  }, [reloadSkills, s.activeWorkspacePath, s.skillsRevision]);
+
+  // A refreshed list can no longer offer workspace skills from the folder that
+  // was just closed. Drop only those stale workspace checkboxes; app-level and
+  // still-valid workspace choices are kept, and prompt chips are untouched.
+  useEffect(() => {
+    const available = new Set(skills.map(skillKey));
+    setSelectedSkills((current) => {
+      const next = current.filter((key) => !key.startsWith("workspace:") || available.has(key));
+      return next.length === current.length ? current : next;
+    });
+  }, [skills]);
+
+  // A different prompt belongs to a different workspace: prompt-only chips are
+  // cleared on a workspace change. Persistent checkboxes are pruned above.
+  useEffect(() => {
+    setPromptSkills([]);
+    setSlash(null);
+  }, [s.activeWorkspacePath]);
+
+  const slashOptions = useMemo(
+    () => (slash ? filterSkills(skills, slash.query) : []),
+    [slash?.query, skills],
+  );
+  const slashOpen = !!slash;
+  useEffect(() => {
+    if (!slashOpen) return;
+    const onPointerDown = (event: Event) => {
+      if ((event.target as Element | null)?.closest?.(".slash-skill-picker")) return;
+      setSlash(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [slashOpen]);
 
   const contextEnabled = contextToggle ?? s.settings?.context?.enabled ?? true;
   // Preview is advisory and debounced: the backend re-runs the same selection
@@ -138,6 +257,145 @@ export function Composer() {
     setState((current) => ({ editorContexts: removeEditorContext(current.editorContexts ?? [], key) }));
   };
 
+  const pickProject = async (id: string) => {
+    setMenu(null);
+    const workspace = s.workspaces.find((entry) => entry.id === id);
+    if (!workspace || workspace.id === s.activeWorkspace) return;
+    try {
+      await cmd.workspaceUse(workspace.id);
+      // Same state transition the rail's project list performs; App clears the
+      // editor context and task view when the workspace actually changes.
+      setState({ activeWorkspace: workspace.id, activeWorkspacePath: workspace.path, view: "chat" });
+      toast("info", `Workspace: ${workspace.name}`);
+    } catch (e) { toast("error", String(e)); }
+  };
+
+  const useStarter = (text: string) => {
+    setState({ composerText: text });
+    setMenu(null);
+    ref.current?.focus();
+  };
+
+  // Composer menus (3Q-4A): Escape closes and returns focus to the trigger,
+  // ArrowUp/ArrowDown/Home/End move through the items, and a pointer press
+  // anywhere outside the anchors dismisses. Before this the only way to close a
+  // menu was to click its trigger again, which left keyboard users stuck.
+  useEffect(() => {
+    if (!menu) return;
+    const onPointerDown = (event: Event) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.(".composer-menu-anchor")) return;
+      setMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [menu]);
+
+  const closeMenuAndRefocus = () => {
+    const trigger = document.querySelector<HTMLElement>(".composer-menu-anchor button[aria-expanded='true']");
+    const target = trigger?.closest(".composer-menu-anchor")?.querySelector<HTMLElement>("button") ?? trigger;
+    setMenu(null);
+    queueMicrotask(() => target?.focus());
+  };
+
+  const onMenuKeyDown = (event: KeyboardEvent) => {
+    if (!menu) return;
+    const root = event.currentTarget as HTMLElement | null;
+    const open = root?.querySelector<HTMLElement>('.composer-menu-anchor [role="menu"]');
+    if (!open) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      // Stop here so an enclosing surface does not also react to Escape.
+      event.stopPropagation();
+      const trigger = open.closest(".composer-menu-anchor")?.querySelector<HTMLElement>("button");
+      setMenu(null);
+      queueMicrotask(() => trigger?.focus());
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
+    const items = Array.from(open.querySelectorAll<HTMLElement>('[role="menuitem"]:not([disabled])'));
+    if (items.length === 0) return;
+    event.preventDefault();
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    let next;
+    if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = items.length - 1;
+    else if (event.key === "ArrowDown") next = index < 0 ? 0 : (index + 1) % items.length;
+    else next = index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length;
+    items[next].focus();
+  };
+
+  // Pick a skill for THIS message. The token is removed from the draft so the
+  // skill name never becomes prompt text, and the chip does not touch the
+  // persistent checkbox selection.
+  const addPromptSkill = (skill: Skill) => {
+    const key = skillKey(skill);
+    const union = mergeSkillSelection(selectedSkills, promptSkills);
+    if (!union.includes(key) && union.length >= MAX_TASK_SKILLS) {
+      toast("warn", `Select at most ${MAX_TASK_SKILLS} skills per task. Remove one first.`);
+      return;
+    }
+    if (!promptSkills.includes(key)) setPromptSkills((current) => [...current, key]);
+    const token = slash;
+    if (token) {
+      const removed = removeSlashToken(getState().composerText, token);
+      setState({ composerText: removed.text });
+      // Restore focus and put the caret where the token was.
+      setTimeout(() => {
+        const el = ref.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(removed.caret, removed.caret);
+      }, 0);
+    }
+    setSlash(null);
+  };
+
+  const onComposerInput = (event: any) => {
+    const value = String(event.currentTarget.value ?? "");
+    const caret = typeof event.currentTarget.selectionStart === "number"
+      ? event.currentTarget.selectionStart
+      : value.length;
+    setState({ composerText: value });
+    const token = slashTokenAt(value, caret);
+    if (token) {
+      if (!slash) void reloadSkills();
+      setSlash({ ...token, index: 0 });
+    } else if (slash) {
+      setSlash(null);
+    }
+  };
+
+  const onComposerKeyDown = (event: KeyboardEvent) => {
+    if (slash) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setSlash(null);
+        return;
+      }
+      if (slashOptions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        const index = (slash.index + step + slashOptions.length) % slashOptions.length;
+        setSlash({ ...slash, index });
+        return;
+      }
+      if (slashOptions.length && (event.key === "Enter" || event.key === "Tab")) {
+        event.preventDefault();
+        addPromptSkill(slashOptions[Math.min(slash.index, slashOptions.length - 1)]);
+        return;
+      }
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        setSlash(null);
+        void send();
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
+  };
+
   const send = async () => {
     const current = getState();
     const currentText = current.composerText.trim();
@@ -145,6 +403,13 @@ export function Composer() {
     const selectedEditorContexts = contextsForWorkspace(current.editorContexts ?? [], current.activeWorkspacePath);
     const text = currentText;
     if (!text && selectedAttachments.length === 0 && selectedEditorContexts.length === 0) return;
+    // Capture the exact outgoing selection once: the label, prompt and both
+    // task commands must agree, and a later state change cannot alter it.
+    const outgoingSkills = mergeSkillSelection(selectedSkills, promptSkills);
+    if (outgoingSkills.length > MAX_TASK_SKILLS) {
+      toast("error", `Select at most ${MAX_TASK_SKILLS} skills per task. Remove ${outgoingSkills.length - MAX_TASK_SKILLS} first.`);
+      return;
+    }
     const editorBlock = formatEditorContext(selectedEditorContexts);
     const message = [text, editorBlock, ...selectedAttachments.map((attachment) => attachment.promptText)].filter(Boolean).join("\n\n");
     // Capture before resetTask(): a failed start must restore the same
@@ -159,16 +424,17 @@ export function Composer() {
       toast("warn", "Choose a project folder with the + button before sending a task.");
       return;
     }
-    if (selectedSkills.length && current.providerSelected.startsWith("web:") &&
-        !window.confirm("Selected SKILL.md contents will be included in the first task message sent to the selected web AI provider. Continue?")) return;
+    if (outgoingSkills.length && current.providerSelected.startsWith("web:") &&
+        !(await ask("Send with skills?", "Selected SKILL.md contents will be included in the first task message sent to the selected web AI provider. Continue?"))) return;
     if (selectedAttachments.length && current.providerSelected.startsWith("web:") &&
-        !window.confirm("Extracted document text and image filenames/status notes will be sent to the selected web provider as part of your prompt. Original files stay local; image pixels are not uploaded. Continue?")) return;
+        !(await ask("Send attachments?", "Extracted document text and image filenames/status notes will be sent to the selected web provider as part of your prompt. Original files stay local; image pixels are not uploaded. Continue?"))) return;
     if (selectedEditorContexts.length && current.providerSelected.startsWith("web:") &&
-        !window.confirm("The shared editor context (including any unsaved changes) will be sent to the selected web provider as part of your prompt. Original files stay local. Continue?")) return;
+        !(await ask("Send editor context?", "The shared editor context (including any unsaved changes) will be sent to the selected web provider as part of your prompt. Original files stay local. Continue?"))) return;
     const currentBusy = current.taskStartPending || isAgentRunning(current.agentState);
     const sourceTaskId = current.openTask?.id ?? (!currentBusy ? current.taskId : null);
     if (!sourceTaskId) resetTask();
-    setState({ activeTaskSkills: selectedSkills.map((key) => skills.find((skill) => `${skill.location}:${skill.id}` === key)?.name ?? key) });
+    // Reflect what was actually submitted, not the checkbox state afterwards.
+    setState({ activeTaskSkills: outgoingSkills.map(skillName) });
     // Preserve the prompt while the backend starts. A failed start must not eat user input.
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const context = {
@@ -178,8 +444,8 @@ export function Composer() {
     setState({ composerText: message, taskStartPending: true, taskStartRequestId: requestId });
     try {
       const taskId = sourceTaskId
-        ? await cmd.taskContinue(sourceTaskId, current.providerSelected, message, requestId, context)
-        : await cmd.taskStart(message, current.providerSelected, requestId, selectedSkills, skillBudget, context);
+        ? await cmd.taskContinue(sourceTaskId, current.providerSelected, message, requestId, context, outgoingSkills, skillBudget)
+        : await cmd.taskStart(message, current.providerSelected, requestId, outgoingSkills, skillBudget, context);
       setState((s2) => ({
         taskId,
         openTask: null,
@@ -193,11 +459,17 @@ export function Composer() {
         agentState: s2.agentState === "idle" ? "waiting_for_ai" : s2.agentState,
         taskStartedAt: s2.taskStartedAt ?? Date.now(),
       }));
+      // The backend created the task record before returning the id, so the
+      // sidebar can show this chat without a restart.
+      void refreshTasks();
       // The next task starts with a clean veto list; the toggle keeps the user's
       // preference. The transcript entry is the authoritative included list.
       setContextExclude([]);
       setContextPreview(null);
       setAttachments([]);
+      // Prompt-only chips are consumed by the accepted send; checkboxes stay.
+      setPromptSkills([]);
+      setSlash(null);
     } catch (e) {
       // Restore the USER'S text and attachments. The formatted block is
       // regenerated from the retained items on the next send, so the textarea
@@ -217,29 +489,137 @@ export function Composer() {
   const label = providerLabel(s);
 
   return (
-    <footer class="composer">
+    <>
+    <footer class="composer" onKeyDown={onMenuKeyDown}>
       <div class="composer-box">
-        <div class="composer-meta">
-          <div class="composer-meta-group">
-            <span class="composer-sparkle"><Icon name="spark" size={14} /></span>
-            <span>{s.activeWorkspacePath ? "Private workspace · ready when you are" : "Add a project folder to get started"}</span>
-            <div class="composer-menu-anchor">
-              <button class="micro-action" title="Change permission mode" onClick={() => setMenu(menu === "mode" ? null : "mode")}>
-                {s.settings ? MODE_LABEL[s.settings.permission_mode] : "Ask every time"} <Icon name="chevron" class="select-chevron" size={13} />
-              </button>
-              {menu === "mode" ? <ModeMenu onPick={async (mode) => { setMenu(null); await applyMode(mode); }} /> : null}
-            </div>
-          </div>
+        <div class="capsule-head">
           <div class="composer-menu-anchor">
-            <button class="composer-provider" onClick={async () => { setMenu(menu === "provider" ? null : "provider"); await loadProviderMenu(); }}>
-              <Icon name="settings" size={13} /> Powered by {label} <Icon name="chevron" class="select-chevron" size={13} />
+            <button
+              class="capsule-project"
+              title={s.activeWorkspacePath ?? "Choose a project folder"}
+              aria-haspopup="menu"
+              aria-expanded={menu === "project"}
+              onClick={() => setMenu(menu === "project" ? null : "project")}
+            >
+              <Icon name="folder" size={13} />
+              <span class="capsule-project-name">{projectName ?? "Choose project"}</span>
+              <Icon name="chevron" class="select-chevron" size={12} />
             </button>
-            {menu === "provider" ? <ProviderMenu onPick={(provider) => { setMenu(null); setState({ providerSelected: provider }); }} /> : null}
+            {menu === "project" ? (
+              <div class="menu capsule-menu capsule-menu-down" role="menu" aria-label="Project">
+                <div class="menu-head">Project</div>
+                {s.workspaces.length === 0 ? <div class="menu-note">No project folder yet.</div> : null}
+                {s.workspaces.map((w) => (
+                  <button
+                    key={w.id}
+                    role="menuitem"
+                    class={w.id === s.activeWorkspace ? "menu-checked" : undefined}
+                    title={w.path}
+                    onClick={() => void pickProject(w.id)}
+                  >
+                    <span class="menu-item-name">{w.name}</span>
+                    {w.id === s.activeWorkspace ? <Icon name="check" size={13} /> : null}
+                  </button>
+                ))}
+                <button role="menuitem" class="menu-cta" onClick={() => { setMenu(null); void addWorkspace(); }}>
+                  <Icon name="add" size={14} /> Add project folder…
+                </button>
+              </div>
+            ) : null}
           </div>
+          <span class="capsule-status" title={s.activeWorkspacePath ?? undefined}>
+            {s.activeWorkspacePath ? "Private workspace · ready" : "Add a project folder to get started"}
+          </span>
+          <span class="capsule-grow" />
+          <details class="task-skills-picker capsule-details" data-skills-picker>
+            <summary title={skillsLabel}>{skillsLabel}</summary>
+            <div class="task-skills-panel">
+              <p class="dim">Only selected skills are included in this task. Their text is untrusted guidance and cannot change permissions or approvals.</p>
+              {skills.filter((skill) => skill.enabled).map((skill) => {
+                const key = skillKey(skill);
+                return <label key={key}><input type="checkbox" checked={selectedSkills.includes(key)} onChange={(e: any) => { const checked = e.currentTarget.checked; setSelectedSkills((current) => checked ? [...current, key] : current.filter((id) => id !== key)); }} /> {skill.name} <small>{skill.location}</small></label>;
+              })}
+              {skillsError
+                ? <span class="dim">Could not load skills — <button class="ghost inline-link" onClick={() => void reloadSkills()}>retry</button></span>
+                : !skills.some((skill) => skill.enabled) ? <span class="dim">No enabled skills. Install or enable them in Marketplace.</span> : null}
+              <label class="task-skill-budget">Skill token budget (estimated)<input type="number" min="64" max="12000" step="256" value={skillBudget} onInput={(e: any) => setSkillBudget(Math.max(64, Math.min(12000, Number(e.currentTarget.value) || 64)))} /></label>
+            </div>
+          </details>
+          <ContextPicker
+            enabled={contextEnabled}
+            preview={contextPreview}
+            scanning={contextScanning}
+            excluded={contextExclude}
+            workspaceReady={!!s.activeWorkspacePath}
+            budgets={s.settings?.context ?? null}
+            onToggle={(next) => setContextToggle(next)}
+            onExclude={(path, include) => setContextExclude((current) => include ? current.filter((p) => p !== path) : [...current, path])}
+          />
         </div>
-        <div class="composer-input-row">
+        {slash ? (
+          <div class="slash-skill-picker" role="listbox" aria-label="Skills for this message">
+            {slashOptions.map((skill, index) => (
+              <button
+                key={skillKey(skill)}
+                role="option"
+                aria-selected={index === slash.index}
+                class={index === slash.index ? "slash-skill-active" : undefined}
+                data-skill-key={skillKey(skill)}
+                onMouseDown={(event: MouseEvent) => event.preventDefault()}
+                onClick={() => addPromptSkill(skill)}
+              >
+                <span class="slash-skill-name">{skill.name}</span>
+                <small>{skill.location}{skill.description ? ` · ${skill.description.slice(0, 80)}` : ""}</small>
+              </button>
+            ))}
+            {skillsError
+              ? <div class="slash-skill-note">Could not load skills — <button class="ghost inline-link" onClick={() => void reloadSkills()}>retry</button></div>
+              : slashOptions.length === 0
+                ? <div class="slash-skill-note">{skills.some((skill) => skill.enabled) ? "No matching skill." : "No enabled skills. Enable one in Settings first."}</div>
+                : null}
+            <div class="slash-skill-note">Adds a skill to this message only. The Skills checkbox selection is unchanged.</div>
+          </div>
+        ) : null}
+        {promptSkills.length ? (
+          <div class="prompt-skill-chips" aria-label="Skills for this message">
+            {promptSkills.map((key) => (
+              <span class="prompt-skill-chip" key={key} data-prompt-skill={key}>
+                <Icon name="spark" size={11} />
+                <span>{skillName(key)}</span>
+                <button
+                  class="ghost"
+                  aria-label={`Remove skill ${skillName(key)} from this message`}
+                  onClick={() => setPromptSkills((current) => current.filter((item) => item !== key))}
+                >×</button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+        <div class="capsule-field">
+          <textarea
+            ref={ref}
+            rows={1}
+            value={s.composerText}
+            placeholder={continuationLabel ? `Continue ${continuationLabel}…` : "Ask Neelima anything…"}
+            aria-label="Message Neelima"
+            disabled={readOnly}
+            onInput={onComposerInput}
+            onKeyDown={onComposerKeyDown}
+          />
+        </div>
+        {editorContexts.length || attachments.length ? <div class="attachment-list" aria-label="Attached context">
+          {editorContexts.map((item) => <div class="attachment-item editor-context-item" key={item.key} data-editor-context={item.key}>
+            <span class="attachment-file" title={item.path}>{item.path}</span><small>{editorContextDetail(item)}</small>
+            <button class="ghost" aria-label={`Remove editor context ${item.path}`} onClick={() => removeEditorAttachment(item.key)}>Remove</button>
+          </div>)}
+          {attachments.map((attachment) => <div class="attachment-item" key={attachment.id}>
+            <span class="attachment-file" title={attachment.file.name}>{attachment.file.name}</span><small>{attachment.status}</small>
+            <button class="ghost" aria-label={`Remove ${attachment.file.name}`} onClick={() => removeAttachment(attachment.id)}>Remove</button>
+          </div>)}
+        </div> : null}
+        <div class="composer-input-row capsule-bar">
           <button class="composer-plus" title="Attach local files" aria-label="Attach local files" onClick={() => fileInput.current?.click()}>
-            <svg viewBox="0 0 20 20"><path d="M10 3v14M3 10h14" /></svg>
+            <Icon name="add" size={18} />
           </button>
           <div class="composer-menu-anchor">
             <button class="composer-plus" title="Add editor context" aria-label="Add editor context" aria-haspopup="menu"
@@ -255,70 +635,73 @@ export function Composer() {
             ) : null}
           </div>
           <input ref={fileInput} class="attachment-input" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,image/png,image/jpeg,image/gif,image/webp" aria-label="Choose files to attach" onChange={(event: any) => { void addAttachments(event.currentTarget.files); event.currentTarget.value = ""; }} />
-          <textarea
-            ref={ref}
-            rows={1}
-            value={s.composerText}
-            placeholder={continuationLabel ? `Continue ${continuationLabel}…` : 'Example: "Explain this project in simple terms"'}
-            disabled={readOnly}
-            onInput={(event: any) => setState({ composerText: event.currentTarget.value })}
-            onKeyDown={(event: KeyboardEvent) => {
-              if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); }
-            }}
-          />
-          <button class="send-btn" title={taskBusy ? "A task is running" : "Send task"} aria-label="Send task" onClick={() => void send()} disabled={!hasText || readOnly || taskBusy}>
-            <svg viewBox="0 0 20 20"><path d="m3 9 14-6-5.5 14-2.2-6.3L3 9Z" /><path d="m9.3 10.7 3.5-3.5" /></svg>
-          </button>
-        </div>
-        {editorContexts.length || attachments.length ? <div class="attachment-list" aria-label="Attached context">
-          {editorContexts.map((item) => <div class="attachment-item editor-context-item" key={item.key} data-editor-context={item.key}>
-            <span class="attachment-file" title={item.path}>{item.path}</span><small>{editorContextDetail(item)}</small>
-            <button class="ghost" aria-label={`Remove editor context ${item.path}`} onClick={() => removeEditorAttachment(item.key)}>Remove</button>
-          </div>)}
-          {attachments.map((attachment) => <div class="attachment-item" key={attachment.id}>
-            <span class="attachment-file" title={attachment.file.name}>{attachment.file.name}</span><small>{attachment.status}</small>
-            <button class="ghost" aria-label={`Remove ${attachment.file.name}`} onClick={() => removeAttachment(attachment.id)}>Remove</button>
-          </div>)}
-        </div> : null}
-        <div class="prompt-chips" aria-label="Prompt starters">
-          <button onClick={() => setState({ composerText: PROMPTS["Project review"] })}><Icon name="layers" size={14} /> Project review</button>
-          <button onClick={() => setState({ composerText: PROMPTS["Image brief"] })}><Icon name="spark" size={14} /> Image brief</button>
-          <button onClick={() => { setState({ composerText: PROMPTS["Search project"] }); ref.current?.focus(); }}><Icon name="search" size={14} /> Search project</button>
-          <button onClick={() => setState({ composerText: PROMPTS["Music brief"] })}><Icon name="spark" size={14} /> Music brief</button>
-          <button class="prompt-more" title="Open tools and files" aria-label="Open tools and files" onClick={() => setState({ view: "files" })}><Icon name="more" size={16} /></button>
-        </div>
-        <details class="task-skills-picker">
-          <summary>Task skills{selectedSkills.length ? ` · ${selectedSkills.length} selected` : " · none"}</summary>
-          <div class="task-skills-panel">
-            <p class="dim">Only selected skills are included in this task. Their text is untrusted guidance and cannot change permissions or approvals.</p>
-            {skills.filter((skill) => skill.enabled).map((skill) => {
-              const key = `${skill.location}:${skill.id}`;
-              return <label key={key}><input type="checkbox" checked={selectedSkills.includes(key)} onChange={(e: any) => { const checked = e.currentTarget.checked; setSelectedSkills((current) => checked ? [...current, key] : current.filter((id) => id !== key)); }} /> {skill.name} <small>{skill.location}</small></label>;
-            })}
-            {!skills.some((skill) => skill.enabled) ? <span class="dim">No enabled skills. Install or enable them in Marketplace.</span> : null}
-            <label class="task-skill-budget">Skill token budget (estimated)<input type="number" min="64" max="12000" step="256" value={skillBudget} onInput={(e: any) => setSkillBudget(Math.max(64, Math.min(12000, Number(e.currentTarget.value) || 64)))} /></label>
+          <div class="composer-menu-anchor">
+            <button class="capsule-chip" title="Change permission mode" aria-haspopup="menu" aria-expanded={menu === "mode"} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
+              <Icon name="layers" size={12} />
+              <span class="capsule-chip-label">{s.settings ? MODE_LABEL[s.settings.permission_mode] : "Ask every time"}</span>
+              <Icon name="chevron" class="select-chevron" size={11} />
+            </button>
+            {menu === "mode" ? <ModeMenu onPick={async (mode) => { closeMenuAndRefocus(); await applyMode(mode, ask); }} /> : null}
           </div>
-        </details>
-        <ContextPicker
-          enabled={contextEnabled}
-          preview={contextPreview}
-          scanning={contextScanning}
-          excluded={contextExclude}
-          workspaceReady={!!s.activeWorkspacePath}
-          budgets={s.settings?.context ?? null}
-          onToggle={(next) => setContextToggle(next)}
-          onExclude={(path, include) => setContextExclude((current) => include ? current.filter((p) => p !== path) : [...current, path])}
-        />
+          <div class="composer-menu-anchor">
+            <button class="capsule-chip" title="Prompt starters and templates" aria-haspopup="menu" aria-expanded={menu === "ideas"} onClick={() => setMenu(menu === "ideas" ? null : "ideas")}>
+              <Icon name="spark" size={12} />
+              <span class="capsule-chip-label">Ideas</span>
+              <Icon name="chevron" class="select-chevron" size={11} />
+            </button>
+            {menu === "ideas" ? <IdeasMenu onPick={useStarter} onBrowseFiles={() => { setMenu(null); setState({ view: "files" }); }} /> : null}
+          </div>
+          <span class="capsule-grow" />
+          <div class="composer-menu-anchor">
+            <button class="capsule-provider" title={`Provider: ${label}`} aria-haspopup="menu" aria-expanded={menu === "provider"} onClick={async () => { setMenu(menu === "provider" ? null : "provider"); await loadProviderMenu(); }}>
+              <span class="capsule-dot" aria-hidden="true" />
+              <span class="capsule-provider-name">{label}</span>
+              <Icon name="chevron" class="select-chevron" size={11} />
+            </button>
+            {menu === "provider" ? <ProviderMenu onPick={(provider) => { closeMenuAndRefocus(); setState({ providerSelected: provider }); }} /> : null}
+          </div>
+          {taskBusy ? (
+            <button
+              class="send-btn capsule-stop"
+              title="Stop the running task"
+              aria-label="Stop task"
+              onClick={() => { void cmd.taskStop().catch((e) => toast("error", String(e))); }}
+            >
+              <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.6" /></svg>
+            </button>
+          ) : (
+            <button class="send-btn" title="Send task" aria-label="Send task" onClick={() => void send()} disabled={!hasText || readOnly}>
+              <Icon name="send" size={17} />
+            </button>
+          )}
+        </div>
       </div>
     </footer>
+
+    {confirm && (
+      <ConfirmDialog
+        open
+        title={confirm.title}
+        message={confirm.message}
+        onConfirm={() => {
+          confirm.resolve(true);
+          return true;
+        }}
+        onCancel={() => {
+          confirm.resolve(false);
+          setConfirm(null);
+        }}
+      />
+    )}
+    </>
   );
 }
 
-async function applyMode(mode: string) {
+async function applyMode(mode: string, ask: (title: string, message: string) => Promise<boolean>) {
   const s = getState();
   if (!s.settings) return;
   if (mode === "full_access" && s.settings.permission_mode !== "full_access" &&
-      !window.confirm("Full access lets the agent run workspace reads, edits, and commands without per-action approval. Destructive commands and built-in safety checks still require approval. Continue?")) {
+      !(await ask("Enable full access?", "Full access lets the agent run workspace reads, edits, and commands without per-action approval. Destructive commands and built-in safety checks still require approval. Continue?"))) {
     return;
   }
   try {
@@ -345,9 +728,29 @@ function providerLabel(s: any): string {
   return "Manual relay";
 }
 
+function IdeasMenu(props: { onPick: (text: string) => void; onBrowseFiles: () => void }) {
+  return (
+    <div class="menu capsule-menu wide" role="menu" aria-label="Prompt starters">
+      {STARTER_GROUPS.map((group) => (
+        <div key={group.head}>
+          <div class="menu-head">{group.head}</div>
+          {group.items.map((item) => (
+            <button role="menuitem" key={item.label} onClick={() => props.onPick(item.text)}>
+              <Icon name={item.icon} size={14} /> {item.label}
+            </button>
+          ))}
+        </div>
+      ))}
+      <button role="menuitem" class="menu-cta capsule-menu-foot" onClick={props.onBrowseFiles}>
+        <Icon name="folder" size={14} /> Browse project files
+      </button>
+    </div>
+  );
+}
+
 function EditorContextMenu(props: { docs: DocRec[]; workspaceReady: boolean; onAdd: (doc: DocRec) => void }) {
   return (
-    <div class="menu editor-context-menu" role="menu" aria-label="Open editor files">
+    <div class="menu capsule-menu editor-context-menu" role="menu" aria-label="Open editor files">
       <div class="menu-head">Share editor context</div>
       {!props.workspaceReady ? <div class="menu-note">Choose a project folder first.</div> : null}
       {props.workspaceReady && props.docs.length === 0
@@ -368,10 +771,10 @@ function EditorContextMenu(props: { docs: DocRec[]; workspaceReady: boolean; onA
 
 function ModeMenu({ onPick }: { onPick: (mode: string) => void }) {
   return (
-    <div class="menu">
-      <button onClick={() => onPick("ask_all")}>Ask every time (safest)</button>
-      <button onClick={() => onPick("ask_writes")}>Auto-approve reads, ask for writes</button>
-      <button onClick={() => onPick("full_access")}>Full access inside workspace</button>
+    <div class="menu capsule-menu" role="menu" aria-label="Permission mode">
+      <button role="menuitem" onClick={() => onPick("ask_all")}>Ask every time (safest)</button>
+      <button role="menuitem" onClick={() => onPick("ask_writes")}>Auto-approve reads, ask for writes</button>
+      <button role="menuitem" onClick={() => onPick("full_access")}>Full access inside workspace</button>
     </div>
   );
 }
@@ -380,16 +783,16 @@ function ProviderMenu({ onPick }: { onPick: (provider: string) => void }) {
   const s = useStore();
   const webs: any[] = s.providers?.web ?? [];
   return (
-    <div class="menu wide">
+    <div class="menu wide capsule-menu" role="menu" aria-label="Provider">
       <div class="menu-head">Browser sign-in adapters</div>
       {webs.length === 0 ? <div class="menu-note">None yet — add one in Settings.</div> : null}
-      {webs.map((provider) => <button key={provider.id} onClick={() => onPick(`web:${provider.id}`)}>{provider.name}</button>)}
+      {webs.map((provider) => <button role="menuitem" key={provider.id} onClick={() => onPick(`web:${provider.id}`)}>{provider.name}</button>)}
       <div class="menu-head">Local models</div>
-      <button onClick={() => onPick("ollama")}>Ollama {s.settings?.providers?.ollama ? "" : "(not configured)"}</button>
-      <button onClick={() => onPick("lmstudio")}>LM Studio {s.settings?.providers?.lmstudio ? "" : "(not configured)"}</button>
+      <button role="menuitem" onClick={() => onPick("ollama")}>Ollama {s.settings?.providers?.ollama ? "" : "(not configured)"}</button>
+      <button role="menuitem" onClick={() => onPick("lmstudio")}>LM Studio {s.settings?.providers?.lmstudio ? "" : "(not configured)"}</button>
       <div class="menu-head">Fallback</div>
-      <button onClick={() => onPick("manual")}>Manual relay (copy/paste)</button>
-      <button class="menu-cta" onClick={() => setState({ settingsOpen: true })}>Open Settings…</button>
+      <button role="menuitem" onClick={() => onPick("manual")}>Manual relay (copy/paste)</button>
+      <button role="menuitem" class="menu-cta" onClick={() => setState({ settingsOpen: true })}>Open Settings…</button>
     </div>
   );
 }

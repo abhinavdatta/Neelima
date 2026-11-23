@@ -181,7 +181,7 @@ function setWorkspace(bundle, path) {
 
 const assertNoLoadingOrError = () => {
   assert.equal(q(".ft-error"), null, "no error banner");
-  assert.ok(!/Loading workspace/.test(q(".ft-empty")?.textContent ?? ""), "no stale loading state");
+  assert.equal(q(".ft-loading"), null, "no stale loading state");
 };
 
 test("loading, empty and no-workspace states are distinguished", async () => {
@@ -195,8 +195,9 @@ test("loading, empty and no-workspace states are distinguished", async () => {
     mount(bundle);
 
     await until("loading state", () =>
-      assert.match(q(".ft-empty")?.textContent ?? "", /Loading workspace/));
-    assert.ok(!/empty/i.test(q(".ft-empty")?.textContent ?? ""), "loading is not called empty");
+      assert.match(q(".ft-loading")?.textContent ?? "", /Loading workspace/));
+    assert.equal(q(".ft-loading")?.getAttribute("aria-busy"), "true", "loading announces itself as busy");
+    assert.equal(q(".ft-empty"), null, "loading is not called empty");
 
     release({ path: "", entries: [] });
     await until("empty state", () =>
@@ -223,7 +224,7 @@ test("a failed root load shows the real error and Retry recovers the tree", asyn
       assert.ok(q('.ft-error[role="alert"]'), "role=alert error banner present");
       assert.match(q(".ft-error")?.textContent ?? "", /Access is denied/);
     });
-    assert.ok(!/empty/i.test(q(".ft-empty")?.textContent ?? ""), "a failure is not reported as an empty folder");
+    assert.equal(q(".ft-empty"), null, "a failure is not reported as an empty folder");
 
     stub.tree = async () => ({ path: "", entries: [dir("src"), file("a.txt")] });
     q(".ft-error button").click();
@@ -382,7 +383,7 @@ test("a late tree response from the previous workspace is discarded", async () =
     setWorkspace(bundle, "C:/ws-a");
     mount(bundle);
     await until("old load pending", () =>
-      assert.match(q(".ft-empty")?.textContent ?? "", /Loading workspace/));
+      assert.match(q(".ft-loading")?.textContent ?? "", /Loading workspace/));
 
     phase = "new";
     setWorkspace(bundle, "C:/ws-b");
@@ -1000,5 +1001,187 @@ test("selecting, previewing and switching tabs never writes a file", async () =>
     assert.equal(bundle.getState().editorDocs.find((d) => d.path === "a.txt").draft, "dirty draft");
     assert.equal(bundle.getState().editorDocs.length, 2, "both documents stay open while previewing");
     noWrites(stub);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 3Q-2b review follow-up — cache invalidation evidence for the four events the
+// checkpoint names (save, verified agent write, refresh, workspace switch),
+// plus the failed-preview state. Each test observes the USER-VISIBLE contract:
+// stale cached content must never be shown, and a failure must not become a
+// cached "preview".
+// ---------------------------------------------------------------------------
+
+const versionedPreview = (state) => async (path) => {
+  state.reads.push(path);
+  return { ...previewOf(path), content: `disk:${path}:${state.version}` };
+};
+
+test("a successful save invalidates the cached preview, so the saved bytes are shown next", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    const disk = { version: 1, reads: [] };
+    stub.tree = async () => ({ path: "", entries: [file("a.txt")] });
+    stub.filePreview = versionedPreview(disk);
+    stub.fileText = async (path) => ({ path, content: `text:${path}:${disk.version}`, bytes: 10 });
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("rows", () => assert.deepEqual(rowNames(), ["a.txt"]));
+
+    // v1 enters the cache through the real debounced selection path.
+    click(row("a.txt"));
+    await until("v1 preview", () => assert.equal(q(".file-preview-content")?.textContent, "disk:a.txt:1"));
+    // Filter to this path: a debounce left pending by an earlier mounted case
+    // can land in this test's stub, which is harness noise, not this contract.
+    assert.deepEqual(disk.reads.filter((path) => path === "a.txt"), ["a.txt"]);
+
+    // Open the file, edit it, and apply the reviewed save. The disk flips to
+    // v2 while the review is open, so a stale cache hit would be observable.
+    dblclick(row("a.txt"));
+    await until("tab opened", () => assert.equal(bundle.getState().editorDocs.length, 1));
+    bundle.setState({ editorDocs: [{ path: "a.txt", original: "text:a.txt:1", draft: "text:a.txt:2" }] });
+    // The save button closes over the rendered document, so wait for the dirty
+    // draft to reach the DOM before opening the review.
+    await until("the edited draft is rendered as dirty", () =>
+      assert.match(q(".editor-tab")?.className ?? "", /editor-tab-dirty/));
+    click(qa("button").find((b) => /Review & save/.test(b.textContent)));
+    await until("review armed", () => assert.ok(bundle.getState().diffEntry?.preview?.apply));
+    disk.version = 2;
+    await bundle.getState().diffEntry.preview.apply();
+    await until("saved document is clean", () => {
+      const doc = bundle.getState().editorDocs.find((d) => d.path === "a.txt");
+      assert.equal(doc.original, "text:a.txt:2");
+      assert.equal(doc.draft, "text:a.txt:2");
+    });
+
+    // Close the clean tab and preview the same path again: the cache must miss.
+    click(q(".editor-tab-close"));
+    await until("tab closed", () => assert.equal(bundle.getState().editorDocs.length, 0));
+    click(row("a.txt"));
+    await until("the saved bytes are previewed, never the stale cache", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:a.txt:2"));
+    assert.deepEqual(
+      disk.reads.filter((path) => path === "a.txt"),
+      ["a.txt", "a.txt"],
+      "the saved path is re-read exactly once",
+    );
+  });
+});
+
+test("a verified agent write invalidates the cached preview of that path", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    const disk = { version: 1, reads: [] };
+    stub.tree = async () => ({ path: "", entries: [file("a.txt")] });
+    stub.filePreview = versionedPreview(disk);
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("rows", () => assert.deepEqual(rowNames(), ["a.txt"]));
+
+    click(row("a.txt"));
+    await until("v1 preview", () => assert.equal(q(".file-preview-content")?.textContent, "disk:a.txt:1"));
+
+    // The backend only emits `file-changed` after a VERIFIED write; the disk
+    // therefore already holds v2 when the event arrives.
+    disk.version = 2;
+    bundle.setState({
+      agentChanges: [agentChange({ key: "t9:c9:a.txt", taskId: "t9", callId: "c9", workspace: "C:/ws", path: "a.txt", tool: "edit_file" })],
+      agentChangeTick: 1,
+    });
+    await until("the on-screen preview is refreshed from disk", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:a.txt:2"));
+    assert.deepEqual(disk.reads, ["a.txt", "a.txt"], "the changed path is re-read exactly once");
+  });
+});
+
+test("Refresh invalidates cached previews and re-reads the file on screen", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    const disk = { version: 1, reads: [] };
+    stub.tree = async () => ({ path: "", entries: [file("a.txt")] });
+    stub.filePreview = versionedPreview(disk);
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("rows", () => assert.deepEqual(rowNames(), ["a.txt"]));
+
+    click(row("a.txt"));
+    await until("v1 preview", () => assert.equal(q(".file-preview-content")?.textContent, "disk:a.txt:1"));
+
+    // Refresh is an explicit request for current disk state, so it must not
+    // reuse the session cache even when the tree itself is unchanged.
+    disk.version = 2;
+    click(q('[aria-label="Refresh file tree"]'));
+    await until("the visible preview is re-read", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:a.txt:2"));
+    assert.deepEqual(disk.reads, ["a.txt", "a.txt"]);
+  });
+});
+
+test("a workspace switch never shows the previous workspace's cached preview", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    stub.tree = async () => ({
+      path: "",
+      entries: [file("a.txt"), file(`${bundle.getState().activeWorkspacePath}-only.txt`)],
+    });
+    stub.filePreview = async (path) => ({
+      ...previewOf(path),
+      content: `disk:${bundle.getState().activeWorkspacePath}:${path}`,
+    });
+    setWorkspace(bundle, "C:/ws-a");
+    mount(bundle);
+    await until("ws-a row", () => assert.deepEqual(rowNames(), ["a.txt", "C:/ws-a-only.txt"]));
+    click(row("a.txt"));
+    await until("ws-a preview", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:C:/ws-a:a.txt"));
+
+    // The same relative path in another workspace is a different file. The
+    // cache key is workspace-scoped AND the switch clears it; either way the
+    // old workspace's text must never appear here. Wait for ws-b's own row so
+    // the click cannot land on ws-a's still-mounted row.
+    setWorkspace(bundle, "C:/ws-b");
+    await until("ws-b row", () => assert.deepEqual(rowNames(), ["a.txt", "C:/ws-b-only.txt"]));
+    click(row("a.txt"));
+    await until("ws-b preview", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:C:/ws-b:a.txt"));
+    assert.ok(!/C:\/ws-a/.test(q(".file-preview-pane")?.textContent ?? ""), "no ws-a content leaked into ws-b");
+  });
+});
+
+test("a failed preview shows the backend error and is never cached as content", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    stub.tree = async () => ({ path: "", entries: [file("archive.pdf")] });
+    stub.filePreview = async () => {
+      throw new Error("Preview supports text/source files; .pdf is not a supported text type. Use Attach files for PDF/DOCX extraction.");
+    };
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("rows", () => assert.deepEqual(rowNames(), ["archive.pdf"]));
+
+    click(row("archive.pdf"));
+    await until("the honest error is shown", () => {
+      assert.match(q(".file-preview-error")?.textContent ?? "", /Preview supports text\/source files/);
+      assert.equal(q(".file-preview-content"), null, "unsupported content is never rendered as a preview body");
+      assert.ok(!/Loading preview/.test(q(".file-preview-pane")?.textContent ?? ""), "the pane is not stranded loading");
+    });
+
+    // A failure is not remembered: selecting the path again performs a real
+    // read and can show content once the backend supports it.
+    stub.filePreview = async (path) => previewOf(path);
+    click(row("archive.pdf"));
+    await until("a retry reads again instead of replaying the failure", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:archive.pdf"));
+    assert.equal(q(".file-preview-error"), null, "the error clears when the retry succeeds");
   });
 });

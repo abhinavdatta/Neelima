@@ -532,7 +532,7 @@
   }
 
   function restoreFlattenedToolFences(text) {
-    if (!text || text.indexOf("`") !== -1) return text; // fences already present — the pre path owns those
+    if (!text) return text;
     var linesRaw = text.split("\n");
     var out = [];
     var i = 0;
@@ -542,14 +542,31 @@
       if (/^tool$/.test(t) && i + 1 < linesRaw.length) {
         var body = [];
         var j = i + 1;
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
         var found = false;
         while (j < linesRaw.length && !found) {
           // Strip literal escape-furniture tokens some renderers leave in the
           // flattened text before testing the JSON shape.
           var ln = linesRaw[j].replace(/<\/?escape>/g, "");
+          // Track brace depth across the accumulated body, handling strings
+          // so escaped quotes and braces inside string values don't break it.
+          for (var k = 0; k < ln.length; k++) {
+            var ch = ln[k];
+            if (inString) {
+              if (escaped) { escaped = false; }
+              else if (ch === "\\") { escaped = true; }
+              else if (ch === "\"") { inString = false; }
+              continue;
+            }
+            if (ch === "\"") { inString = true; continue; }
+            if (ch === "{") { depth += 1; continue; }
+            if (ch === "}") { depth -= 1; continue; }
+          }
           body.push(ln);
           var bt = body.join("\n").trim();
-          if (bt.length > 0 && bt.charAt(bt.length - 1) === "}") {
+          if (depth === 0 && bt.length > 0) {
             if (looksLikeToolJson(bt)) {
               out.push("```tool");
               out.push(bt);
@@ -559,10 +576,10 @@
               i = j + 1;
               break;
             } else {
-              break; // closing brace reached but not tool-shaped: never fabricate
+              break; // braces balanced but not tool-shaped: never fabricate
             }
           }
-          if (ln.trim() === "") break; // blank line before any closing brace: not a tool block
+          if (depth === 0 && ln.trim() === "") break; // blank line at top level: not a tool block
           j += 1;
         }
         if (found) continue;

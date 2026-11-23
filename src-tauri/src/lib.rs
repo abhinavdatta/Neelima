@@ -21,13 +21,17 @@ pub mod context;
 pub mod exec;
 pub mod history;
 pub mod native_host;
+pub mod preview;
 pub mod procspawn;
 pub mod protocol;
 pub mod providers;
 pub mod request;
 pub mod sec;
+pub mod session_mode;
 pub mod settings;
+pub mod skill_author;
 pub mod skills;
+pub mod startup;
 pub mod terminal;
 pub mod tools;
 pub mod ui;
@@ -58,9 +62,24 @@ pub fn run() {
         // F2: a second instance must not fight over the global hotkey — make
         // single-instance the FIRST plugin so it wins the race.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_window("main") {
-                let _ = win.show();
-                let _ = win.set_focus();
+            if app
+                .try_state::<startup::StartupLifecycle>()
+                .is_some_and(|state| state.snapshot().phase == startup::StartupPhase::ShuttingDown)
+            {
+                return;
+            }
+            if let Some(splash) = app.get_webview_window("splash") {
+                let _ = splash.show();
+                let _ = splash.set_focus();
+            } else if let Some(win) = app.get_window("main") {
+                let ready = app
+                    .try_state::<startup::StartupLifecycle>()
+                    .map(|state| state.snapshot().handoff_complete)
+                    .unwrap_or(true);
+                if ready {
+                    let _ = win.show();
+                    let _ = win.set_focus();
+                }
             }
         }))
         .plugin(dialog_plugin())
@@ -86,8 +105,13 @@ pub fn run() {
             ui::ui_file_preview,
             ui::ui_file_text,
             ui::ui_file_save,
+            ui::ui_boot,
+            ui::ui_startup_status,
+            ui::ui_startup_handoff,
             ui::ui_settings_get,
             ui::ui_settings_set,
+            ui::ui_mode_set_last,
+            ui::ui_mode_session_set,
             ui::ui_adapters_list,
             ui::ui_adapters_open_folder,
             ui::ui_adapter_start_inspector,
@@ -130,6 +154,15 @@ pub fn run() {
             ui::ui_skill_reveal,
             ui::ui_skill_update_preview,
             ui::ui_skill_read,
+            ui::ui_skill_local_create,
+            ui::ui_skill_local_save,
+            ui::ui_skill_local_files,
+            ui::ui_skill_file_read,
+            ui::ui_skill_author_start,
+            ui::ui_skill_author_acknowledge,
+            ui::ui_skill_author_confirm,
+            ui::ui_skill_author_cancel,
+            ui::ui_skill_author_reply,
             ui::ui_open_github,
             ui::ui_provider_diagnose,
             ui::ui_request_log,
@@ -144,17 +177,85 @@ pub fn run() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            // Present the only visible surface before synchronous setup work.
+            // The splash uses the system palette until the saved setting has
+            // loaded; ui_startup_status then supplies the authoritative theme.
+            let startup = startup::StartupLifecycle::new();
+            app.manage(startup);
+            let splash = tauri::WebviewWindowBuilder::new(
+                &handle,
+                "splash",
+                WebviewUrl::App("splash.html".into()),
+            )
+            .title("Neelima")
+            .inner_size(440.0, 300.0)
+            .min_inner_size(440.0, 300.0)
+            .max_inner_size(440.0, 300.0)
+            .resizable(false)
+            .decorations(false)
+            .always_on_top(true)
+            .center()
+            .build()
+            .map_err(|e| e.to_string())?;
+            let startup_handle = handle.clone();
+            splash.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    if let Some(state) = startup_handle.try_state::<startup::StartupLifecycle>() {
+                        if !state.snapshot().handoff_complete && state.begin_shutdown() {
+                            if let Some(term) = startup_handle.try_state::<terminal::TermState>() {
+                                term.kill_all();
+                            }
+                            startup_handle.exit(0);
+                        }
+                    }
+                } else if let tauri::WindowEvent::Destroyed = event {
+                    if let Some(state) = startup_handle.try_state::<startup::StartupLifecycle>() {
+                        if !state.snapshot().handoff_complete && state.begin_shutdown() {
+                            if let Some(term) = startup_handle.try_state::<terminal::TermState>() {
+                                term.kill_all();
+                            }
+                            startup_handle.exit(0);
+                        }
+                    }
+                }
+            });
+
             // ---- config / data dirs ----
-            let config_dir = handle.path().app_config_dir().map_err(|e| e.to_string())?;
-            let data_dir = handle.path().app_data_dir().map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
-            std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
-            app_log::init(&data_dir)?;
+            let native_setup = (|| -> Result<(std::path::PathBuf, std::path::PathBuf, settings::SettingsStore), String> {
+                let config_dir = handle.path().app_config_dir().map_err(|e| e.to_string())?;
+                let data_dir = handle.path().app_data_dir().map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(&config_dir).map_err(|e| e.to_string())?;
+                std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
+                app_log::init(&data_dir)?;
+                let settings = settings::SettingsStore::load(&config_dir)?;
+                Ok((config_dir, data_dir, settings))
+            })();
+            let (config_dir, data_dir, settings) = match native_setup {
+                Ok(values) => values,
+                Err(error) => {
+                    report_startup(&handle, startup::StartupPhase::Failed, "Neelima could not initialize", Some(error));
+                    // Keep the splash error surface alive so the user can close
+                    // it and relaunch after fixing the underlying local issue.
+                    return Ok(());
+                }
+            };
 
             // ---- managed state (Arc-shared with the agent task) ----
-            let settings = settings::SettingsStore::load(&config_dir)?;
             let hotkey = settings.get().hotkey.clone();
+            // Read once, before the webview exists: the theme is pre-seeded into
+            // the document so the first paint is already in the saved theme.
+            let boot_theme = settings.get().theme;
+            if let Some(state) = handle.try_state::<startup::StartupLifecycle>() {
+                let theme = serde_json::to_value(boot_theme)
+                    .ok()
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .unwrap_or_else(|| "dark".into());
+                state.set_theme(theme);
+                let _ = handle.emit_to("splash", "startup-status", state.snapshot());
+            }
+            report_startup(&handle, startup::StartupPhase::Initializing, "Starting background services", None);
             app.manage(settings);
+            app.manage(session_mode::SessionModeState::default());
             app.manage(ui::WorkspaceSlot::default());
             app.manage(Arc::new(bridge::BridgeHub::default()));
             app.manage(Arc::new(browser_bridge::BrowserBridgeHub::default()));
@@ -169,7 +270,12 @@ pub fn run() {
             app.manage(Arc::new(history::HistoryStore::new(data_dir.clone())));
             app.manage(Arc::new(providers::RelaySlot::default()));
             app.manage(agent::ActiveAgent::default());
+            // Serializes checkpoint Git work (now on a blocking worker) and
+            // makes "no task during a checkpoint" one atomic decision with
+            // task start. See checkpoints::CheckpointGate.
+            app.manage(Arc::new(checkpoints::CheckpointGate::default()));
             app.manage(terminal::TermState::default());
+            app.manage(Arc::new(skill_author::AuthoringSlot::default()));
 
             // ---- native host IPC server (for browser extension native messaging) ----
             native_host::start_native_host_server(handle.clone());
@@ -180,24 +286,42 @@ pub fn run() {
             app.manage(adapters::AdaptersState { list: std::sync::Mutex::new(list), dir: std::sync::Mutex::new(adapter_dir.clone()) });
             adapters::spawn_watcher(adapter_dir, handle.clone());
 
+            report_startup(&handle, startup::StartupPhase::NativeReady, "Preparing application window", None);
+            report_startup(&handle, startup::StartupPhase::MainLoading, "Opening Neelima", None);
+
             // ---- main window: bare window + two child webviews ----
-            let window = tauri::window::WindowBuilder::new(&handle, "main")
+            let window = match tauri::window::WindowBuilder::new(&handle, "main")
                 .title("Neelima")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(900.0, 560.0)
                 .decorations(false)
+                .visible(false)
                 .build()
-                .map_err(|e| e.to_string())?;
+            {
+                Ok(window) => window,
+                Err(error) => {
+                    report_startup(&handle, startup::StartupPhase::Failed, "Neelima could not open its application window", Some(error.to_string()));
+                    return Ok(());
+                }
+            };
 
             // UI webview fills the window; the provider webview is added later,
             // positioned exactly over the provider pane reported by the UI.
-            window
+            if let Err(error) = window
                 .add_child(
-                    WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
+                    WebviewBuilder::new("ui", WebviewUrl::App("index.html".into()))
+                        .initialization_script(theme_bootstrap_script(boot_theme)),
                     LogicalPosition::new(0.0, 0.0),
                     LogicalSize::new(1280.0, 800.0),
                 )
-                .map_err(|e| e.to_string())?;
+            {
+                let _ = window.close();
+                report_startup(&handle, startup::StartupPhase::Failed, "Neelima could not load its application interface", Some(error.to_string()));
+                return Ok(());
+            }
+
+            // No synchronous setup work remains. The UI owns the sole ui_boot
+            // call and will reveal this window only after a usable render.
 
             // Emergency-stop hotkey (default Ctrl+Alt+Shift+X, user-editable).
             // F2: never fatal — a busy global shortcut must not kill the app.
@@ -214,9 +338,29 @@ pub fn run() {
             // Kill leftover state on window close.
             let handle2 = handle.clone();
             window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    if let Some(state) = handle2.try_state::<startup::StartupLifecycle>() {
+                        if state.snapshot().handoff_complete && state.begin_shutdown() {
+                            if let Some(term) = handle2.try_state::<terminal::TermState>() {
+                                term.kill_all();
+                            }
+                            handle2.exit(0);
+                        }
+                    }
+                }
                 if let tauri::WindowEvent::Destroyed = event {
+                    let should_exit = handle2
+                        .try_state::<startup::StartupLifecycle>()
+                        .map(|state| state.begin_shutdown())
+                        .unwrap_or(true);
                     if let Some(term) = handle2.try_state::<terminal::TermState>() {
                         term.kill_all();
+                    }
+                    // Some native close paths (including posted WM_CLOSE) can
+                    // destroy/hide the parent HWND without delivering the
+                    // normal CloseRequested path. Never leave a headless app.
+                    if should_exit {
+                        handle2.exit(0);
                     }
                 }
                 // Keep the UI child webview filling the window when maximised /
@@ -238,6 +382,19 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Neelima");
+}
+
+fn report_startup(
+    app: &tauri::AppHandle,
+    phase: startup::StartupPhase,
+    message: &str,
+    error: Option<String>,
+) {
+    if let Some(state) = app.try_state::<startup::StartupLifecycle>() {
+        if state.update(phase, message, error) {
+            let _ = app.emit_to("splash", "startup-status", state.snapshot());
+        }
+    }
 }
 
 /// Global emergency stop: kills every running command + terminal and halts the
@@ -263,6 +420,54 @@ pub fn emergency_stop(app: &tauri::AppHandle) {
 /// is kept in sync with this list by a unit test in bridge.rs.
 pub fn run_checks() -> String {
     format!("managed: {}", bridge::managed_types_expected().join(", "))
+}
+
+/// Pre-seeds the saved theme before the webview paints (3R-1 finding F2).
+///
+/// `index.html` carries no theme attribute and `verde.css` defines the LIGHT
+/// palette on `:root`, so without this the shell paints light and only flips
+/// once the startup read resolves. The value comes from the saved setting at
+/// launch (not a cache), and the UI's own theme effect re-applies the same
+/// value after boot; runtime theme changes still go through that effect.
+///
+/// `custom` is pre-seeded as dark: its palette is `--theme-*` tokens that only
+/// the UI can validate and apply, so the honest options are "dark until they
+/// land" or "light flash". Pure dark keeps its variant attribute.
+fn theme_bootstrap_script(theme: settings::Theme) -> String {
+    let saved = serde_json::to_string(&theme).unwrap_or_else(|_| "\"dark\"".to_string());
+    format!(
+        r#"(() => {{
+  try {{
+    const saved = {saved};
+    const apply = () => {{
+      const root = document.documentElement;
+      if (!root) return false;
+      const systemDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      const resolved = saved === 'system' ? (systemDark ? 'dark' : 'light')
+        : saved === 'custom' ? 'dark'
+        : saved === 'pure_dark' ? 'dark'
+        : saved;
+      root.dataset.theme = resolved;
+      root.dataset.themeVariant = saved === 'pure_dark' ? 'pure-dark' : '';
+      root.style.colorScheme = resolved === 'light' ? 'light' : 'dark';
+      // Read by the 3R-2 acceptance run to prove the seed ran before the bundle.
+      window.__NEELIMA_THEME_SEED__ = resolved;
+      // Timestamped so acceptance can prove the seed ran BEFORE the first
+      // paint instead of inferring it from a post-load screenshot.
+      window.__NEELIMA_THEME_SEED_AT__ = performance.now();
+      return true;
+    }};
+    if (apply()) return;
+    // Some WebView2 builds run document-created scripts before <html> exists.
+    // MutationObserver callbacks are microtasks, so the seed still lands before
+    // the first paint of the light `:root` palette.
+    const observer = new MutationObserver(() => {{
+      if (apply()) observer.disconnect();
+    }});
+    observer.observe(document, {{ childList: true, subtree: true }});
+  }} catch (e) {{ /* never block startup for a theme */ }}
+}})();"#
+    )
 }
 
 pub fn register_hotkey(app: &tauri::AppHandle, hotkey: &str) -> Result<(), String> {

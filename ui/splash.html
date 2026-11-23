@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Neelima</title>
+  </head>
+  <body>
+    <main id="splash" aria-live="polite" aria-busy="true">
+      <button id="dismiss" aria-label="Close Neelima" title="Close Neelima">×</button>
+      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <p class="eyebrow">AI WORKSPACE</p>
+      <h1>Neelima</h1>
+      <p id="stage" class="stage">Starting Neelima</p>
+      <div class="progress" aria-hidden="true"><span></span></div>
+      <p id="support" class="support">Preparing your workspace</p>
+      <section id="failure" hidden role="alert">
+        <p id="error"></p>
+        <button id="close">Close Neelima</button>
+      </section>
+    </main>
+    <script type="module" src="/src/splash.ts"></script>
+  </body>
+</html>

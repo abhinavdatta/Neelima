@@ -15,8 +15,13 @@ commands.allow = [
   "ui_file_preview",
   "ui_file_text",
   "ui_file_save",
+  "ui_boot",
+  "ui_startup_status",
+  "ui_startup_handoff",
   "ui_settings_get",
   "ui_settings_set",
+  "ui_mode_set_last",
+  "ui_mode_session_set",
   "ui_adapters_list",
   "ui_adapters_open_folder",
   "ui_adapter_start_inspector",
@@ -62,6 +67,15 @@ commands.allow = [
   "ui_skill_reveal",
   "ui_skill_update_preview",
   "ui_skill_read",
+  "ui_skill_local_create",
+  "ui_skill_local_save",
+  "ui_skill_local_files",
+  "ui_skill_file_read",
+  "ui_skill_author_start",
+  "ui_skill_author_acknowledge",
+  "ui_skill_author_confirm",
+  "ui_skill_author_cancel",
+  "ui_skill_author_reply",
   "ui_open_github",
   "ui_provider_diagnose",
   "ui_request_log",
@@ -73,3 +87,8 @@ commands.allow = [
 identifier = "allow-lb-bridge"
 description = "The single narrow provider-bridge intake command. Granted ONLY to provider webviews."
 commands.allow = ["lb_bridge"]
+
+[[permission]]
+identifier = "allow-startup-status"
+description = "Read the current startup stage from the dedicated splash webview."
+commands.allow = ["ui_startup_status"]

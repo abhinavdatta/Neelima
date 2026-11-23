@@ -5,8 +5,11 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { Icon } from "./Icon";
-
-type Skill = { id: string; name: string; description: string; source_repo: string; branch: string; source_path: string; license: string; enabled: boolean; location: string; modified_files: string[] };
+import { ConfirmDialog } from "./ui";
+import { SkillRow } from "./SkillRow";
+import { SkillEditorDialog } from "./SkillEditorDialog";
+import { SkillAuthorDialog } from "./SkillAuthorDialog";
+import type { Skill } from "../skills";
 type Preview = { repo: string; branch: string; path: string; id: string; name: string; description: string; license: string; files: { path: string; size: number }[]; skill_md: string; installed: boolean };
 
 export function SkillsPanel() {
@@ -20,8 +23,26 @@ export function SkillsPanel() {
   const [reviewed, setReviewed] = useState<{ skill: Skill; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState("");
+  const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string; danger?: boolean; confirmLabel?: string } | null>(null);
+  const [editor, setEditor] = useState<{ open: boolean; skill: Skill | null }>({ open: false, skill: null });
+  const [authoringOpen, setAuthoringOpen] = useState(false);
+  // 3S-4a: local and manual providers only. Web authoring is deliberately not
+  // offered here (and is rejected by the Rust authoring command as well).
+  const authoringProviders = [
+    ...(s.settings?.providers.ollama ? [{ id: "ollama", label: "Ollama (local)" }] : []),
+    ...(s.settings?.providers.lmstudio ? [{ id: "lmstudio", label: "LM Studio (local)" }] : []),
+    { id: "manual", label: "Manual relay (paste into a chat)" },
+  ];
+  // 3S-4b-3: web profiles are offered by the dialog itself (Coding-only), so the
+  // panel passes the live mode, settings and adapters instead of pre-filtering
+  // them into an unavailable list.
+  const ask = (title: string, message: string, danger?: boolean, confirmLabel?: string): Promise<boolean> =>
+    new Promise((resolve) => setConfirm({ resolve, title, message, danger, confirmLabel }));
 
   const refresh = async () => { try { setSkills(await cmd.skillsList()); } catch (e) { toast("error", String(e)); } };
+  // 3S-3: tell the composer its cached library is stale. Kept out of refresh()
+  // so a plain re-read does not loop through the composer reload.
+  const bumpComposerSkills = () => setState((current) => ({ skillsRevision: (current.skillsRevision ?? 0) + 1 }));
   useEffect(() => { void refresh(); }, []);
 
   const visible = useMemo(() => skills.filter((k) => !filter || `${k.name} ${k.description} ${k.id}`.toLowerCase().includes(filter.toLowerCase())), [skills, filter]);
@@ -39,14 +60,15 @@ export function SkillsPanel() {
     if (preview.installed && !reviewed) { toast("warn", "Review the installed SKILL.md before replacing it (Check update on the installed list)."); return; }
     const updating = preview.installed;
     const licenseNotice = preview.license === "unknown" ? "License: unknown — review the repository before use." : `License: ${preview.license}.`;
-    if (!window.confirm(`${updating ? "Update" : "Install"} skill '${preview.name}' into ${location === "app" ? "Neelima's skill library" : "this workspace's .neelima/skills"}?\n\n${licenseNotice}`)) return;
+    if (!(await ask(`${updating ? "Update" : "Install"} ${preview.name}?`, `${updating ? "Update" : "Install"} skill '${preview.name}' into ${location === "app" ? "Neelima's skill library" : "this workspace's .neelima/skills"}?\n\n${licenseNotice}`))) return;
     setLoading(true);
-    try { await cmd.skillInstall(preview, location, updating); setPreview(null); setReviewed(null); await refresh(); toast("info", "Skill ready. It is only used for tasks you explicitly select it for."); }
+    try { await cmd.skillInstall(preview, location, updating); setPreview(null); setReviewed(null); await refresh(); bumpComposerSkills(); toast("success", "Skill ready. It is only used for tasks you explicitly select it for."); }
     catch (e) { toast("error", String(e)); }
     finally { setLoading(false); }
   };
 
   return (
+    <>
     <div class="skills-panel">
       <div class="card skills-import">
         <h3>Add a skill from GitHub</h3>
@@ -75,29 +97,63 @@ export function SkillsPanel() {
       </div>
 
       <div class="card">
-        <div class="skills-list-head"><h3>Installed skills</h3><button class="ghost" onClick={() => void refresh()}>Refresh</button></div>
+        <div class="skills-list-head"><h3>Installed skills</h3><div class="skills-list-actions"><button class="btn-ok" onClick={() => setEditor({ open: true, skill: null })}>New local skill</button><button class="ghost" onClick={() => setAuthoringOpen(true)}>Draft with AI</button><button class="ghost" onClick={() => void refresh()}>Refresh</button></div></div>
         <div class="skills-filters"><input aria-label="Filter skills" placeholder="Filter by name or description" value={filter} onInput={(e: any) => setFilter(e.currentTarget.value)} /></div>
         {visible.length === 0 ? <p class="dim">No installed skills yet. Preview one above to add it.</p> : null}
         {visible.map((skill) => (
-          <div class="installed-skill" key={`${skill.location}:${skill.id}`}>
-            <div class="installed-skill-info"><b>{skill.name}</b><span>{skill.description || "No description"}</span><small>{skill.source_repo} · {skill.location} · license: {skill.license}</small></div>
-            <div class="installed-skill-actions">
-              <label><input type="checkbox" checked={skill.enabled} onChange={async (e: any) => { try { await cmd.skillSetEnabled(skill.location, skill.id, e.currentTarget.checked); await refresh(); } catch (err) { toast("error", String(err)); } }} /> Enabled</label>
-              <button class="ghost" onClick={async () => { try { setReviewed({ skill, text: await cmd.skillRead(skill.location, skill.id) }); } catch (e) { toast("error", String(e)); } }}>Inspect</button>
-              <button class="ghost" onClick={async () => {
-                setLoading(true); setReviewed(null); setPreview(null);
-                try { const [remote, local] = await Promise.all([cmd.skillUpdatePreview(skill.location, skill.id), cmd.skillRead(skill.location, skill.id)]); setPreview(remote); setReviewed({ skill, text: local }); setLocation(skill.location as "app" | "workspace"); }
-                catch (e) { toast("error", String(e)); }
-                finally { setLoading(false); }
-              }}>Check update</button>
-              <button class="ghost danger" onClick={async () => { if (!window.confirm(`Uninstall ${skill.name}?`)) return; try { await cmd.skillUninstall(skill.location, skill.id); setReviewed(null); await refresh(); } catch (e) { toast("error", String(e)); } }}>Uninstall</button>
-            </div>
-            {reviewed?.skill.id === skill.id && !preview ? <div class="skill-inspect"><b>SKILL.md</b><pre>{reviewed.text}</pre></div> : null}
-          </div>
+          <SkillRow
+            key={`${skill.location}:${skill.id}`}
+            skill={skill}
+            busy={loading}
+            onToggle={async (enabled) => { try { await cmd.skillSetEnabled(skill.location, skill.id, enabled); await refresh(); bumpComposerSkills(); } catch (err) { toast("error", String(err)); } }}
+            onInspect={async () => { try { setReviewed({ skill, text: await cmd.skillRead(skill.location, skill.id) }); } catch (e) { toast("error", String(e)); } }}
+            onCheckUpdate={async () => {
+              setLoading(true); setReviewed(null); setPreview(null);
+              try { const [remote, local] = await Promise.all([cmd.skillUpdatePreview(skill.location, skill.id), cmd.skillRead(skill.location, skill.id)]); setPreview(remote); setReviewed({ skill, text: local }); setLocation(skill.location as "app" | "workspace"); }
+              catch (e) { toast("error", String(e)); }
+              finally { setLoading(false); }
+            }}
+            onUninstall={async () => { if (!(await ask(`Uninstall ${skill.name}?`, "This removes its installed folder, including any edits inside it.", true, "Uninstall"))) return; try { await cmd.skillUninstall(skill.location, skill.id); setReviewed(null); await refresh(); bumpComposerSkills(); } catch (e) { toast("error", String(e)); } }}
+            onEdit={skill.origin === "local" ? () => setEditor({ open: true, skill }) : undefined}
+            inspectedText={reviewed?.skill.id === skill.id && !preview ? reviewed.text : null}
+          />
         ))}
         <button class="ghost inline-icon-button" onClick={() => { setState({ settingsOpen: false, view: "marketplace" }); }}><Icon name="arrow-up-right" size={14} /> More skill sources in Marketplace</button>
       </div>
     </div>
+    <SkillEditorDialog
+      open={editor.open}
+      skill={editor.skill}
+      onClose={() => setEditor({ open: false, skill: null })}
+      onSaved={() => { bumpComposerSkills(); void refresh(); }}
+    />
+    <SkillAuthorDialog
+      open={authoringOpen}
+      providers={authoringProviders}
+      mode={s.sessionMode}
+      settings={s.settings}
+      adapters={s.adapters}
+      onClose={() => setAuthoringOpen(false)}
+      onCreated={() => { bumpComposerSkills(); void refresh(); }}
+    />
+    {confirm && (
+      <ConfirmDialog
+        open
+        title={confirm.title}
+        message={confirm.message}
+        danger={confirm.danger}
+        confirmLabel={confirm.confirmLabel}
+        onConfirm={() => {
+          confirm.resolve(true);
+          return true;
+        }}
+        onCancel={() => {
+          confirm.resolve(false);
+          setConfirm(null);
+        }}
+      />
+    )}
+    </>
   );
 }
 

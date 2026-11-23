@@ -4,8 +4,9 @@
 //! everything else anyway. This guard is the second wall.)
 
 use std::collections::HashMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use serde_json::{json, Value};
@@ -17,6 +18,8 @@ use crate::bridge::BridgeHub;
 use crate::history::{HistoryStore, TaskMeta, TranscriptEntry};
 use crate::providers::{list_models, LocalKind, LocalProvider, ManualProvider, Provider};
 use crate::settings::{Settings, SettingsStore};
+use crate::skill_author::{self, AuthoringPhase};
+use crate::startup::{StartupLifecycle, StartupPhase, StartupSnapshot};
 use crate::terminal::TermState;
 use crate::webprov::{self, InspectorSession, WebviewState};
 use crate::workspace::Workspace;
@@ -157,8 +160,181 @@ pub fn ui_workspace_use(
     if changed {
         term.kill_all();
     }
-    settings.patch(|st| st.active_workspace_id = Some(id))?;
+    persist_active_workspace(&settings, &id)?;
     *slot_guard = Some(ws);
+    Ok(())
+}
+
+/// Persist the active workspace only when it actually changes (3R-2). Startup
+/// used to call `ui_workspace_use` unconditionally, so every launch rewrote
+/// settings.json with the same value — identical bytes, new mtime, and a
+/// pointless write on read-only or slow profiles.
+fn persist_active_workspace(settings: &SettingsStore, id: &str) -> Result<(), String> {
+    if settings.get().active_workspace_id.as_deref() == Some(id) {
+        return Ok(());
+    }
+    settings
+        .patch(|st| st.active_workspace_id = Some(id.to_string()))
+        .map(|_| ())
+}
+
+/// Boot-time opening of the saved active workspace: never persists, and
+/// re-opening the root that is already open leaves any live terminal alone.
+fn boot_open_active(
+    slot: &WorkspaceSlot,
+    settings: &SettingsStore,
+    term: &TermState,
+    id: &str,
+) -> Result<String, String> {
+    let s = settings.get();
+    let entry = s
+        .workspaces
+        .iter()
+        .find(|w| w.id == id)
+        .ok_or("workspace not found")?;
+    let path = entry.path.clone();
+    let ws = Workspace::open(std::path::Path::new(&path)).map_err(|e| e.to_string())?;
+    let mut slot_guard = slot.0.lock().unwrap();
+    // Same rule as `ui_workspace_use`: a PTY belongs to the root it was
+    // spawned in, so a different root means the old sessions must go. This
+    // only happens when the saved workspace changed outside the running app.
+    let changed = slot_guard
+        .as_ref()
+        .map(|old| old.root() != ws.root())
+        .unwrap_or(false);
+    if changed {
+        term.kill_all();
+    }
+    *slot_guard = Some(ws);
+    Ok(path)
+}
+
+/// Everything the shell needs before its first meaningful render, in one call.
+#[derive(serde::Serialize)]
+pub struct BootState {
+    pub settings: Settings,
+    pub workspaces: Vec<crate::settings::WorkspaceEntry>,
+    /// The workspace that is actually open, or null when nothing is saved or the
+    /// saved folder could not be opened (see `warnings`).
+    pub active: Option<String>,
+    pub active_workspace_path: Option<String>,
+    pub adapters: Vec<Adapter>,
+    pub providers: Value,
+    pub tasks: Value,
+    /// Non-fatal startup problems the shell must surface, not swallow.
+    pub warnings: Vec<String>,
+}
+
+/// 3R-2: one startup read. Replaces the settingsGet → workspaceList →
+/// workspaceUse → (adapters|providers|history) chain, which meant four round
+/// trips, a settings write on every launch, and a shell that could render with
+/// half its state. Opening the workspace is local-only here: no settings write,
+/// no provider start, no network.
+#[tauri::command]
+pub fn ui_boot(
+    app: AppHandle,
+    webview: Webview,
+    settings: State<'_, SettingsStore>,
+    slot: State<'_, WorkspaceSlot>,
+    term: State<'_, TermState>,
+    adapters: State<'_, AdaptersState>,
+    history: State<'_, Arc<HistoryStore>>,
+    startup: State<'_, StartupLifecycle>,
+) -> Result<BootState, String> {
+    guard(&webview)?;
+    if startup.update(StartupPhase::Booting, "Loading application state", None) {
+        let _ = app.emit_to("splash", "startup-status", startup.snapshot());
+    }
+    let s = settings.get();
+    let adapter_list = adapters.list.lock().unwrap().clone();
+    let mut warnings = Vec::new();
+    // 3S-2 recovery: restore a single valid local backup left by an interrupted
+    // save before the shell lists the library. Idempotent; ambiguous state is
+    // reported and left untouched.
+    match app_skill_root(&app).and_then(|root| crate::skills::recover_local_library(&root)) {
+        Ok(notes) => {
+            for note in notes {
+                let _ = crate::app_log::write("skills", &note);
+                warnings.push(note);
+            }
+        }
+        Err(error) => warnings.push(format!("Local skill recovery could not run: {error}")),
+    }
+    let mut active = None;
+    let mut active_workspace_path = None;
+    if let Some(id) = s.active_workspace_id.clone() {
+        match boot_open_active(&slot, &settings, &term, &id) {
+            Ok(path) => {
+                active = Some(id);
+                active_workspace_path = Some(path);
+            }
+            // Same wording the shell used for this case before 3R-2.
+            Err(e) => warnings.push(format!("Saved project folder is unavailable: {e}")),
+        }
+    }
+    let providers = json!({
+        "web": s.providers.web,
+        "ollama": s.providers.ollama,
+        "lmstudio": s.providers.lmstudio,
+        "adapters": adapter_list,
+    });
+    Ok(BootState {
+        settings: s.clone(),
+        workspaces: s.workspaces.clone(),
+        active,
+        active_workspace_path,
+        adapters: adapter_list,
+        providers,
+        tasks: json!(history.list_tasks(100)),
+        warnings,
+    })
+}
+
+/// Snapshot the current startup stage for the dedicated splash surface. The
+/// command is available only to the splash webview through its narrow ACL.
+#[tauri::command]
+pub fn ui_startup_status(
+    webview: Webview,
+    startup: State<'_, StartupLifecycle>,
+) -> Result<StartupSnapshot, String> {
+    if webview.label() != "splash" {
+        return Err(format!(
+            "startup status not allowed from webview '{}'",
+            webview.label()
+        ));
+    }
+    Ok(startup.snapshot())
+}
+
+/// Reveal the main native window after the shell has committed either its
+/// usable state or its existing BootFailure recovery surface.
+#[tauri::command]
+pub fn ui_startup_handoff(
+    app: AppHandle,
+    webview: Webview,
+    startup: State<'_, StartupLifecycle>,
+    success: bool,
+) -> Result<(), String> {
+    guard(&webview)?;
+    if !startup.reserve_handoff(success) {
+        return if startup.snapshot().handoff_complete {
+            Ok(())
+        } else {
+            Err("startup handoff is not valid in the current phase".into())
+        };
+    }
+    let main = app.get_window("main").ok_or_else(|| {
+        startup.release_handoff();
+        "main window is unavailable".to_string()
+    })?;
+    if let Err(error) = main.show() {
+        startup.release_handoff();
+        return Err(format!("could not reveal the main window: {error}"));
+    }
+    let _ = main.set_focus();
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
     Ok(())
 }
 
@@ -290,8 +466,8 @@ const TREE_ENTRY_LIMIT: usize = 400;
 fn list_workspace_dir(dir: &std::path::Path, rel_path: &str) -> Result<Value, String> {
     let mut listing: Vec<(String, bool, String)> = Vec::new();
     let mut unreadable = 0usize;
-    for entry in std::fs::read_dir(dir)
-        .map_err(|error| format!("Could not read directory: {error}"))?
+    for entry in
+        std::fs::read_dir(dir).map_err(|error| format!("Could not read directory: {error}"))?
     {
         let entry = match entry {
             Ok(entry) => entry,
@@ -420,61 +596,35 @@ fn read_workspace_file_preview(
             "Preview supports text/source files; .{extension} is not a supported text type. Use Attach files for PDF/DOCX extraction."
         ));
     }
-    let outcome = crate::tools::read_file(
-        ws,
-        &json!({"path": rel_path, "offset": offset, "limit": FILE_PREVIEW_LINE_LIMIT}),
-        FILE_PREVIEW_CAP_BYTES,
-    );
-    if !outcome.ok {
-        return Err(outcome.output);
-    }
-    let lines_read = outcome
-        .output
-        .rsplit_once('[')
-        .and_then(|(_, note)| note.strip_suffix(']'))
-        .and_then(|note| note.split_whitespace().next())
-        .and_then(|count| count.parse::<usize>().ok())
-        .unwrap_or(0);
-    let next_offset = offset.saturating_add(FILE_PREVIEW_LINE_LIMIT);
-    let has_more = if outcome.output.contains("output truncated") {
-        true
-    } else if lines_read == FILE_PREVIEW_LINE_LIMIT {
-        let probe = crate::tools::read_file(
-            ws,
-            &json!({"path": rel_path, "offset": next_offset, "limit": 1}),
-            1,
-        );
-        probe.ok
-            && probe
-                .output
-                .rsplit_once('[')
-                .and_then(|(_, note)| note.strip_suffix(']'))
-                .and_then(|note| note.split_whitespace().next())
-                .and_then(|count| count.parse::<usize>().ok())
-                .unwrap_or(0)
-                > 0
-    } else {
-        false
-    };
-    // The reader appends an AI-facing "[N lines read from line X]" trailer for
-    // its tool results. The preview shows plain file content, so the trailer is
-    // removed here and reported as structured fields instead.
-    let content = match outcome.output.rsplit_once('[') {
-        Some((body, note))
-            if note.trim_end().ends_with(']') && note.contains("lines read from line") =>
-        {
-            body.trim_end().to_string()
+    // Binary sniff (first 8 KB), same rule and message the tool reader uses.
+    if let Ok(mut file) = std::fs::File::open(&path) {
+        let mut head = [0u8; 8192];
+        let read = file.read(&mut head).unwrap_or(0);
+        if head[..read].contains(&0) {
+            return Err(format!(
+                "read_file: '{}' looks binary (NUL bytes); refusing to dump",
+                ws.display(&path)
+            ));
         }
-        _ => outcome.output.clone(),
-    };
+    }
+    // Bounded, offset-aware page reader: the preview used to pay the tool
+    // reader's from-the-start, one-byte-at-a-time scan on every page (12.4 s at
+    // offset 1,000,000 on a 64 MB file — .tmp/diag-sync). See crate::preview.
+    let page = crate::preview::read_page(
+        &path,
+        offset,
+        FILE_PREVIEW_LINE_LIMIT,
+        FILE_PREVIEW_CAP_BYTES,
+    )
+    .map_err(|error| format!("Could not read file: {error}"))?;
     Ok(json!({
         "path": ws.display(&path),
-        "content": content,
+        "content": page.content,
         "offset": offset,
         "line_limit": FILE_PREVIEW_LINE_LIMIT,
         "size_bytes": metadata.len(),
-        "has_more": has_more,
-        "lines_read": lines_read,
+        "has_more": page.has_more,
+        "lines_read": page.lines_read,
         "start_line": offset + 1,
     }))
 }
@@ -658,9 +808,7 @@ fn save_lock_entry_is_live(path: &std::path::Path) -> Option<bool> {
     let entries = registry
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    entries
-        .get(&identity)
-        .map(|weak| weak.strong_count() > 0)
+    entries.get(&identity).map(|weak| weak.strong_count() > 0)
 }
 
 // Test-only deterministic fault injection for the temp-write path (CP4
@@ -890,6 +1038,52 @@ pub fn ui_settings_set(
     Ok(saved)
 }
 
+/// Persist the user's deliberate mode preference. This affects presentation
+/// only; it neither authorizes nor changes any coding command/session.
+#[tauri::command]
+pub fn ui_mode_set_last(
+    webview: Webview,
+    settings: State<'_, SettingsStore>,
+    mode: String,
+) -> Result<crate::settings::AppMode, String> {
+    guard(&webview)?;
+    let mode = crate::settings::AppMode::parse(&mode)
+        .ok_or_else(|| "unknown mode; expected coding or study".to_string())?;
+    settings.set_last_mode(mode)?;
+    Ok(mode)
+}
+
+/// Set the runtime-only mode authority used by backend authorization checks.
+/// This is deliberately separate from `ui_mode_set_last`: the persisted
+/// preference never seeds or changes this state, and this command never writes
+/// settings.
+#[tauri::command]
+pub fn ui_mode_session_set(
+    webview: Webview,
+    app: AppHandle,
+    session: State<'_, crate::session_mode::SessionModeState>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    mode: String,
+) -> Result<crate::session_mode::SessionMode, String> {
+    guard(&webview)?;
+    let next = crate::session_mode::SessionMode::parse(&mode)
+        .ok_or_else(|| "unknown session mode; expected none, coding or study".to_string())?;
+    // The transition and the consent invalidation share the session-mode lock
+    // with `ui_skill_author_start`'s check-and-reserve, so a web consent can
+    // never be installed after this transition observed an empty slot.
+    let (applied, invalidated) =
+        skill_author::apply_session_mode(authoring.inner(), session.inner(), next);
+    if let Some(request_id) = invalidated {
+        skill_author::emit(
+            &app,
+            &request_id,
+            "invalidated",
+            json!({ "reason": "mode_changed" }),
+        );
+    }
+    Ok(applied)
+}
+
 #[tauri::command]
 pub fn ui_adapters_list(
     webview: Webview,
@@ -990,8 +1184,14 @@ pub async fn ui_adapter_capture(
     Ok(json!({"kind": kind, "selector": selector}))
 }
 
+/// Finishing the inspector unmounts the provider webview, which takes
+/// `WebviewState::lifecycle` and tears down the WebView2 child. It is `async`
+/// so Tauri runs it on the async runtime: a synchronous command executes on the
+/// window thread, and `webprov::mount` holds that same lock while it waits for
+/// the window thread to service `add_child`. A close racing a mount then
+/// deadlocks the message loop and freezes the entire window.
 #[tauri::command]
-pub fn ui_adapter_finish_inspector(
+pub async fn ui_adapter_finish_inspector(
     webview: Webview,
     app: AppHandle,
     state: State<'_, Arc<WebviewState>>,
@@ -1088,22 +1288,28 @@ pub async fn ui_providers_login(
     Ok(())
 }
 
+/// `async` for the reason documented on `ui_adapter_finish_inspector`: this
+/// command takes `lifecycle`, which `mount` holds across window-thread work.
 #[tauri::command]
-pub fn ui_providers_close(
+pub async fn ui_providers_close(
     webview: Webview,
     app: AppHandle,
     state: State<'_, Arc<WebviewState>>,
 ) -> Result<(), String> {
     guard(&webview)?;
-    if *state.task_active.lock().unwrap() {
-        return Err("cannot close the provider webview while an agent task is active".into());
+    if *state.task_active.lock().unwrap() || state.probe_active.load(Ordering::Acquire) {
+        return Err(
+            "cannot close the provider webview while a task or READY check is active".into(),
+        );
     }
     webprov::unmount_if_any(&app, &state);
     Ok(())
 }
 
+/// `async` for the same reason as `ui_providers_close`; it also deletes the
+/// profile directory, which must never run on the window thread.
 #[tauri::command]
-pub fn ui_provider_clear_session(
+pub async fn ui_provider_clear_session(
     webview: Webview,
     app: AppHandle,
     state: State<'_, Arc<WebviewState>>,
@@ -1120,7 +1326,7 @@ pub fn ui_provider_clear_session(
     {
         return Err("provider profile not found".into());
     }
-    webprov::clear_profile_session(&app, &state, &profile_id)
+    webprov::clear_profile_session(&app, &state, &profile_id).await
 }
 
 /// Step 2 (I): metadata-only snapshot of recent request lifecycles across ALL
@@ -1573,6 +1779,20 @@ fn dom_shape(detail: &Value) -> String {
     }
 }
 
+/// Clears the probe ownership flags even when the probe returns early or fails.
+/// Session cleanup is restored explicitly after the probe body, while
+/// `probe_active` still keeps task starts and Close out.
+struct ProbeActiveGuard<'a>(&'a WebviewState);
+
+impl Drop for ProbeActiveGuard<'_> {
+    fn drop(&mut self) {
+        // This guard is created only after the probe has exclusive ownership,
+        // so clearing the shared task flag here is safe on every early return.
+        *self.0.task_active.lock().unwrap() = false;
+        self.0.probe_active.store(false, Ordering::Release);
+    }
+}
+
 /// The harmless prompt used by the one-click READY check (Phase I).
 pub const PROVIDER_READY_PROMPT: &str =
     "For this connectivity check, reply with exactly READY. Do not use tools.";
@@ -1595,57 +1815,94 @@ pub async fn ui_provider_probe(
     let state: State<'_, Arc<WebviewState>> = app.state();
     let hub: State<'_, Arc<BridgeHub>> = app.state();
     let relay: State<'_, Arc<crate::providers::RelaySlot>> = app.state();
-    if active.get().is_some() {
-        return Err("a task is running — stop it before running the READY check".into());
+    // Take the same active-task lock the task-start commands use. Checking the
+    // probe flag while holding it means a task cannot slip in between the two.
+    {
+        let active_guard = active.0.lock().unwrap();
+        if active_guard.is_some() {
+            return Err("a task is running — stop it before running the READY check".into());
+        }
+        if state
+            .probe_active
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("a READY check is already running".into());
+        }
     }
-    if !provider_id.starts_with("web:") {
-        return Err("the READY check is available for browser providers only".into());
-    }
-    let settings = settings.get();
-    let mut provider = build_provider(
-        &app,
-        &settings,
-        &adapters,
-        state.inner(),
-        hub.inner(),
-        relay.inner(),
-        &provider_id,
-    )?;
-    let Provider::Web(w) = &mut provider else {
-        return Err("the READY check is available for browser providers only".into());
-    };
-    // Bound the probe: a silent page must not hold the check for the full
-    // provider deadline (default 7 minutes).
-    w.adapter.response_timeout_ms = w.adapter.response_timeout_ms.min(90_000);
-    // Keep the provider webview alive for the duration of the check.
+    let _probe_guard = ProbeActiveGuard(state.inner());
+    // Claim the provider lifecycle before any fallible setup. Close and task
+    // start both consult this flag, so neither can slip into the probe window.
     *state.task_active.lock().unwrap() = true;
-    let started = std::time::Instant::now();
-    let outcome = async {
-        w.send(
-            "neelima-ready-check",
-            "neelima-ready-check",
-            PROVIDER_READY_PROMPT,
-            false,
-        )
-        .await
-        .map_err(|e| e.message())?;
-        w.wait_reply(Arc::new(tokio::sync::Notify::new())).await
+    // Everything fallible stays inside this block so the cleanup below runs on
+    // every outcome: early rejection, build failure, send failure and success.
+    let mut probe_session = None;
+    let result: Result<Value, String> = async {
+        if !provider_id.starts_with("web:") {
+            return Err("the READY check is available for browser providers only".into());
+        }
+        let settings = settings.get();
+        let mut provider = build_provider(
+            &app,
+            &settings,
+            &adapters,
+            state.inner(),
+            hub.inner(),
+            relay.inner(),
+            &provider_id,
+        )?;
+        let Provider::Web(w) = &mut provider else {
+            return Err("the READY check is available for browser providers only".into());
+        };
+        // Bound the probe: a silent page must not hold the check for the full
+        // provider deadline (default 7 minutes).
+        w.adapter.response_timeout_ms = w.adapter.response_timeout_ms.min(90_000);
+        // The provider webview is kept alive by the task flag claimed above.
+        let started = std::time::Instant::now();
+        let sent = w
+            .send(
+                "neelima-ready-check",
+                "neelima-ready-check",
+                PROVIDER_READY_PROMPT,
+                false,
+            )
+            .await
+            .map_err(|e| e.message());
+        // Capture the session even when the send failed after mounting.
+        probe_session = w.session;
+        let outcome = match sent {
+            Ok(()) => w.wait_reply(Arc::new(tokio::sync::Notify::new())).await,
+            Err(error) => Err(error),
+        };
+        match outcome {
+            Ok(reply) => {
+                let request_id = w.state.active_request.lock().unwrap().clone();
+                Ok(json!({
+                    "ok": true,
+                    "ready": reply.trim().eq_ignore_ascii_case("READY"),
+                    "reply": reply,
+                    "elapsed_ms": started.elapsed().as_millis() as u64,
+                    "request_id": request_id,
+                }))
+            }
+            Err(e) => Err(e),
+        }
     }
     .await;
+    // Restore the hidden-provider idle sweep while the probe still owns the
+    // window, so neither a task start nor Close can slip in between. A probe
+    // that mounted a hidden provider suppressed the hide-path timer; one that
+    // failed before mounting must not strand a provider that was already
+    // mounted. Using the probe's own session when it had one keeps late
+    // cleanup harmless: the generation check skips a Close or replacement.
     *state.task_active.lock().unwrap() = false;
-    match outcome {
-        Ok(reply) => {
-            let request_id = w.state.active_request.lock().unwrap().clone();
-            Ok(json!({
-                "ok": true,
-                "ready": reply.trim().eq_ignore_ascii_case("READY"),
-                "reply": reply,
-                "elapsed_ms": started.elapsed().as_millis() as u64,
-                "request_id": request_id,
-            }))
-        }
-        Err(e) => Err(e),
+    if let Some(session) = webprov::probe_cleanup_session(
+        probe_session,
+        webprov::current_session_generation(state.inner()),
+    ) {
+        webprov::schedule_hidden_idle_cleanup(&app, state.inner().as_ref(), session);
     }
+    result
 }
 
 #[tauri::command]
@@ -1765,6 +2022,25 @@ fn context_kind_for(
     }
 }
 
+/// 3S-3: the single skill-selection authority for new tasks and continuations.
+/// Root containment plus `skills::task_context` (8-skill limit, location
+/// prefix, safe ID, existence, enabled, bounded budget) run before either
+/// command publishes an active task, so a rejected selection starts nothing
+/// and cannot leave partial task state behind.
+fn skill_context_for(
+    app: &AppHandle,
+    workspace_root: &std::path::Path,
+    skill_ids: &[String],
+    skill_budget: usize,
+) -> Result<String, String> {
+    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let app_skills = config_dir.join("skills");
+    let workspace_skills = workspace_root.join(".neelima").join("skills");
+    crate::skills::validate_root_under(&config_dir, &app_skills)?;
+    crate::skills::validate_root_under(workspace_root, &workspace_skills)?;
+    crate::skills::task_context(&app_skills, Some(&workspace_skills), skill_ids, skill_budget)
+}
+
 /// Tauri commands must take their State/params as individual arguments, so
 /// >7 args is normal here; the clippy gate exempts command entry points.
 #[allow(clippy::too_many_arguments)]
@@ -1772,6 +2048,7 @@ fn context_kind_for(
 pub fn ui_task_start(
     webview: Webview,
     app: AppHandle,
+    gate: State<'_, Arc<crate::checkpoints::CheckpointGate>>,
     slot: State<'_, WorkspaceSlot>,
     settings: State<'_, SettingsStore>,
     adapters: State<'_, AdaptersState>,
@@ -1780,6 +2057,7 @@ pub fn ui_task_start(
     hub: State<'_, Arc<BridgeHub>>,
     relay: State<'_, Arc<crate::providers::RelaySlot>>,
     active: State<'_, ActiveAgent>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
     prompt: String,
     provider_id: String,
     skill_ids: Vec<String>,
@@ -1791,9 +2069,30 @@ pub fn ui_task_start(
     if request_id.len() != 32 || !request_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid task start request ID".into());
     }
+    // A stranded consent must never block work beyond its 300 s window: reap
+    // lazily before the atomic task/authoring check below.
+    reap_expired_consent(&app, authoring.inner());
+    // Checkpoint Git work now runs on a worker, so the old implicit "sync
+    // commands share one thread" ordering no longer keeps a task from starting
+    // mid-snapshot (or mid-restore). The reservation below is held until this
+    // function returns — deliberately past `*active_guard = Some(...)` and the
+    // worker spawn — so there is no instant where neither the gate nor the task
+    // state protects the window between them: while the lease lives a
+    // checkpoint is refused as busy, and once it drops the checkpoint side sees
+    // the published task and refuses for that reason. The binding must stay a
+    // named local; `let _ =` would drop the lease immediately. Lock order stays
+    // gate -> agent, the same as the checkpoint commands.
+    let _checkpoint_reservation = gate.begin_task_start()?;
     let mut active_guard = active.0.lock().unwrap();
-    if active_guard.is_some() {
-        return Err("a task is already running — stop it first".into());
+    // 3S-4a: task start is serialized against authoring while holding the same
+    // active-task lock the authoring start command takes. This makes "task or
+    // authoring, never both" an atomic decision rather than two independent
+    // preflight checks.
+    skill_author::check_task_start(active_guard.is_some(), &authoring)?;
+    if webview_state.probe_active.load(Ordering::Acquire) {
+        return Err(
+            "a READY check is running — wait for it to finish before starting a task".into(),
+        );
     }
     // Step 3: the composer may disable context or veto individual files. The
     // list can only remove files; the backend still decides what is read.
@@ -1801,17 +2100,7 @@ pub fn ui_task_start(
         .map(|c| crate::context::Options::sanitized(c.enabled, c.exclude))
         .unwrap_or_default();
     let ws = ws_from(&slot)?;
-    let config_dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
-    let app_skills = config_dir.join("skills");
-    let workspace_skills = ws.root().join(".neelima").join("skills");
-    crate::skills::validate_root_under(&config_dir, &app_skills)?;
-    crate::skills::validate_root_under(ws.root(), &workspace_skills)?;
-    let skill_context = crate::skills::task_context(
-        &app_skills,
-        Some(&workspace_skills),
-        &skill_ids,
-        skill_budget,
-    )?;
+    let skill_context = skill_context_for(&app, ws.root(), &skill_ids, skill_budget)?;
     let settings_snapshot = settings.get();
     let provider = build_provider(
         &app,
@@ -1859,6 +2148,49 @@ pub fn ui_task_start(
     Ok(response_task_id)
 }
 
+/// 3S-4a: authoring has its own provider constructor. It has no web branch and
+/// no bridge/webview access, so even a caller that bypasses the UI cannot turn
+/// authoring into a web-provider request.
+fn build_authoring_provider(
+    app: &AppHandle,
+    settings: &Settings,
+    relay: &Arc<crate::providers::RelaySlot>,
+    provider_id: &str,
+) -> Result<Provider, String> {
+    skill_author::provider_allowed(provider_id)?;
+    match provider_id {
+        "ollama" => {
+            let cfg = settings
+                .providers
+                .ollama
+                .clone()
+                .ok_or("Ollama not configured — open Settings")?;
+            Ok(Provider::Local(LocalProvider::new_authoring(
+                LocalKind::Ollama,
+                cfg,
+            )))
+        }
+        "lmstudio" => {
+            let cfg = settings
+                .providers
+                .lmstudio
+                .clone()
+                .ok_or("LM Studio not configured — open Settings")?;
+            Ok(Provider::Local(LocalProvider::new_authoring(
+                LocalKind::LmStudio,
+                cfg,
+            )))
+        }
+        "manual" => Ok(Provider::Manual(ManualProvider::new_authoring(
+            app.clone(),
+            relay.clone(),
+        ))),
+        other => Err(format!(
+            "provider '{other}' is not available for AI skill authoring"
+        )),
+    }
+}
+
 fn build_provider(
     app: &AppHandle,
     settings: &Settings,
@@ -1893,6 +2225,9 @@ fn build_provider(
             adapter,
             hub: hub.clone(),
             state: webview_state.clone(),
+            session: None,
+            silent: false,
+            submit_guard: None,
         })));
     }
     match provider_id {
@@ -1946,6 +2281,7 @@ pub fn ui_task_stop(webview: Webview, active: State<'_, ActiveAgent>) -> Result<
 pub fn ui_task_continue(
     webview: Webview,
     app: AppHandle,
+    gate: State<'_, Arc<crate::checkpoints::CheckpointGate>>,
     slot: State<'_, WorkspaceSlot>,
     settings: State<'_, SettingsStore>,
     adapters: State<'_, AdaptersState>,
@@ -1954,19 +2290,33 @@ pub fn ui_task_continue(
     hub: State<'_, Arc<BridgeHub>>,
     relay: State<'_, Arc<crate::providers::RelaySlot>>,
     active: State<'_, ActiveAgent>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
     task_id: String,
     provider_id: String,
     prompt: String,
     request_id: String,
     context: Option<crate::context::Options>,
+    skill_ids: Vec<String>,
+    skill_budget: usize,
 ) -> Result<String, String> {
     guard(&webview)?;
     if request_id.len() != 32 || !request_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid task start request ID".into());
     }
+    // Same stale-consent cleanup as `ui_task_start`.
+    reap_expired_consent(&app, authoring.inner());
+    // This is the second command that publishes an active task, so it takes the
+    // same reservation as `ui_task_start` and must hold it to the end of the
+    // body. Without it a Continue click could start a task while a checkpoint
+    // snapshot or restore is running on the background worker — a window that
+    // only exists because checkpoint Git work no longer runs on this thread.
+    let _checkpoint_reservation = gate.begin_task_start()?;
     let mut active_guard = active.0.lock().unwrap();
-    if active_guard.is_some() {
-        return Err("a task is already running — stop it first".into());
+    skill_author::check_task_start(active_guard.is_some(), &authoring)?;
+    if webview_state.probe_active.load(Ordering::Acquire) {
+        return Err(
+            "a READY check is running — wait for it to finish before starting a task".into(),
+        );
     }
     if prompt.trim().is_empty() {
         return Err("enter a message to continue this task".into());
@@ -1985,6 +2335,10 @@ pub fn ui_task_continue(
     if source_task.workspace != ws.display_name() {
         return Err("select the workspace used by this task before continuing it".into());
     }
+    // 3S-3: continuation carries the same explicit skill selection as a new
+    // task. Resolved only after the source task and its workspace are proven,
+    // and before `*active_guard` publishes anything.
+    let skill_context = skill_context_for(&app, ws.root(), &skill_ids, skill_budget)?;
     let settings_snapshot = settings.get();
     let provider = build_provider(
         &app,
@@ -2010,7 +2364,7 @@ pub fn ui_task_continue(
         task_id: new_task_id,
         conversation_id,
         prompt,
-        skill_context: String::new(),
+        skill_context,
         context: context
             .map(|c| crate::context::Options::sanitized(c.enabled, c.exclude))
             .unwrap_or_default(),
@@ -2170,59 +2524,87 @@ pub fn ui_terminal_kill(
 #[tauri::command]
 pub fn ui_checkpoint_list(
     webview: Webview,
+    gate: State<'_, Arc<crate::checkpoints::CheckpointGate>>,
     slot: State<'_, WorkspaceSlot>,
 ) -> Result<Vec<crate::checkpoints::Checkpoint>, String> {
     guard(&webview)?;
+    // This reads the same Git repository a worker snapshot may be writing, so
+    // it takes the gate. It fails fast rather than waiting on the window
+    // thread: the alternative is a freeze behind a long snapshot.
+    let _lease = gate.begin(|| None)?;
     let ws = ws_from(&slot)?;
     crate::checkpoints::list(&ws)
 }
 
 #[tauri::command]
-pub fn ui_checkpoint_create(
+pub async fn ui_checkpoint_create(
     webview: Webview,
+    gate: State<'_, Arc<crate::checkpoints::CheckpointGate>>,
     agent: State<'_, crate::agent::ActiveAgent>,
     slot: State<'_, WorkspaceSlot>,
     label: String,
 ) -> Result<crate::checkpoints::Checkpoint, String> {
     guard(&webview)?;
-    let active_guard = agent.0.lock().unwrap();
-    if active_guard.is_some() {
-        return Err("cannot create a manual checkpoint while a task is active".into());
-    }
     let ws = ws_from(&slot)?;
-    crate::checkpoints::snapshot(&ws, &label)
+    // The Git work runs on the blocking pool. A cold snapshot of a large
+    // workspace takes minutes; running it on the window thread froze the whole
+    // window for that time (.tmp/diag-sync: 107.8 s, 1474/1476 pings hung).
+    crate::checkpoints::run_off_thread(
+        Arc::clone(&gate),
+        || {
+            crate::checkpoints::task_conflict_message(
+                &agent.0,
+                "cannot create a manual checkpoint while a task is active",
+            )
+        },
+        move || crate::checkpoints::snapshot(&ws, &label),
+    )
+    .await
 }
 
 #[tauri::command]
 pub fn ui_checkpoint_restore_preview(
     webview: Webview,
+    gate: State<'_, Arc<crate::checkpoints::CheckpointGate>>,
     slot: State<'_, WorkspaceSlot>,
     agent: State<'_, crate::agent::ActiveAgent>,
     id: String,
 ) -> Result<crate::checkpoints::RestorePreview, String> {
     guard(&webview)?;
-    let active_guard = agent.0.lock().unwrap();
-    if active_guard.is_some() {
-        return Err("stop the active task before restoring a checkpoint".into());
-    }
+    let _lease = gate.begin(|| {
+        crate::checkpoints::task_conflict_message(
+            &agent.0,
+            "stop the active task before restoring a checkpoint",
+        )
+    })?;
     let ws = ws_from(&slot)?;
     crate::checkpoints::restore_preview(&ws, &id)
 }
 
 #[tauri::command]
-pub fn ui_checkpoint_restore(
+pub async fn ui_checkpoint_restore(
     webview: Webview,
+    gate: State<'_, Arc<crate::checkpoints::CheckpointGate>>,
     slot: State<'_, WorkspaceSlot>,
     agent: State<'_, crate::agent::ActiveAgent>,
     id: String,
 ) -> Result<crate::checkpoints::RestoreResult, String> {
     guard(&webview)?;
-    let active_guard = agent.0.lock().unwrap();
-    if active_guard.is_some() {
-        return Err("stop the active task before restoring a checkpoint".into());
-    }
     let ws = ws_from(&slot)?;
-    crate::checkpoints::restore(&ws, &id)
+    // Restore is destructive and also snapshots a pre-restore backup, so it is
+    // the longest checkpoint path. It runs on the blocking pool for the same
+    // reason as create: the window must stay responsive throughout.
+    crate::checkpoints::run_off_thread(
+        Arc::clone(&gate),
+        || {
+            crate::checkpoints::task_conflict_message(
+                &agent.0,
+                "stop the active task before restoring a checkpoint",
+            )
+        },
+        move || crate::checkpoints::restore(&ws, &id),
+    )
+    .await
 }
 
 #[tauri::command]
@@ -2340,6 +2722,16 @@ fn skill_root(
         }
         _ => Err("skill location must be app or workspace".into()),
     }
+}
+
+/// Local authoring is app-library-only. No caller-supplied location or path
+/// reaches the filesystem: the root is resolved here, and relative file names
+/// are validated by `skills`.
+fn app_skill_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let base = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    let root = base.join("skills");
+    crate::skills::validate_root_under(&base, &root)?;
+    Ok(root)
 }
 
 #[tauri::command]
@@ -2469,6 +2861,7 @@ pub async fn ui_skill_update_preview(
         .into_iter()
         .find(|s| s.id == id)
         .ok_or("installed skill not found")?;
+    crate::skills::ensure_updatable(&skill)?;
     crate::skills::preview(
         &format!("https://github.com/{}", skill.source_repo),
         &skill.branch,
@@ -2488,6 +2881,403 @@ pub fn ui_skill_read(
 ) -> Result<String, String> {
     guard(&webview)?;
     crate::skills::read_skill(&skill_root(&app, &slot, &location)?, &id)
+}
+
+#[tauri::command]
+pub fn ui_skill_local_create(
+    webview: Webview,
+    app: AppHandle,
+    files: std::collections::BTreeMap<String, String>,
+) -> Result<crate::skills::InstalledSkill, String> {
+    guard(&webview)?;
+    crate::skills::create_local(&app_skill_root(&app)?, &files)
+}
+
+/// Drop a pending web consent whose 300 s window elapsed. Expiry is a no-op
+/// when a local/manual exchange is running, and performs no transmission.
+fn reap_expired_consent(app: &AppHandle, authoring: &skill_author::AuthoringSlot) {
+    if let Some(request_id) = authoring.expire_if_due(tokio::time::Instant::now()) {
+        skill_author::emit(app, &request_id, "expired", json!({}));
+    }
+}
+
+/// Start one isolated authoring exchange. The caller supplies only a
+/// description and an allowed provider id; Rust issues the request ID. No
+/// mode, workspace, output path, tool flag or save destination is accepted.
+/// Web providers stop at an isolated consent slot: no provider is built and no
+/// webview or network capability is reachable from that branch.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn ui_skill_author_start(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    adapters: State<'_, AdaptersState>,
+    session: State<'_, crate::session_mode::SessionModeState>,
+    active: State<'_, ActiveAgent>,
+    relay: State<'_, Arc<crate::providers::RelaySlot>>,
+    webview_state: State<'_, Arc<WebviewState>>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    description: String,
+    provider_id: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    reap_expired_consent(&app, authoring.inner());
+    skill_author::validate_description(&description)?;
+
+    let is_web = provider_id.starts_with("web:");
+    let web_consent = if is_web {
+        skill_author::require_coding_mode(session.get())?;
+        let settings_snapshot = settings.get();
+        let adapters_snapshot = adapters.list.lock().unwrap().clone();
+        Some(skill_author::prepare_web_consent(
+            &settings_snapshot,
+            &adapters_snapshot,
+            &provider_id,
+            &description,
+        )?)
+    } else {
+        // Local/manual authoring stays available in every mode (decision 2A).
+        skill_author::provider_allowed(&provider_id)?;
+        None
+    };
+
+    // Lock order is active -> authoring, matching task start; the web branch
+    // nests the session-mode lock between them (active -> mode -> slot).
+    // Holding the active-task guard across begin() makes the task/authoring
+    // exclusion atomic in both directions.
+    let active_guard = active.0.lock().unwrap();
+    skill_author::check_authoring_start(active_guard.is_some())?;
+    let request_id = skill_author::new_request_id();
+    let cancel = if let Some(consent) = web_consent.as_ref() {
+        // The Coding check and the slot insertion hold the session-mode lock,
+        // so `ui_mode_session_set` cannot land between them and leave a pending
+        // consent under a stale mode. Lock order stays active -> mode -> slot.
+        skill_author::reserve_web_consent(
+            authoring.inner(),
+            session.inner(),
+            &request_id,
+            consent.clone(),
+            tokio::time::Instant::now(),
+        )?;
+        None
+    } else {
+        Some(authoring.begin(&request_id)?)
+    };
+    drop(active_guard);
+
+    if let Some(consent) = web_consent {
+        // One server-side timer, guarded by the server-issued ID. A newer
+        // consent has a different ID, so this timer can only clear its own.
+        let deadline = tokio::time::Instant::now() + skill_author::CONSENT_TTL;
+        let slot = authoring.inner().clone();
+        let timer_app = app.clone();
+        let timer_id = request_id.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep_until(deadline).await;
+            if slot.expire_at(&timer_id, tokio::time::Instant::now()) {
+                skill_author::emit(&timer_app, &timer_id, "expired", json!({}));
+            }
+        });
+        let provider = json!({
+            "profile_id": consent.profile_id,
+            "name": consent.provider_name,
+            "url": consent.effective_url,
+            "adapter": consent.adapter_name,
+        });
+        return Ok(json!({
+            "request_id": request_id,
+            "status": "awaiting_consent",
+            "provider": provider,
+            "prompt": consent.prompt,
+            "new_chat": consent.has_new_chat,
+            "requires_acknowledgement": !consent.has_new_chat,
+            "consent_expires_in_ms": skill_author::CONSENT_TTL.as_millis() as u64,
+        }));
+    }
+
+    let cancel = cancel.expect("local/manual start reserves a cancellation signal");
+    let settings_snapshot = settings.get();
+    let provider = match build_authoring_provider(
+        &app,
+        &settings_snapshot,
+        relay.inner(),
+        &provider_id,
+    ) {
+        Ok(provider) => provider,
+        Err(error) => {
+            authoring.finish(&request_id);
+            return Err(error);
+        }
+    };
+
+    let slot = authoring.inner().clone();
+    let state = webview_state.inner().clone();
+    let run_app = app.clone();
+    let run_request_id = request_id.clone();
+    let run_provider_id = provider_id.clone();
+    tauri::async_runtime::spawn(async move {
+        skill_author::run(
+            run_app,
+            provider,
+            run_provider_id,
+            description,
+            run_request_id,
+            cancel,
+            slot,
+            state,
+        )
+        .await;
+    });
+
+    Ok(json!({ "request_id": request_id, "status": "started" }))
+}
+
+/// Record the one-shot current-conversation acknowledgement for exactly one
+/// pending consent. This never transmits anything and is never persisted.
+#[tauri::command]
+pub fn ui_skill_author_acknowledge(
+    webview: Webview,
+    app: AppHandle,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    request_id: String,
+) -> Result<(), String> {
+    guard(&webview)?;
+    reap_expired_consent(&app, authoring.inner());
+    authoring.acknowledge(&request_id)
+}
+
+/// Validate and consume a prepared web consent, then start the web authoring
+/// run (3S-4b-2). Coding mode, the provider configuration, the acknowledgement
+/// and the 300 s deadline are checked and the consent is consumed as one
+/// ordered decision under the session-mode lock, and the exact adapter that was
+/// validated is captured inside that same decision. On approval the request
+/// moves to `Preparing`, the silent provider is constructed from the approved
+/// snapshot, execution is spawned and `status: "started"` is returned. The
+/// consent itself is one-shot: a second confirm is refused.
+#[tauri::command]
+pub fn ui_skill_author_confirm(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    adapters: State<'_, AdaptersState>,
+    session: State<'_, crate::session_mode::SessionModeState>,
+    hub: State<'_, Arc<BridgeHub>>,
+    webview_state: State<'_, Arc<WebviewState>>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    request_id: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    reap_expired_consent(&app, authoring.inner());
+
+    // Mode, configuration, deadline and consent consumption are one ordered
+    // decision. The mode lock is taken first, then the settings and adapter
+    // locks stay held for the whole critical section, so the configuration
+    // validated is the configuration in force at consumption. Lock order:
+    // mode -> settings -> adapters -> authoring-slot. No path acquires the
+    // settings lock while holding the mode lock, so the order has no reverse
+    // edge.
+    let now = tokio::time::Instant::now();
+    let (authorized, approved_adapter) = session.inner().locked(|mode| {
+        settings.with_locked(|current_settings| {
+            let adapters_guard = adapters.list.lock().unwrap();
+            let outcome = skill_author::authorize_web_consent_locked(
+                authoring.inner(),
+                *mode,
+                &request_id,
+                now,
+                current_settings,
+                &adapters_guard,
+            );
+            // Capture the exact adapter that was validated, still inside the
+            // critical section, so execution cannot be pointed at a different
+            // adapter that appears after authorization.
+            let adapter = match &outcome {
+                Ok(skill_author::ConsentAuthorization::Approved(consent)) => adapters_guard
+                    .iter()
+                    .find(|adapter| adapter.id == consent.snapshot.adapter_id)
+                    .cloned(),
+                _ => None,
+            };
+            (outcome, adapter)
+        })
+    });
+
+    let consent = match authorized {
+        Ok(skill_author::ConsentAuthorization::Approved(consent)) => consent,
+        Ok(skill_author::ConsentAuthorization::Expired(expired_id)) => {
+            skill_author::emit(&app, &expired_id, "expired", json!({}));
+            return Err(
+                "consent_expired: the 300 s consent window elapsed before confirmation".into(),
+            );
+        }
+        Ok(skill_author::ConsentAuthorization::Invalidated {
+            request_id: invalidated,
+            reason,
+            error,
+        }) => {
+            skill_author::emit(
+                &app,
+                &invalidated,
+                "invalidated",
+                json!({ "reason": reason }),
+            );
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(mut adapter) = approved_adapter else {
+        authoring.inner().finish(&request_id);
+        return Err(
+            "provider_configuration_changed: the authorized adapter is no longer available".into(),
+        );
+    };
+    // The user consented to the profile's effective URL, which may override the
+    // adapter default. The provider must mount exactly that URL; it was already
+    // checked against the adapter's allowed domain during validation.
+    adapter.url = consent.snapshot.effective_url.clone();
+    let Some(cancel) = authoring.inner().cancel_signal(&request_id) else {
+        authoring.inner().finish(&request_id);
+        return Err("authoring_cancelled: the request ended before execution started".into());
+    };
+
+    let snapshot = consent.snapshot.clone();
+    skill_author::emit(
+        &app,
+        &request_id,
+        "authorized",
+        json!({ "provider": snapshot.provider_name, "profile_id": snapshot.profile_id }),
+    );
+
+    // 3S-4b-2: execution starts only after the atomic authorization above. The
+    // provider is built from the approved snapshot and the validated adapter;
+    // it is silent (no normal request-registry or task-ledger entry).
+    let provider = crate::webprov::WebProvider::new_authoring(
+        app.clone(),
+        snapshot.profile_id.clone(),
+        adapter,
+        hub.inner().clone(),
+        webview_state.inner().clone(),
+    );
+    let run_app = app.clone();
+    let run_slot = authoring.inner().clone();
+    let run_state = webview_state.inner().clone();
+    let run_request_id = request_id.clone();
+    tauri::async_runtime::spawn(async move {
+        skill_author::run_web(
+            run_app,
+            provider,
+            consent,
+            run_request_id,
+            cancel,
+            run_slot,
+            run_state,
+        )
+        .await;
+    });
+
+    Ok(json!({
+        "request_id": request_id,
+        "status": "started",
+        "provider": {
+            "profile_id": snapshot.profile_id,
+            "name": snapshot.provider_name,
+            "url": snapshot.effective_url,
+            "adapter": snapshot.adapter_name,
+        },
+        "prompt": snapshot.prompt,
+    }))
+}
+
+#[tauri::command]
+pub fn ui_skill_author_cancel(
+    webview: Webview,
+    app: AppHandle,
+    webview_state: State<'_, Arc<WebviewState>>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    request_id: String,
+) -> Result<(), String> {
+    guard(&webview)?;
+    reap_expired_consent(&app, authoring.inner());
+    // Cancellation is deliberately idempotent: dialog teardown must never fail
+    // and a cancel can never transmit. A pending consent is simply released.
+    if let Some(cancelled) = authoring.cancel(&request_id) {
+        cancelled.cancel.notify_waiters();
+        // Revoke the webview lease now. A runner still blocked in a page RPC
+        // then fails its submission-start guard and cannot clean up (or send
+        // through) a newer request's provider window.
+        webprov::release_webview(&app, webview_state.inner(), &request_id);
+        skill_author::emit(
+            &app,
+            &request_id,
+            "cancelled",
+            json!({ "committed": cancelled.committed }),
+        );
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ui_skill_author_reply(
+    webview: Webview,
+    app: AppHandle,
+    relay: State<'_, Arc<crate::providers::RelaySlot>>,
+    authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    request_id: String,
+    text: String,
+) -> Result<(), String> {
+    guard(&webview)?;
+    reap_expired_consent(&app, authoring.inner());
+    if !matches!(
+        authoring.phase(&request_id),
+        Some(AuthoringPhase::AwaitingReply)
+    ) {
+        return Err("no authoring request is waiting for a reply".into());
+    }
+    if text.len() > skill_author::MAX_REPLY_BYTES {
+        return Err(format!(
+            "authoring reply is too large ({} bytes; maximum {})",
+            text.len(),
+            skill_author::MAX_REPLY_BYTES
+        ));
+    }
+    if !relay.deliver(text) {
+        return Err("no manual authoring relay is active".into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn ui_skill_local_save(
+    webview: Webview,
+    app: AppHandle,
+    id: String,
+    files: std::collections::BTreeMap<String, String>,
+    expected_updated_at: u64,
+) -> Result<crate::skills::InstalledSkill, String> {
+    guard(&webview)?;
+    crate::skills::save_local(&app_skill_root(&app)?, &id, &files, expected_updated_at)
+}
+
+#[tauri::command]
+pub fn ui_skill_local_files(
+    webview: Webview,
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<crate::skills::SkillFile>, String> {
+    guard(&webview)?;
+    crate::skills::local_files(&app_skill_root(&app)?, &id)
+}
+
+#[tauri::command]
+pub fn ui_skill_file_read(
+    webview: Webview,
+    app: AppHandle,
+    id: String,
+    path: String,
+) -> Result<String, String> {
+    guard(&webview)?;
+    crate::skills::read_local_file(&app_skill_root(&app)?, &id, &path)
 }
 
 #[tauri::command]
@@ -2656,6 +3446,74 @@ mod file_preview_tests {
         fs::remove_dir_all(ws.root()).ok();
     }
 
+    /// 3Q-2b review follow-up: an oversized file must be a bounded, clearly
+    /// paged preview — never the whole file under a "complete" label.
+    #[test]
+    fn preview_caps_an_oversized_file_and_reports_more_pages() {
+        let ws = workspace("oversized");
+        let line = format!("{}\n", "x".repeat(200));
+        fs::write(ws.root().join("large.log"), line.repeat(800)).unwrap();
+        let on_disk = fs::metadata(ws.root().join("large.log")).unwrap().len();
+        assert!(
+            on_disk > 100 * 1024,
+            "fixture is genuinely oversized: {on_disk}"
+        );
+
+        let page = read_workspace_file_preview(&ws, "large.log", 0).unwrap();
+        let body = page["content"].as_str().unwrap();
+        assert!(
+            body.len() <= 32 * 1024,
+            "bounded body: {} bytes",
+            body.len()
+        );
+        assert_eq!(
+            page["has_more"], true,
+            "a capped page is not the whole file"
+        );
+        assert_eq!(page["size_bytes"], on_disk as u64);
+        // The next page is a real line window, not a re-read of the first page.
+        let next = read_workspace_file_preview(&ws, "large.log", 300).unwrap();
+        assert!(!next["content"].as_str().unwrap().is_empty());
+        assert!(next["start_line"].as_u64().unwrap() > page["start_line"].as_u64().unwrap());
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
+    /// A single oversized line is truncated INSIDE the reader (the 30 KB cap is
+    /// not reached). The preview must still report an incomplete page instead
+    /// of presenting the fragment as a complete readable file.
+    #[test]
+    fn preview_marks_a_single_truncated_line_as_incomplete() {
+        let ws = workspace("huge-line");
+        fs::write(ws.root().join("min.js"), "y".repeat(300 * 1024)).unwrap();
+        let page = read_workspace_file_preview(&ws, "min.js", 0).unwrap();
+        assert_eq!(
+            page["has_more"], true,
+            "a truncated line is not the whole file"
+        );
+        let body = page["content"].as_str().unwrap();
+        assert!(
+            body.contains("line truncated at"),
+            "the cut is stated in the body: {body}"
+        );
+        assert!(body.len() < 32 * 1024, "body stays bounded: {}", body.len());
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
+    /// Unreadable (here: missing) files surface an honest error and no content;
+    /// the editor read refuses the same file rather than inventing text.
+    #[test]
+    fn preview_reports_missing_files_instead_of_showing_content() {
+        let ws = workspace("missing-preview");
+        let error = read_workspace_file_preview(&ws, "gone.txt", 0).unwrap_err();
+        assert!(error.contains("Could not inspect file"), "got: {error}");
+        let text_error = read_workspace_file_text(&ws, "gone.txt").unwrap_err();
+        assert!(
+            text_error.contains("Could not inspect"),
+            "got: {text_error}"
+        );
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
     #[test]
     fn preview_result_is_a_small_json_object() {
         let ws = workspace("shape");
@@ -2674,13 +3532,9 @@ mod file_preview_tests {
     fn save_writes_text_and_reports_a_relative_path() {
         let ws = workspace("save-ok");
         fs::write(ws.root().join("app.py"), "print('old')\n").unwrap();
-        let saved = write_workspace_file(
-            &ws,
-            "app.py",
-            "print('new')\nprint(2)\n",
-            "print('old')\n",
-        )
-        .unwrap();
+        let saved =
+            write_workspace_file(&ws, "app.py", "print('new')\nprint(2)\n", "print('old')\n")
+                .unwrap();
         assert_eq!(
             fs::read_to_string(ws.root().join("app.py")).unwrap(),
             "print('new')\nprint(2)\n"
@@ -2778,7 +3632,10 @@ mod file_preview_tests {
         let ws = workspace("save-baseline-ok");
         fs::write(ws.root().join("conf.md"), "v1\n").unwrap();
         let saved = write_workspace_file(&ws, "conf.md", "v2-draft\n", "v1\n").unwrap();
-        assert_eq!(fs::read_to_string(ws.root().join("conf.md")).unwrap(), "v2-draft\n");
+        assert_eq!(
+            fs::read_to_string(ws.root().join("conf.md")).unwrap(),
+            "v2-draft\n"
+        );
         assert_eq!(saved["bytes"], "v2-draft\n".len());
         assert!(!ws.root().join(".conf.md.neelima-tmp").exists());
         fs::remove_dir_all(ws.root()).ok();
@@ -2795,8 +3652,7 @@ mod file_preview_tests {
         // The editor holds v1 as `original`; an external process moves the
         // disk content to v2 while the review is open.
         fs::write(ws.root().join("conf.md"), "v2-external\n").unwrap();
-        let conflict =
-            write_workspace_file(&ws, "conf.md", "v3-draft\n", "v1\n").unwrap_err();
+        let conflict = write_workspace_file(&ws, "conf.md", "v3-draft\n", "v1\n").unwrap_err();
         assert!(
             conflict.starts_with(super::SAVE_CONFLICT_PREFIX),
             "got: {conflict}"
@@ -2811,7 +3667,10 @@ mod file_preview_tests {
         // Rebase: once the user reloads (v2 becomes the baseline) the same
         // draft saves cleanly.
         write_workspace_file(&ws, "conf.md", "v3-draft\n", "v2-external\n").unwrap();
-        assert_eq!(fs::read_to_string(ws.root().join("conf.md")).unwrap(), "v3-draft\n");
+        assert_eq!(
+            fs::read_to_string(ws.root().join("conf.md")).unwrap(),
+            "v3-draft\n"
+        );
         fs::remove_dir_all(ws.root()).ok();
     }
 
@@ -2855,8 +3714,7 @@ mod file_preview_tests {
         let target = ws.root().join("locked.md");
         fs::write(&target, "original\n").unwrap();
         set_readonly(&target, true);
-        let denied =
-            write_workspace_file(&ws, "locked.md", "edited\n", "original\n").unwrap_err();
+        let denied = write_workspace_file(&ws, "locked.md", "edited\n", "original\n").unwrap_err();
         assert!(denied.contains("Could not replace"), "got: {denied}");
         assert_eq!(fs::read_to_string(&target).unwrap(), "original\n");
         assert!(!ws.root().join(".locked.md.neelima-tmp").exists());
@@ -2893,7 +3751,10 @@ mod file_preview_tests {
             let result = write_workspace_file(&ws, "keep.md", "edited\n", "original\n");
             let error = result.expect_err("an injected temp-write failure must not report success");
             super::INJECT_TEMP_WRITE_FAILURE.with(|flag| flag.set(0));
-            assert!(error.contains("Could not write file"), "mode {mode}: {error}");
+            assert!(
+                error.contains("Could not write file"),
+                "mode {mode}: {error}"
+            );
             assert!(
                 !error.contains("bytes") && !error.contains("Saved"),
                 "mode {mode}: a failed temp write must not carry a success-shaped payload: {error}"
@@ -2908,7 +3769,11 @@ mod file_preview_tests {
             );
             // The destination is still fully usable afterwards (hook cleared).
             write_workspace_file(&ws, "keep.md", "edited\n", "original\n").unwrap();
-            assert_eq!(fs::read_to_string(&target).unwrap(), "edited\n", "mode {mode}");
+            assert_eq!(
+                fs::read_to_string(&target).unwrap(),
+                "edited\n",
+                "mode {mode}"
+            );
             fs::remove_dir_all(ws.root()).ok();
         }
     }
@@ -2971,7 +3836,11 @@ mod file_preview_tests {
             final_text, drafts[winners[0]],
             "final file must be exactly the winning reviewed draft"
         );
-        assert!(temp_artifacts(&ws).is_empty(), "temp artifact left: {:?}", temp_artifacts(&ws));
+        assert!(
+            temp_artifacts(&ws).is_empty(),
+            "temp artifact left: {:?}",
+            temp_artifacts(&ws)
+        );
         fs::remove_dir_all(ws.root()).ok();
     }
 
@@ -3065,10 +3934,7 @@ mod tree_listing_tests {
     use std::fs;
 
     fn dir(name: &str) -> std::path::PathBuf {
-        let path = std::env::temp_dir().join(format!(
-            "neelima-tree-{name}-{}",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("neelima-tree-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
@@ -3122,7 +3988,22 @@ mod tree_listing_tests {
 
 #[cfg(test)]
 mod ready_check_tests {
-    use super::PROVIDER_READY_PROMPT;
+    use super::{ProbeActiveGuard, WebviewState, PROVIDER_READY_PROMPT};
+    use std::sync::atomic::Ordering;
+
+    /// The probe owns task_active while it runs; an early return (invalid
+    /// provider, build failure) must restore both lifecycle flags.
+    #[test]
+    fn probe_guard_clears_task_and_probe_flags_on_drop() {
+        let state = WebviewState::default();
+        state.probe_active.store(true, Ordering::Release);
+        *state.task_active.lock().unwrap() = true;
+        {
+            let _guard = ProbeActiveGuard(&state);
+        }
+        assert!(!state.probe_active.load(Ordering::Acquire));
+        assert!(!*state.task_active.lock().unwrap());
+    }
 
     /// The Phase I connectivity check must stay harmless and exact; a probe
     /// that asks the model for more could trigger tools or mutate a workspace.
@@ -3226,5 +4107,297 @@ mod capture_diagnostics_tests {
             !reason.contains("abc"),
             "data-* values stay out of the card"
         );
+    }
+}
+
+/// Guards for the window-thread invariant behind the provider-lifecycle freeze.
+/// Synchronous `#[tauri::command]` functions run on the window thread, while
+/// `webprov::mount` holds `WebviewState::lifecycle` and then asks the window
+/// thread to create or hide the provider webview. A synchronous command that
+/// takes the same lock therefore waits for the mount, which waits for the
+/// window thread: a permanent deadlock that stops the message loop and freezes
+/// the entire window (reproduced in .tmp/diag-freeze/e4-isolated.json). Keeping
+/// the locking commands `async` moves them to the async runtime, where waiting
+/// on that lock cannot stall input.
+#[cfg(test)]
+mod command_threading {
+    const SOURCE: &str = include_str!("ui.rs");
+
+    /// Code before this guard module with comments stripped, so the guards
+    /// cannot satisfy (or trip over) their own prose.
+    fn production_code() -> Vec<String> {
+        let mut out = Vec::new();
+        let mut in_block_comment = false;
+        let production = SOURCE.split("mod command_threading").next().unwrap_or("");
+        for line in production.lines() {
+            let trimmed = line.trim();
+            if in_block_comment {
+                if trimmed.contains("*/") {
+                    in_block_comment = false;
+                }
+                continue;
+            }
+            if trimmed.starts_with("/*") {
+                in_block_comment = !trimmed.contains("*/");
+                continue;
+            }
+            if trimmed.starts_with("//") {
+                continue;
+            }
+            out.push(line.to_string());
+        }
+        out
+    }
+
+    struct Command {
+        name: String,
+        is_async: bool,
+        body: String,
+    }
+
+    fn commands() -> Vec<Command> {
+        let lines = production_code();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim() != "#[tauri::command]" {
+                i += 1;
+                continue;
+            }
+            let mut j = i + 1;
+            let mut is_async = false;
+            let mut name = None;
+            while j < lines.len() {
+                let line = lines[j].trim_start();
+                if let Some(rest) = line.strip_prefix("pub async fn ") {
+                    is_async = true;
+                    name = Some(rest.split('(').next().unwrap_or_default().to_string());
+                    break;
+                }
+                if let Some(rest) = line.strip_prefix("pub fn ") {
+                    name = Some(rest.split('(').next().unwrap_or_default().to_string());
+                    break;
+                }
+                if line.starts_with('#') {
+                    j += 1;
+                    continue;
+                }
+                break;
+            }
+            let Some(name) = name else {
+                i += 1;
+                continue;
+            };
+            // A top-level function closes with a brace in column 0.
+            let mut end = lines.len();
+            for (k, line) in lines.iter().enumerate().skip(j + 1) {
+                if line == "}" {
+                    end = k;
+                    break;
+                }
+            }
+            out.push(Command {
+                name,
+                is_async,
+                body: lines[j..end].join("\n"),
+            });
+            i = end.max(i + 1);
+        }
+        out
+    }
+
+    fn command_named(name: &str) -> Command {
+        let all = commands();
+        let found = all.iter().any(|command| command.name == name);
+        assert!(found, "command {name} not found in ui.rs");
+        commands()
+            .into_iter()
+            .find(|command| command.name == name)
+            .unwrap()
+    }
+
+    #[test]
+    fn lifecycle_taking_provider_commands_run_off_the_window_thread() {
+        for name in [
+            "ui_providers_close",
+            "ui_provider_clear_session",
+            "ui_adapter_finish_inspector",
+        ] {
+            assert!(
+                command_named(name).is_async,
+                "{name} must be async: as a synchronous command it runs on the window thread and deadlocks against a concurrent mount"
+            );
+        }
+    }
+
+    #[test]
+    fn no_synchronous_command_waits_on_the_provider_lifecycle_lock() {
+        let helpers = ["unmount_if_any", "clear_profile_session", "webprov::mount"];
+        let all_code = production_code().join("\n");
+        for helper in helpers {
+            assert!(
+                all_code.contains(helper),
+                "lifecycle helper {helper} no longer appears in ui.rs; revisit this guard instead of leaving it vacuous"
+            );
+        }
+        for command in commands().iter().filter(|command| !command.is_async) {
+            for helper in helpers {
+                assert!(
+                    !command.body.contains(helper),
+                    "synchronous command {} calls {helper}: it runs on the window thread and can deadlock against mount",
+                    command.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_async_commands_still_drive_the_provider_lifecycle() {
+        assert!(command_named("ui_providers_close")
+            .body
+            .contains("unmount_if_any"));
+        assert!(command_named("ui_provider_clear_session")
+            .body
+            .contains("clear_profile_session"));
+        assert!(command_named("ui_adapter_finish_inspector")
+            .body
+            .contains("unmount_if_any"));
+    }
+}
+
+#[cfg(test)]
+mod boot_lifecycle_tests {
+    //! 3R-2: startup must not write settings for an unchanged workspace, and the
+    //! boot read must open the saved workspace without persisting anything.
+    use super::{boot_open_active, persist_active_workspace, WorkspaceSlot};
+    use crate::settings::{Settings, SettingsStore, WorkspaceEntry};
+    use crate::terminal::TermState;
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-3r2-{name}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn store_with(config: &Path, root: &Path, active: &str) -> SettingsStore {
+        let store = SettingsStore::load(config).unwrap();
+        let mut settings = Settings::default();
+        settings.workspaces = vec![
+            WorkspaceEntry {
+                id: "ws-a".into(),
+                name: "a".into(),
+                path: root.to_string_lossy().into(),
+            },
+            WorkspaceEntry {
+                id: "ws-b".into(),
+                name: "b".into(),
+                path: root.to_string_lossy().into(),
+            },
+        ];
+        settings.active_workspace_id = Some(active.into());
+        store.set(settings).unwrap();
+        store
+    }
+
+    fn settings_file(config: &Path) -> PathBuf {
+        config.join("settings.json")
+    }
+
+    fn snapshot(file: &Path) -> (Vec<u8>, std::time::SystemTime) {
+        (
+            fs::read(file).unwrap(),
+            fs::metadata(file).unwrap().modified().unwrap(),
+        )
+    }
+
+    #[test]
+    fn selecting_the_already_active_workspace_does_not_touch_settings() {
+        let config = temp_dir("no-write");
+        let root = temp_dir("no-write-ws");
+        let store = store_with(&config, &root, "ws-a");
+        let file = settings_file(&config);
+        let (bytes, mtime) = snapshot(&file);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        persist_active_workspace(&store, "ws-a").unwrap();
+
+        assert_eq!(fs::read(&file).unwrap(), bytes, "settings bytes changed");
+        assert_eq!(
+            fs::metadata(&file).unwrap().modified().unwrap(),
+            mtime,
+            "settings.json was rewritten for an unchanged workspace"
+        );
+    }
+
+    #[test]
+    fn a_genuine_workspace_change_is_persisted() {
+        let config = temp_dir("write");
+        let root = temp_dir("write-ws");
+        let store = store_with(&config, &root, "ws-a");
+
+        persist_active_workspace(&store, "ws-b").unwrap();
+
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(settings_file(&config)).unwrap()).unwrap();
+        assert_eq!(saved["active_workspace_id"], "ws-b");
+        assert_eq!(store.get().active_workspace_id.as_deref(), Some("ws-b"));
+    }
+
+    #[test]
+    fn boot_opens_the_saved_workspace_without_writing_settings() {
+        let config = temp_dir("boot");
+        let root = temp_dir("boot-ws");
+        let store = store_with(&config, &root, "ws-a");
+        let file = settings_file(&config);
+        let (bytes, mtime) = snapshot(&file);
+        let slot = WorkspaceSlot::default();
+        let term = TermState::default();
+        std::thread::sleep(std::time::Duration::from_millis(30));
+
+        let opened = boot_open_active(&slot, &store, &term, "ws-a").unwrap();
+        assert_eq!(PathBuf::from(opened), root);
+        // Workspace::open uses dunce (no \\?\ verbatim prefix), so compare
+        // through the same canonicalization instead of fs::canonicalize.
+        let canonical = dunce::canonicalize(&root).unwrap();
+        assert_eq!(
+            slot.0.lock().unwrap().as_ref().unwrap().root(),
+            canonical.as_path()
+        );
+
+        // A second boot (a UI reload) re-opens the same root and still writes nothing.
+        boot_open_active(&slot, &store, &term, "ws-a").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), bytes);
+        assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), mtime);
+    }
+
+    #[test]
+    fn boot_reports_an_unknown_or_missing_workspace_instead_of_opening_one() {
+        let config = temp_dir("missing");
+        let root = temp_dir("missing-ws");
+        let store = store_with(&config, &root, "ws-a");
+        let slot = WorkspaceSlot::default();
+        let term = TermState::default();
+
+        assert_eq!(
+            boot_open_active(&slot, &store, &term, "nope").unwrap_err(),
+            "workspace not found"
+        );
+        assert!(slot.0.lock().unwrap().is_none());
+
+        // A saved path that no longer exists must fail, leaving the slot empty:
+        // ui_boot turns this into a warning instead of a half-open shell.
+        let mut settings = store.get();
+        settings.workspaces[0].path = root
+            .join("does-not-exist")
+            .to_string_lossy()
+            .into_owned();
+        store.set(settings).unwrap();
+        assert!(boot_open_active(&slot, &store, &term, "ws-a").is_err());
+        assert!(slot.0.lock().unwrap().is_none());
     }
 }

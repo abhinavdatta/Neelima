@@ -30,12 +30,10 @@ export function ContextPicker(props: Props) {
       : !preview && !scanning
         ? "Project context · waiting for a prompt"
         : contextSummary(preview, enabled);
+  const summary = `${label}${scanning && enabled ? " · scanning…" : ""}`;
   return (
-    <details class="task-skills-picker task-context-picker" id="context-picker">
-      <summary>
-        {label}
-        {scanning && enabled ? " · scanning…" : ""}
-      </summary>
+    <details class="task-skills-picker task-context-picker capsule-details" id="context-picker">
+      <summary title={summary}>{summary}</summary>
       <div class="task-skills-panel">
         <p class="dim">
           Files are matched locally against your prompt by name and text, then sent with the prompt to the

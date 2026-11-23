@@ -157,7 +157,7 @@ export function ProviderPane() {
               </div>
             ) : null}
             {s.providerMounted && s.providerLoginState !== "logged_in" ? (
-              <button class="provider-test" onClick={() => { cmd.providerMarkSignedIn().catch(() => {}); setState({ providerLoginState: "logged_in", providerBridgeError: null }); toast("info", "Marked as signed in. Continue in Neelima chat."); }}>I'm signed in</button>
+              <button class="provider-test" onClick={() => { cmd.providerMarkSignedIn().catch(() => {}); setState({ providerLoginState: "logged_in", providerBridgeError: null }); toast("success", "Marked as signed in. Continue in Neelima chat."); }}>I'm signed in</button>
             ) : null}
             <details class="provider-advanced">
               <summary>Connection options</summary>
@@ -177,7 +177,7 @@ export function ProviderPane() {
                     // lifecycle log (all providers) to the copied report.
                     const requestLog = await cmd.requestLog().catch(() => [] as any[]);
                     navigator.clipboard.writeText(JSON.stringify({ ...diagnostic, provider_events: s.providerEvents, request_log: requestLog }, null, 2))
-                      .then(() => toast("info", "Diagnostics copied to the clipboard."))
+                      .then(() => toast("success", "Diagnostics copied to the clipboard."))
                       .catch(() => toast("error", "Could not copy diagnostics."));
                   })()}>Copy diagnostics</button>
                 </div>

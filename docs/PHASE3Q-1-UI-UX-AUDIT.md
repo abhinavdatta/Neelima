@@ -8,6 +8,13 @@ Neelima · local-first desktop AI coding agent (Tauri v2 · Rust · Preact · Ty
   (`docs/PHASE3Q-1-UI-UX-AUDIT.md`, `docs/screenshots/3q1-*.png`, disposable `.tmp/p3q1-*` drivers, project log entry).
 - Audit type: **inspection only** — no UI, styling, or backend changes were made.
 
+> **Planning status (2026-11-09):** This document remains the historical source for the
+> findings in §3–§5. It is no longer the planning authority for checkpoint numbering.
+> `docs/PHASE3Q-1-DESIGN-AUDIT-2026-11-08.md` is the planning authority, and its §15
+> defines the canonical sequence. Appendix A maps every finding below to its new
+> checkpoint, delivered status, separate task or explicit deferral. Sections 3–6 are
+> unchanged historical records.
+
 ---
 
 ## 1. Method and evidence
@@ -363,3 +370,128 @@ GUI inspection on all sizes again.
   with a deliberately typed draft and explicitly cancelled; the file on disk was never touched).
 - All existing uncommitted work preserved; `.tmp/` evidence retained; canonical project log preserved (appended only).
 - Inspector app instance terminated after evidence collection; active workspace state unchanged.
+
+---
+
+## Appendix A — Roadmap reconciliation and finding disposition (2026-11-09)
+
+This appendix is additive and does not rewrite §3–§6. The 2026-11-08 design audit is
+the planning authority; its §15 defines the canonical sequence and the approved 3Q-3a
+decisions. This document remains the historical source of the findings below.
+
+### A.1 Canonical sequence
+
+1. **3Q-2a — Foundation:** accepted.
+2. **3Q-2b — Docked workspace:** accepted.
+3. **Terminal docking:** separate accepted checkpoint.
+4. **3Q-3a — Shell and navigation.**
+5. **3Q-3b — Chat, diff and transcript surfaces.**
+6. **3Q-3c — Settings and dialogs.**
+7. **3Q-4 — Accessibility, motion and final acceptance.**
+
+W-3/W-5 and S-1/S-2/S-3 from the 2026-11-08 audit are explicitly deferred and
+unassigned. Editor-to-agent context sharing is delivered (Phase 3P CP9, extended in
+3Q-2b) and is not a checkpoint.
+
+**3Q-3a responsive rule (2026-11-09):** the rail panel docks only at a window width of
+**968 px or more**. That is derived from 72 px rail + 72 px main-panel insets + 544 px
+minimum file workspace + 280 px dock. Below 968 px — including the 900×560 minimum
+window and the mobile bottom rail — it uses the scrim-backed overlay. The workspace is
+never shrunk below 544 px to force the dock open.
+
+### A.2 Finding-to-checkpoint map
+
+**ID collision:** every row below uses the **2026-11-04** numbering. The 2026-11-08
+audit reuses `C-1…C-6` for different findings. Do not read a bare `C-5` as the confirm
+dialogs here: Old C-3 is the confirm dialogs; Old C-5 is the Enter/Shift+Enter hint.
+New C-5 in the 2026-11-08 document is the confirm-dialog finding.
+
+| Old ID | Topic | Disposition |
+| --- | --- | --- |
+| A-1 | Rail popovers overlay content | **3Q-3a** — dock at ≥968 px, overlay below |
+| A-2 | Titlebar context in opened task | **3Q-3a** — task title; no false read-only |
+| A-3 | Persistent move strip | **3Q-3a** — remove; keep titlebar drag region |
+| A-4 | Undocumented Ctrl+N | **3Q-4** — keyboard/accessibility follow-up |
+| A-5 | Window sizing | No action; default/minimum sizes remain accepted |
+| A-6 | Settings reopen tab | **3Q-3c** |
+| A-7 | Rail labels/active state | **3Q-3a** — Option A, labels beneath icons at 72 px |
+| B-1 | Markdown replies | **3Q-3b** |
+| B-2 | Message/code copy controls | **3Q-3b** |
+| B-3 | Tool-card truncation/expanders | **3Q-3b** |
+| B-4 | Verdict card | **3Q-3b** |
+| B-5 | Chat rhythm/width | **3Q-3b** |
+| B-6 | Error rows | **3Q-3b** |
+| B-7 | Stream-preview wording | **3Q-3b** |
+| C-1 | Composer surface | Preserve; current strength |
+| C-2 | Composer menus/popovers | **Separately scoped popover task**; not 3Q-3a |
+| C-3 | Native confirm dialogs | **3Q-3c** adoption; shared ConfirmDialog primitive separately scoped |
+| C-4 | Composer panels clipped | **3Q-3b** |
+| C-5 | Send/newline hint | **3Q-3b** |
+| C-6 | Attachment row status chips | **3Q-3b** — chat-composer surface |
+| D-1 | Approval-card JSON/three-step explanation | **3Q-3b** |
+| D-2 | Tool-card status | Preserve; token alignment rides **3Q-3b** |
+| D-3 | Bridge approval origin header | **3Q-3b** |
+| D-4 | Task progress / execution surface | ExecutionHistory delivered; remaining hierarchy **3Q-3b** |
+| D-5 | Stop / Emergency stop | Preserve; constraint |
+| E-1 | Textarea editor | Delivered by Phase 3P CodeMirror; line numbers (W-5) deferred |
+| E-2 | Primary/destructive inversion | Delivered by 3Q-2a (W-1) |
+| E-3 | Diff pane labels | **3Q-3b** (W-7) |
+| E-4 | Diff action hierarchy | Delivered by 3Q-2a; confirm adoption **3Q-3c** |
+| E-5 | File-type icons | **Deferred** with W-3 |
+| E-6 | File filter/search | **Deferred** with W-3 |
+| E-7 | Agent write refresh | Delivered by 3Q-2b verified-write path; no polling added |
+| E-8 | Execution/test panel | ExecutionHistory delivered; hierarchy **3Q-3b** |
+| E-9 | Terminal connecting state | Delivered by terminal docking checkpoint |
+| E-10 | Workspace scoping | Preserve; constraint |
+| F-1 | Settings nav | Preserve; current strength |
+| F-2 | Project-context grouping | **3Q-3c** |
+| F-3 | Settings form rows | **3Q-3c** |
+| F-4 | Danger-action styling | **3Q-3c** |
+| F-5 | Pending draft test note | **3Q-3c** |
+| F-6 | Dirty/discard flow | **3Q-3c** |
+| F-7 | Appearance tab | Preserve |
+| G-1 | Three alert systems | **3Q-3c**; shared ConfirmDialog separately scoped |
+| G-2 | Bespoke menus/popovers | **Separately scoped popover task** |
+| G-3 | Toast visual verification | **3Q-3c** |
+| G-4 | Empty-state consistency | **3Q-3c** |
+| G-5 | Loading-state consistency | **3Q-3c**; terminal connecting state already delivered |
+| H-1 | Focus visibility | **3Q-4** |
+| H-2 | Reduced motion | **3Q-4** |
+| H-3 | Hover/pressed tokenization | **3Q-4** |
+| H-4 | Modal focus trap/restore | **3Q-4** |
+| H-5 | Menu keyboard navigation | **Separately scoped popover task** |
+| H-6 | Panel resizing | Delivered by 3Q-2b explorer splitter and terminal dock |
+
+### A.3 Newer-audit findings not already delivered
+
+These IDs use the **2026-11-08** numbering: New C-1 markdown, New C-2 truncation,
+New C-3 approval JSON, New C-4 verdict, New C-5 confirm dialogs.
+
+| Newer ID | Disposition |
+| --- | --- |
+| S-1, S-2, S-3 | **Deferred**, unassigned until a later checkpoint |
+| S-4 reduced motion | **3Q-4** |
+| S-5 rail labels/move strip | **3Q-3a** |
+| S-6 titlebar context | **3Q-3a** |
+| W-3 file icons/filter/breadcrumb | **Deferred** |
+| W-4 preview developer copy | **3Q-3b** alongside W-7 |
+| W-5 editor line numbers | **Deferred** |
+| W-7 diff pane identity | **3Q-3b** |
+| C-1…C-4 chat | **3Q-3b** |
+| C-5 confirm dialogs | **3Q-3c**; shared primitive separately scoped |
+| T-1/T-2 settings | **3Q-3c** |
+| T-3 execution history | **3Q-3b** |
+| A-1/A-2/A-4/A-5 a11y | **3Q-4** |
+| A-3 popover accessibility | Rail portion **3Q-3a**; remaining menus in the separately scoped popover task |
+| A-6 file-tree model | Preserve |
+
+### A.4 Delivered and preserved
+
+3Q-2a and 3Q-2b delivered W-1, W-2, W-6, W-9, W-10, W-11 and W-12, including the
+docked explorer/editor workspace, selection, inline preview, tabs, row context menu and
+share-with-chat. The separate terminal checkpoint delivered W-8 and the terminal
+lifecycle. Editor context sharing is delivered and is not a checkpoint. No historical
+entry or rationale was removed.
+
+This appendix changed only documentation. No source, test, stylesheet, dependency or
+application behavior was modified.

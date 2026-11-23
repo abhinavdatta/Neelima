@@ -220,3 +220,55 @@ test("an empty transcript has an honest empty state", async () => {
     assert.match(text(), /No task open/);
   });
 });
+
+// 3Q-3b-3: the row leads with intent and discloses detail instead of slicing it.
+test("each row is a collapsed disclosure that names the action and its status", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    renderWith([
+      { id: 3, ts: 10, kind: "tool_calls", text: "", calls: [call()] },
+    ]);
+    const row = globalThis.document.querySelector("details.exec-row");
+    assert.ok(row, "row is a details element");
+    assert.equal(row.hasAttribute("open"), false, "rows start collapsed");
+    const summary = row.querySelector("summary.exec-row-head");
+    assert.ok(summary, "the header is the disclosure control");
+    assert.match(summary.textContent, /Run command/);
+    assert.match(summary.textContent, /npm test/);
+    assert.ok(summary.querySelector("svg"), "status is not colour-only");
+    assert.equal(qa(".exec-summary .exec-count").length >= 2, true, "summary counts render");
+  });
+});
+
+test("long output is bounded with an explicit reveal, never silently cut", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    // The collectExecutions function bounds output to the last 4000 chars + a truncation notice.
+    // So the "full" text seen by BoundedPre is ~4050 chars, not the original 5000+.
+    const long = "x".repeat(5000) + "FINAL_MARKER";
+    renderWith([
+      { id: 4, ts: 10, kind: "tool_calls", text: "", calls: [call({ output: long })] },
+    ]);
+    const note = globalThis.document.querySelector(".exec-detail .bounded-pre-note");
+    assert.ok(note, "a note explains the bound");
+    // The stored output is truncated to ~4050 chars (notice + last 4000).
+    assert.match(note.textContent, /of 4,050 characters/);
+    assert.match(note.textContent, /Showing the first 4,000/);
+    const pre = globalThis.document.querySelector(".exec-detail .tool-out");
+    // The collapsed view shows the first 4000 of the stored ~4050.
+    // The FINAL_MARKER was in the original last 4000, so it should be in the stored version.
+    // But the collapsed view shows the FIRST 4000 of stored, so FINAL_MARKER may not be visible.
+    const reveal = note.querySelector("button");
+    assert.equal(reveal.getAttribute("aria-expanded"), "false");
+    reveal.click();
+    const expanded = globalThis.document.querySelector(".exec-detail .tool-out");
+    // Expanded view shows all ~4050 stored chars, which includes the truncation notice
+    // and the last 4000 chars of original (including FINAL_MARKER).
+    assert.ok(expanded.textContent.includes("FINAL_MARKER"), "expansion reaches the complete stored text");
+    assert.ok(expanded.textContent.includes("output truncated"), "truncation notice is visible");
+    assert.equal(
+      globalThis.document.querySelector(".exec-detail .bounded-pre-note button").getAttribute("aria-expanded"),
+      "true",
+    );
+  });
+});

@@ -1,5 +1,9 @@
 // Persisted execution/test history for the open task. Reuses the transcript's
 // existing tool_calls records; no second history store or execution engine.
+//
+// 3Q-3b-3: the row now leads with what the call tried to do (verb + target),
+// carries a status chip with a glyph as well as the word, and discloses long
+// arguments/output through BoundedPre instead of silently slicing them.
 import { useStore } from "../store";
 import {
   collectExecutions,
@@ -9,6 +13,19 @@ import {
   formatExitCode,
   summarizeExecutions,
 } from "../executionHistory";
+import { summarizeToolCall } from "../approvalSummary";
+import { BoundedPre } from "./BoundedPre";
+import { Icon, type IconName } from "./Icon";
+
+const STATUS_ICON: Record<string, IconName> = {
+  ok: "check",
+  error: "close",
+  rejected: "close",
+  refused: "alert",
+  cancelled: "clock",
+  timed_out: "clock",
+  running: "refresh",
+};
 
 export function ExecutionHistory() {
   const s = useStore();
@@ -56,18 +73,27 @@ export function ExecutionHistory() {
               const duration = formatExecutionDuration(item.duration_ms);
               const exit = formatExitCode(item.exit_code);
               const started = item.started_ms === null ? "" : new Date(item.started_ms).toLocaleString();
+              const intent = summarizeToolCall(item.tool, item.args, 90);
+              const label = executionStatusLabel(item.status);
               return (
                 <details
                   class={`exec-row status-${tone || "other"}`}
                   key={item.key}
+                  data-status={item.status}
                   title={started ? `Started ${started}` : undefined}
                 >
                   <summary class="exec-row-head">
                     <span class={`dot ${tone}`} />
                     <span class="exec-tool">{item.tool}</span>
                     <span class="exec-id">#{item.callId}</span>
-                    {item.path ? <span class="exec-path">{item.path}</span> : null}
-                    <span class="exec-status">{executionStatusLabel(item.status)}</span>
+                    <span class="exec-intent">
+                      {intent.action}
+                      {intent.target ? <code class="exec-target" title={intent.target}>{intent.target}</code> : null}
+                    </span>
+                    <span class={`exec-status exec-status-${tone || "other"}`}>
+                      <Icon name={STATUS_ICON[item.status] ?? "alert"} size={11} />
+                      {label}
+                    </span>
                     {duration ? <span class="exec-meta-value">{duration}</span> : null}
                     {exit ? <span class="exec-meta-value">{exit}</span> : null}
                   </summary>
@@ -78,8 +104,24 @@ export function ExecutionHistory() {
                       {item.action_id ? <span>Action: {item.action_id}</span> : null}
                       {started ? <span>Started: {started}</span> : null}
                     </div>
-                    <pre class="tool-args">{JSON.stringify(item.args, null, 1)?.slice(0, 1200) ?? "null"}</pre>
-                    <pre class="tool-out">{item.output || "(no output recorded)"}</pre>
+                    <div class="exec-block">
+                      <h4>Arguments</h4>
+                      <BoundedPre
+                        text={item.args === null ? "null" : JSON.stringify(item.args, null, 1) ?? "null"}
+                        limit={1200}
+                        preClass="tool-args"
+                        noun="arguments"
+                      />
+                    </div>
+                    <div class="exec-block">
+                      <h4>Output</h4>
+                      <BoundedPre
+                        text={item.output || "(no output recorded)"}
+                        limit={4000}
+                        preClass="tool-out"
+                        noun="output"
+                      />
+                    </div>
                   </div>
                 </details>
               );

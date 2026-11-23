@@ -5,6 +5,12 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { Icon } from "./Icon";
+import { BoundedPre } from "./BoundedPre";
+import { ChatMarkdown } from "./ChatMarkdown";
+import { CopyButton } from "./CopyButton";
+import { VerdictCard } from "./VerdictCard";
+import { summarizeToolCall } from "../approvalSummary";
+import { parseVerdict } from "../verdict";
 import type { TranscriptEntry } from "../types";
 import { providerStateLabel } from "../providerStatus";
 import { executionStatusLabel, formatExecutionDuration, formatExitCode } from "../executionHistory";
@@ -53,15 +59,29 @@ export function Chat() {
   );
 }
 
+function toolArgsText(args: unknown): string {
+  try {
+    return JSON.stringify(args, null, 1) ?? String(args ?? "");
+  } catch {
+    return String(args ?? "");
+  }
+}
+
 function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; readOnly: boolean }) {
   if (e.kind === "user_prompt") {
-    return <div class="bubble-user"><div>{e.text}</div></div>;
+    return (
+      <div class="bubble-user">
+        <div class="bubble-text">{e.text}</div>
+        <div class="msg-actions"><CopyButton text={e.text} label="Copy message" compact /></div>
+      </div>
+    );
   }
   if (e.kind === "assistant") {
     return (
       <div class="msg-block">
-        <div class="msg-text">{e.text}</div>
+        <div class="msg-text"><ChatMarkdown text={e.text} /></div>
       {e.injection_warning ? <div class="inj-warn"><Icon name="alert" size={15} /> Untrusted content warning: {e.injection_warning}</div> : null}
+        <div class="msg-actions"><CopyButton text={e.text} label="Copy reply" compact /></div>
       </div>
     );
   }
@@ -93,8 +113,8 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
               {exit ? <span>{exit}</span> : null}
               {c.action_id ? <span title={c.action_id}>action {c.action_id.slice(0, 12)}…</span> : null}
             </div> : null}
-            <pre class="tool-args">{JSON.stringify(c.args, null, 1)?.slice(0, 400)}</pre>
-            {c.output ? <pre class="tool-out">{c.output.slice(0, 4000)}</pre> : null}
+            <BoundedPre text={toolArgsText(c.args)} limit={400} preClass="tool-args" noun="arguments" />
+            {c.output ? <BoundedPre text={c.output} limit={4000} preClass="tool-out" noun="output" /> : null}
             {e.injection_warning ? <div class="inj-warn"><Icon name="alert" size={15} /> {e.injection_warning}</div> : null}
             </div>
           </details>
@@ -113,6 +133,10 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
     return <div class="err-row"><Icon name="close" size={14} /> {e.text}</div>;
   }
   // system
+  // An execution check is the product's trust signal, not chatter: render it
+  // as a verdict card whose status comes from the backend's own wording.
+  const verdict = parseVerdict(e.text);
+  if (verdict) return <VerdictCard verdict={verdict} />;
   // Continuation headers carry the entire compressed prior transcript as one
   // wall of protocol text; collapse them to a one-line toggle (expandable for
   // the full record).
@@ -128,6 +152,26 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
   // task log, but it is not conversation content — don't paint it in chat.
   if (e.text.startsWith("protocol preamble sent to ")) return null;
   return <div class="sys-row">{e.text}</div>;
+}
+
+function ApprovalRequestDetail({ tool, args }: { tool: string; args: unknown }) {
+  const summary = summarizeToolCall(tool, args);
+  return (
+    <>
+      <div class="approval-summary">
+        <span class="approval-action">{summary.action}</span>
+        {summary.target ? (
+          <code class="approval-target">{summary.target}</code>
+        ) : (
+          <span class="dim">no target argument</span>
+        )}
+      </div>
+      <details class="approval-json">
+        <summary>Show full arguments</summary>
+        <BoundedPre text={toolArgsText(args)} limit={1200} preClass="tool-args" noun="arguments" />
+      </details>
+    </>
+  );
 }
 
 function ApprovalCard() {
@@ -156,11 +200,14 @@ function ApprovalCard() {
   return (
     <div class="approval-card">
       <div class="approval-head">Approval required — {s.pendingCalls.length} tool call(s)</div>
+      <div class="approval-sub">Approve or reject every item, then submit once. Nothing runs before you submit.</div>
       {s.pendingCalls.map((c) => (
         <div class="approval-item" key={c.id}>
-          <span class={`risk risk-${c.risk}`}>{c.risk}</span>
-          <span class="tool-name">{c.tool}</span>
-          <pre class="tool-args">{JSON.stringify(c.args)?.slice(0, 300)}</pre>
+          <div class="approval-row-head">
+            <span class={`risk risk-${c.risk}`}>{c.risk}</span>
+            <span class="tool-name">{c.tool}</span>
+          </div>
+          <ApprovalRequestDetail tool={c.tool} args={c.args} />
           {c.diff ? <button class="link" onClick={() => setState({ diffEntry: { taskId: s.taskId ?? "", entryId: -1, preview: c.diff } as any })}>Preview diff</button> : null}
           <div class="approval-actions">
             <button class={choices[c.id] === true ? "btn-ok selected" : "btn-ok"} disabled={submitting} aria-pressed={choices[c.id] === true} onClick={() => choose(c.id, true)}>Approve</button>
@@ -189,7 +236,7 @@ function BridgeApprovalCard() {
     try {
       await cmd.bridgeApprove(request.request_id, approved);
       setState({ bridgeApproval: null });
-      toast("info", approved ? "Browser request approved and executed by Neelima." : "Browser request rejected; nothing was executed.");
+      toast(approved ? "success" : "info", approved ? "Browser request approved and executed by Neelima." : "Browser request rejected; nothing was executed.");
     } catch (e) {
       setSubmitting(false);
       // The request may have already timed out or been decided elsewhere.
@@ -197,13 +244,18 @@ function BridgeApprovalCard() {
     }
   };
   return (
-    <div class="approval-card">
+    <div class="approval-card bridge-approval">
       <div class="approval-head">Approval required — browser extension request</div>
+      <div class="approval-origin">
+        <span class="origin-chip"><Icon name="arrow-up-right" size={12} /> {request.site || "unknown site"}</span>
+        <span>From the browser extension, not the agent. This site asked Neelima to run a tool in your workspace.</span>
+      </div>
       <div class="approval-item">
-        <span class="risk risk-high">{request.risk === "high" ? "high" : "read"}</span>
-        <span class="tool-name">{request.tool}</span>
-        <span class="dim">requested by {request.site}</span>
-        <pre class="tool-args">{JSON.stringify(request.args, null, 1)?.slice(0, 300)}</pre>
+        <div class="approval-row-head">
+          <span class="risk risk-high">{request.risk === "high" ? "high" : "read"}</span>
+          <span class="tool-name">{request.tool}</span>
+        </div>
+        <ApprovalRequestDetail tool={request.tool} args={request.args} />
         <div class="approval-actions">
           <button class="btn-ok" disabled={submitting} onClick={() => void decide(true)}>Approve</button>
           <button class="btn-no" disabled={submitting} onClick={() => void decide(false)}>Reject</button>
@@ -277,7 +329,11 @@ function StreamPreview({ text }: { text: string }) {
       <div class="stream-head">
         <span class="stream-dot" />
         <span>Live reply…</span>
-        <span class="dim">{text.length.toLocaleString()} chars</span>
+        <span class="dim">
+          {text.length > 2400
+            ? `Latest ${tail.length.toLocaleString()} of ${text.length.toLocaleString()} characters`
+            : `${text.length.toLocaleString()} characters`}
+        </span>
       </div>
       <pre>{tail}</pre>
     </div>

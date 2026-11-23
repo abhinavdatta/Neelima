@@ -3,8 +3,9 @@ import { useEffect, useMemo, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { Icon } from "./Icon";
-
-type Skill = { id: string; name: string; description: string; source_repo: string; branch: string; source_path: string; license: string; enabled: boolean; location: string; modified_files: string[] };
+import { ConfirmDialog, EmptyState } from "./ui";
+import { SkillRow } from "./SkillRow";
+import type { Skill } from "../skills";
 type Preview = { repo: string; branch: string; path: string; id: string; name: string; description: string; license: string; files: { path: string; size: number }[]; skill_md: string; installed: boolean };
 
 export function MarketplacePane() {
@@ -13,6 +14,9 @@ export function MarketplacePane() {
   const [inspName, setInspName] = useState("");
   const [inspUrl, setInspUrl] = useState("");
   const [captured, setCaptured] = useState<{ kind: string; selector: string }[]>([]);
+  const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string } | null>(null);
+  const ask = (title: string, message: string): Promise<boolean> =>
+    new Promise((resolve) => setConfirm({ resolve, title, message }));
   const [busy, setBusy] = useState<string | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [repoUrl, setRepoUrl] = useState("");
@@ -27,6 +31,8 @@ export function MarketplacePane() {
   const [loading, setLoading] = useState(false);
 
   const refreshSkills = async () => { try { setSkills(await cmd.skillsList()); } catch (e) { toast("error", `Could not load installed skills: ${String(e)}`); } };
+  // 3S-3: a Marketplace write changes what the composer may offer.
+  const bumpComposerSkills = () => setState((current) => ({ skillsRevision: (current.skillsRevision ?? 0) + 1 }));
   useEffect(() => { void refreshSkills(); }, []);
   const visibleSkills = useMemo(() => skills.filter((k) =>
     (!filter || `${k.name} ${k.description} ${k.id}`.toLowerCase().includes(filter.toLowerCase())) &&
@@ -61,9 +67,9 @@ export function MarketplacePane() {
     const updating = preview.installed;
     const licenseNotice = preview.license === "unknown" ? "License: unknown. Review the repository license and permissions before use." : `License: ${preview.license}. Review its terms before use.`;
     const action = updating ? "Update" : "Install";
-    if (!window.confirm(`${action} skill '${preview.name}' into ${location === "app" ? "Neelima's local skill library" : "this workspace's .neelima/skills"}?\n\n${licenseNotice}\n\nUser-edited files will be preserved.`)) return;
+    if (!(await ask(`Install ${preview.name}?`, `${action} skill '${preview.name}' into ${location === "app" ? "Neelima's local skill library" : "this workspace's .neelima/skills"}?\n\n${licenseNotice}\n\nUser-edited files will be preserved.`))) return;
     setLoading(true);
-    try { await cmd.skillInstall(preview, location, updating); setPreview(null); setReviewed(null); await refreshSkills(); toast("info", `${action} complete. Skill content remains local until you explicitly select it for a task.`); }
+    try { await cmd.skillInstall(preview, location, updating); setPreview(null); setReviewed(null); await refreshSkills(); bumpComposerSkills(); toast("success", `${action} complete. Skill content remains local until you explicitly select it for a task.`); }
     catch (e) { toast("error", String(e)); }
     finally { setLoading(false); }
   };
@@ -112,12 +118,22 @@ export function MarketplacePane() {
       <div class="card">
         <div class="skills-list-head"><h3>Installed skills</h3><button class="ghost" onClick={() => void refreshSkills()}>Refresh</button></div>
         <div class="skills-filters"><input aria-label="Filter skills" placeholder="Filter by name or description" value={filter} onInput={(e: any) => setFilter(e.currentTarget.value)} /><input aria-label="Filter source repository" placeholder="Filter source repository" value={sourceFilter} onInput={(e: any) => setSourceFilter(e.currentTarget.value)} /><select aria-label="Filter enabled status" value={statusFilter} onChange={(e: any) => setStatusFilter(e.currentTarget.value)}><option value="all">All statuses</option><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select></div>
-        {visibleSkills.length === 0 ? <p class="dim">No installed skills match. Choose a compatible repository above to preview and install.</p> : null}
-        {visibleSkills.map((skill) => <div class="installed-skill" key={`${skill.location}:${skill.id}`}>
-          <div class="installed-skill-info"><b>{skill.name}</b><span>{skill.description || "No description"}</span><small>{skill.source_repo} · {skill.branch} · {skill.location} · license: {skill.license}{skill.license === "unknown" ? " (unknown; review before use)" : ""}</small>{skill.modified_files.length ? <small class="modified-warning">Locally edited files preserved during updates: {skill.modified_files.join(", ")}</small> : null}</div>
-          <div class="installed-skill-actions"><label><input type="checkbox" checked={skill.enabled} onChange={async (e: any) => { try { await cmd.skillSetEnabled(skill.location, skill.id, e.currentTarget.checked); await refreshSkills(); } catch (err) { toast("error", String(err)); } }} /> Enabled</label><button class="ghost" onClick={() => void inspect(skill)}>Inspect</button><button class="ghost" onClick={() => void checkUpdate(skill)}>Check update</button><button class="ghost" onClick={async () => { try { await cmd.skillReveal(skill.location, skill.id); } catch (e) { toast("error", String(e)); } }}>Reveal</button><button class="ghost danger" onClick={async () => { if (!window.confirm(`Uninstall ${skill.name}? This removes its installed folder, including any edits inside it.`)) return; try { await cmd.skillUninstall(skill.location, skill.id); setReviewed(null); await refreshSkills(); } catch (e) { toast("error", String(e)); } }}>Uninstall</button></div>
-          {reviewed?.skill.id === skill.id && !preview ? <div class="skill-inspect"><b>SKILL.md</b><pre>{reviewed.text}</pre></div> : null}
-        </div>)}
+        {visibleSkills.length === 0 ? (
+          <EmptyState class="market-empty" title="No installed skills match">
+            <p>Choose a compatible repository above to preview and install.</p>
+          </EmptyState>
+        ) : null}
+        {visibleSkills.map((skill) => <SkillRow
+          key={`${skill.location}:${skill.id}`}
+          skill={skill}
+          busy={loading}
+          onToggle={async (enabled) => { try { await cmd.skillSetEnabled(skill.location, skill.id, enabled); await refreshSkills(); bumpComposerSkills(); } catch (err) { toast("error", String(err)); } }}
+          onInspect={() => void inspect(skill)}
+          onCheckUpdate={() => void checkUpdate(skill)}
+          onReveal={async () => { try { await cmd.skillReveal(skill.location, skill.id); } catch (e) { toast("error", String(e)); } }}
+          onUninstall={async () => { if (!(await ask(`Uninstall ${skill.name}?`, "This removes its installed folder, including any edits inside it."))) return; try { await cmd.skillUninstall(skill.location, skill.id); setReviewed(null); await refreshSkills(); bumpComposerSkills(); } catch (e) { toast("error", String(e)); } }}
+          inspectedText={reviewed?.skill.id === skill.id && !preview ? reviewed.text : null}
+        />)}
       </div>
       <div class="card skill-formats"><h3>Supported formats</h3><p>Neelima imports a skill directory containing <code>SKILL.md</code> plus bounded regular supporting files. Cursor <code>.mdc</code> rules and agent-specific formats require manual review and conversion; they are not silently treated as Neelima skills.</p><div class="skills-market-grid">
         <button class="skill-source" onClick={() => void cmd.openGitHub("https://github.com/search?q=SKILL.md+agent+skills&type=code").catch((e) => toast("error", String(e)))}><b>Find SKILL.md files</b><span>GitHub public code search</span><small>Browse GitHub <Icon name="arrow-up-right" size={13} /></small></button>
@@ -126,8 +142,23 @@ export function MarketplacePane() {
     </> : <>
       <p class="dim">Provider adapters are plain JSON files, hot-reloaded on save. The Inspector records selectors by clicking the elements in the real provider page.</p>
       <div class="card"><h3>Installed adapters</h3>{s.adapters.map((a) => <div class="row-item" key={a.id}><b>{a.name}</b> <span class="dim">{a.url}</span> {a.built_in ? <span class="chip">built-in</span> : null}</div>)}<div class="row-item"><button class="ghost" onClick={() => cmd.adaptersOpenFolder()}>Open adapters folder</button></div></div>
-      <div class="card"><h3>Create with the Adapter Inspector</h3><div class="add-form"><input placeholder="Provider name" value={inspName} onInput={(e: any) => setInspName(e.currentTarget.value)} /><input placeholder="https://chat.example.com/" value={inspUrl} onInput={(e: any) => setInspUrl(e.currentTarget.value)} /><button class="btn-ok" onClick={startInspector}>Open page with Inspector</button></div>{busy === "ready" ? <><p class="hint">In the provider view: log in, open a chat, then capture matching elements.</p><div class="row-item"><button class="ghost" onClick={() => capture("input")}>1. Capture input box</button><button class="ghost" onClick={() => capture("send")}>2. Capture send button</button><button class="ghost" onClick={() => capture("assistant")}>3. Capture last assistant message</button></div>{captured.map((c) => <div class="row-item" key={c.kind}><code>{c.kind}</code> → <code>{c.selector}</code></div>)}{captured.length >= 3 ? <button class="btn-ok" onClick={async () => { try { const a = await cmd.inspectorFinish(); const adapters = await cmd.adaptersList(); setState({ adapters }); toast("info", `Adapter "${a.name}" saved — it hot-reloaded.`); setBusy(null); } catch (e) { toast("error", String(e)); } }}>Save adapter</button> : null}</> : null}</div>
+      <div class="card"><h3>Create with the Adapter Inspector</h3><div class="add-form"><input placeholder="Provider name" value={inspName} onInput={(e: any) => setInspName(e.currentTarget.value)} /><input placeholder="https://chat.example.com/" value={inspUrl} onInput={(e: any) => setInspUrl(e.currentTarget.value)} /><button class="btn-ok" onClick={startInspector}>Open page with Inspector</button></div>{busy === "ready" ? <><p class="hint">In the provider view: log in, open a chat, then capture matching elements.</p><div class="row-item"><button class="ghost" onClick={() => capture("input")}>1. Capture input box</button><button class="ghost" onClick={() => capture("send")}>2. Capture send button</button><button class="ghost" onClick={() => capture("assistant")}>3. Capture last assistant message</button></div>{captured.map((c) => <div class="row-item" key={c.kind}><code>{c.kind}</code> → <code>{c.selector}</code></div>)}{captured.length >= 3 ? <button class="btn-ok" onClick={async () => { try { const a = await cmd.inspectorFinish(); const adapters = await cmd.adaptersList(); setState({ adapters }); toast("success", `Adapter "${a.name}" saved — it hot-reloaded.`); setBusy(null); } catch (e) { toast("error", String(e)); } }}>Save adapter</button> : null}</> : null}</div>
     </>}
+    {confirm && (
+      <ConfirmDialog
+        open
+        title={confirm.title}
+        message={confirm.message}
+        onConfirm={() => {
+          confirm.resolve(true);
+          return true;
+        }}
+        onCancel={() => {
+          confirm.resolve(false);
+          setConfirm(null);
+        }}
+      />
+    )}
   </div>;
 }
 

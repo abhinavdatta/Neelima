@@ -53,7 +53,7 @@ export class Terminal extends FakeTerminal {}
     }));
     build.onLoad({ filter: /@xterm[\\/]addon-fit/ }, () => ({
       loader: "js",
-      contents: `export class FitAddon { fit() {} }`,
+      contents: `const g = globalThis;\nexport class FitAddon { fit() { g.__xtermStub.fits = (g.__xtermStub.fits ?? 0) + 1; } }`,
     }));
   },
 };
@@ -179,22 +179,37 @@ function resetStub() {
   stub.termResize = async () => {};
   stub.termKill = async () => {};
   globalThis.__xtermStub.terminals.length = 0;
+  globalThis.__xtermStub.fits = 0;
 }
 
-function mount(bundle, workspace) {
+function mount(bundle, workspace, visible = true) {
   bundle.setState({
     activeWorkspacePath: workspace,
     activeWorkspace: workspace ? "ws" : null,
-    terminalOpen: true,
+    terminalOpen: visible,
     diffEntry: null,
     toasts: [],
   });
   const root = globalThis.document.createElement("div");
   globalThis.document.body.appendChild(root);
   mountedRoots.push(root);
-  bundle.render(bundle.h(bundle.TerminalPanel, null), root);
+  bundle.render(bundle.h(bundle.TerminalPanel, { visible }), root);
   return root;
 }
+
+function setVisible(bundle, root, visible) {
+  bundle.render(bundle.h(bundle.TerminalPanel, { visible }), root);
+}
+
+function giveHostSize(width = 700, height = 240) {
+  const host = q(".term-host");
+  assert.ok(host, "terminal host exists");
+  Object.defineProperty(host, "clientWidth", { value: width, configurable: true });
+  Object.defineProperty(host, "clientHeight", { value: height, configurable: true });
+  return host;
+}
+
+const dockHeight = () => q(".terminal-dock")?.style.height;
 
 const calls = (name) => globalThis.__termStub.calls.filter((call) => call.name === name);
 
@@ -310,6 +325,201 @@ test("unmounting the drawer kills the session and disposes xterm", async () => {
     const terminal = globalThis.__xtermStub.terminals[0];
     bundle.render(null, root);
     await until("session killed", () => assert.ok(calls("termKill").some((call) => call.args[0] === 1)));
+    assert.equal(calls("termKill").filter((call) => call.args[0] === 1).length, 1, "cleanup runs once");
     assert.equal(terminal.disposed, true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Terminal docking checkpoint: one mounted panel, one PTY, visibility separate
+// from session ownership.
+// ---------------------------------------------------------------------------
+
+test("hiding keeps xterm and the PTY alive; reopening reuses the session without focus", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    const root = mount(bundle, "C:/ws");
+    await until("PTY running", () => assert.equal(calls("termCreate").length, 1));
+    const terminal = globalThis.__xtermStub.terminals[0];
+    await until("live status", () => assert.equal(q(".term-status")?.textContent, "Live"));
+    giveHostSize();
+
+    setVisible(bundle, root, false);
+    await until("dock hidden", () => assert.match(q(".terminal-dock")?.className ?? "", /terminal-dock-hidden/));
+    assert.equal(terminal.disposed, false, "hiding must not dispose xterm");
+    assert.equal(calls("termKill").length, 0, "hiding must not kill the PTY");
+
+    globalThis.window.dispatchEvent(new globalThis.CustomEvent("term-data", {
+      detail: { kind: "term-data", session: 1, data: "WHILE_HIDDEN" },
+    }));
+    await until("hidden output retained", () => assert.ok(terminal.writes.includes("WHILE_HIDDEN")));
+
+    terminal.focused = false;
+    globalThis.__xtermStub.fits = 0;
+    setVisible(bundle, root, true);
+    await until("dock shown", () => assert.doesNotMatch(q(".terminal-dock")?.className ?? "", /terminal-dock-hidden/));
+    await until("reopen refits", () => assert.ok(globalThis.__xtermStub.fits >= 1));
+    await until("reopen sends the new size to the PTY", () => assert.ok(calls("termResize").length >= 1));
+
+    assert.equal(calls("termCreate").length, 1, "showing reuses the existing PTY");
+    assert.equal(calls("termKill").length, 0);
+    assert.equal(globalThis.__xtermStub.terminals.length, 1, "the same xterm instance is kept");
+    assert.equal(terminal.focused, false, "reopening does not steal focus");
+    assert.ok(terminal.writes.includes("WHILE_HIDDEN"), "output survived hide/show");
+  });
+});
+
+test("a workspace switch while hidden kills the old PTY and defers the replacement", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    const ids = [31, 32];
+    globalThis.__termStub.termCreate = async () => ids.shift();
+    const root = mount(bundle, "C:/first");
+    await until("first PTY", () => assert.equal(calls("termCreate").length, 1));
+    const first = globalThis.__xtermStub.terminals[0];
+
+    setVisible(bundle, root, false);
+    await until("hidden", () => assert.match(q(".terminal-dock")?.className ?? "", /terminal-dock-hidden/));
+    bundle.setState({ activeWorkspacePath: "C:/second" });
+    await until("old session killed", () => assert.ok(calls("termKill").some((call) => call.args[0] === 31)));
+    assert.equal(first.disposed, true, "the previous workspace's xterm is torn down");
+    assert.equal(calls("termCreate").length, 1, "no replacement is created while hidden");
+
+    setVisible(bundle, root, true);
+    await until("replacement PTY", () => assert.equal(calls("termCreate").length, 2));
+    await until("new session live", () => assert.equal(q(".term-status")?.textContent, "Live"));
+    assert.equal(globalThis.__xtermStub.terminals.length, 2, "exactly one new xterm for the new workspace");
+
+    globalThis.window.dispatchEvent(new globalThis.CustomEvent("term-data", {
+      detail: { kind: "term-data", session: 31, data: "STALE" },
+    }));
+    globalThis.window.dispatchEvent(new globalThis.CustomEvent("term-data", {
+      detail: { kind: "term-data", session: 32, data: "FRESH" },
+    }));
+    const second = globalThis.__xtermStub.terminals[1];
+    await until("fresh output", () => assert.ok(second.writes.includes("FRESH")));
+    assert.ok(!second.writes.includes("STALE"), "late events from the old workspace are ignored");
+  });
+});
+
+test("keyboard resizing changes the dock height without creating another PTY", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    mount(bundle, "C:/ws");
+    await until("PTY running", () => assert.equal(calls("termCreate").length, 1));
+    const handle = q(".term-split");
+    assert.ok(handle, "the drawer exposes a resizer");
+
+    handle.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    await until("drawer grew", () => assert.equal(dockHeight(), "236px"));
+    handle.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    await until("drawer shrank", () => assert.equal(dockHeight(), "220px"));
+    handle.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    await until("drawer clamped", () => assert.equal(dockHeight(), "568px"));
+    handle.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    await until("drawer minimum", () => assert.equal(dockHeight(), "120px"));
+
+    assert.equal(calls("termCreate").length, 1, "resizing never creates a session");
+    assert.equal(calls("termKill").length, 0);
+  });
+});
+
+test("a completed resize gesture persists one terminal_height setting", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    globalThis.__termStub.settingsSet = async (next) => next;
+    bundle.setState({ settings: { terminal_height: 220 } });
+    mount(bundle, "C:/ws");
+    await until("PTY running", () => assert.equal(calls("termCreate").length, 1));
+
+    q(".term-split").dispatchEvent(
+      new globalThis.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }),
+    );
+    await until("height persisted", () => {
+      const saves = calls("settingsSet");
+      assert.equal(saves.length, 1, `settingsSet calls: ${saves.length}`);
+      assert.equal(saves[0].args[0].terminal_height, 236);
+    });
+    assert.equal(calls("termCreate").length, 1);
+  });
+});
+
+test("a restored height is clamped against the available workspace", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    bundle.setState({ settings: { terminal_height: 9999 } });
+    mount(bundle, "C:/ws");
+    await until("PTY running", () => assert.equal(calls("termCreate").length, 1));
+    await until("clamped restored height", () => assert.equal(dockHeight(), "568px"));
+  });
+});
+
+test("retry after spawn failure leaves exactly one listener and no duplicate sessions", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    let attempts = 0;
+    globalThis.__termStub.termCreate = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("no workspace open");
+      return 51;
+    };
+    mount(bundle, "C:/ws");
+    await until("failure status", () => assert.equal(q(".term-status")?.textContent, "Failed"));
+    const retry = button("Restart");
+    assert.ok(retry, "Restart is offered after failure");
+    retry.click();
+    await until("retry creates one PTY", () => assert.equal(calls("termCreate").length, 2));
+    await until("retry live", () => assert.equal(q(".term-status")?.textContent, "Live"));
+
+    globalThis.window.dispatchEvent(new globalThis.CustomEvent("term-data", {
+      detail: { kind: "term-data", session: 51, data: "ONCE" },
+    }));
+    await until("output rendered", () => {
+      const writes = globalThis.__xtermStub.terminals.at(-1).writes.filter((write) => write === "ONCE");
+      assert.equal(writes.length, 1, "one listener, not two");
+    });
+    assert.equal(calls("termCreate").length, 2, "no duplicate session after retry");
+  });
+});
+
+test("a pointer drag resizes without a session and persists once on release", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    globalThis.__termStub.settingsSet = async (next) => next;
+    bundle.setState({ settings: { terminal_height: 220 } });
+    mount(bundle, "C:/ws");
+    await until("PTY running", () => assert.equal(calls("termCreate").length, 1));
+    const handle = q(".term-split");
+    assert.ok(handle, "the drawer exposes a resizer");
+
+    // jsdom has no Element.onpointerdown, so Preact registers the camel-cased
+    // event name here; a browser registers "pointerdown".
+    handle.dispatchEvent(new globalThis.window.MouseEvent("PointerDown", {
+      bubbles: true, button: 0, clientY: 500,
+    }));
+    for (const clientY of [480, 460, 450]) {
+      globalThis.window.dispatchEvent(new globalThis.window.MouseEvent("pointermove", {
+        bubbles: true, clientY,
+      }));
+    }
+    await until("drag grew the drawer", () => assert.equal(dockHeight(), "270px"));
+    assert.equal(calls("settingsSet").length, 0, "movement alone does not write settings");
+
+    globalThis.window.dispatchEvent(new globalThis.window.MouseEvent("pointerup", {
+      bubbles: true, clientY: 450,
+    }));
+    await until("one write on release", () => {
+      assert.equal(calls("settingsSet").length, 1);
+      assert.equal(calls("settingsSet")[0].args[0].terminal_height, 270);
+    });
+    assert.equal(calls("termCreate").length, 1, "dragging never creates a session");
+    assert.equal(calls("termKill").length, 0);
   });
 });

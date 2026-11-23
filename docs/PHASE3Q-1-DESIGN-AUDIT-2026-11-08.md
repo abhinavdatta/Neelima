@@ -725,3 +725,198 @@ pure coverage in `previewCache.test.js`, `splitPane.test.js`, `fileMenu.test.js`
 Rename/delete/new file-folder, per-file reveal, drag-and-drop, filesystem watchers,
 terminal docking and multi-session terminals. The 400-entry listing cap, 2 MiB
 approval-gated write limit and share-time snapshots for editor context are unchanged.
+
+### 14.8 Review follow-up (2026-11-09): evidence reconciliation
+
+**Test-count arithmetic.** The authoritative suite is **229/229** after this follow-up
+(186 baseline + 38 checkpoint additions + 5 review additions). The checkpoint's 38
+break down as: `previewCache.test.js` 13, `splitPane.test.js` 9, `fileMenu.test.js` 6,
+**9** mounted cases in `fileTree-jsdom.test.js` (not 8), and 1 in
+`uiPrimitives.test.js`. 13 + 9 + 6 + 9 + 1 = 38; 186 + 38 = 224. The earlier "8 mounted
+cases" figure under-counted by one and is superseded here; §14's historical wording is
+not deleted. `uiPrimitives.test.js` is listed **twice** in the `test:ui` script; Node's
+test runner deduplicates the repeated same path, so the file contributes its 16 tests
+once, not twice — the suite total is unique tests, not script entries. Raw output:
+`.tmp/3q2b-review-followup-ui.log` (229 pass) and
+`.tmp/3q2b-review-followup-rust-lib.log` (288 pass).
+
+**Preview invalidation coverage.** The four required paths are now exercised through
+the mounted FileTree, each asserting that stale cached content is never displayed:
+
+- successful save → "a successful save invalidates the cached preview, so the saved
+  bytes are shown next" (the saved path is read again; the pre-save entry is gone);
+- verified agent write → "a verified agent write invalidates the cached preview of
+  that path";
+- explicit Refresh → "Refresh invalidates cached previews and re-reads the file on
+  screen";
+- workspace switch → "a workspace switch never shows the previous workspace's cached
+  preview".
+
+The failure path is covered too: "a failed preview shows the backend error and is never
+cached as content" asserts no body is rendered, the pane is not stranded loading, and a
+retry performs a real read.
+
+**Preview edge cases.** Rust (`ui::file_preview_tests`, now 23 tests) covers binary
+content (NUL bytes and unsupported extensions), oversized multi-line files (bounded
+body, `has_more:true`, a real next page), a single oversized line, unreadable/missing
+files (`Could not inspect file`), directories, and workspace escapes. One defect was
+fixed: a single line truncated by the reader's 128 KB line cap was reported as
+`has_more:false`, i.e. a fragment presented as a complete file. The preview now marks
+that page incomplete (`has_more:true`). Save/editor size and confinement checks are
+unchanged.
+
+**Terminal docking — deliberately deferred, not omitted.** The original 3Q-2b gate in
+§10 listed "terminal docked with a drag handle". The later approved implementation
+instruction for this checkpoint explicitly excluded terminal docking and kept terminal
+integration for its own checkpoint. That scope decision stands: terminal docking was
+deliberately excluded from 3Q-2b; the existing terminal and its lifecycle are
+unchanged; no terminal implementation was added in this follow-up; docking/integration
+remains deferred to its own checkpoint. §10's original gate wording is left as the
+historical plan it was.
+
+**Git state corrected.** Branch `fix/vite-security`, HEAD **06636e0** (`3Q-2b: replace
+modal preview ...`), not `320a322` (`main`, the branch point). Before this follow-up's
+doc amendments the index had **0 staged entries** (`git diff --cached` empty); the
+earlier report's claim of "1,926 staged entries" is not reproducible from the current
+repository and is withdrawn. The only modified tracked file was the pre-existing
+`PHASE3-LIVE-BRIDGE-LOG.md`, preserved untouched; untracked files were `.tmp/` evidence
+and `.tmpclickrail.js`. Nothing was staged, unstaged, committed, pushed, reset,
+cleaned, stashed, or branch-switched.
+
+---
+
+## 15. Roadmap reconciliation and canonical sequence (2026-11-09, documentation only)
+
+### 15.1 Authority and historical record
+
+This 2026-11-08 audit is the **planning authority** for checkpoint numbering and
+scope. `docs/PHASE3Q-1-UI-UX-AUDIT.md` (2026-11-04) remains the **historical source**
+for the findings it records. Its workspace sections remain superseded by §1; its
+shell, chat, composer, settings, dialogs and interaction findings remain valid unless
+the mapping below says they were delivered. No historical finding is deleted, and no
+finding is treated as complete merely because its checkpoint number changed.
+
+This section is additive. The §10 sequence and the §14/§14.8 records above are left
+as the historical plans and evidence they were. The canonical sequence below is the
+one later checkpoints must follow.
+
+### 15.2 Delivered work (not future checkpoints)
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| 3Q-2a foundation | Accepted | §14, §14.6b |
+| 3Q-2b docked file workspace | Accepted | §14, §14.8 |
+| Terminal docking and integration | Accepted as its own checkpoint | Canonical project log, 2026-11-09 |
+| Editor-to-agent context sharing | Delivered in Phase 3P CP9 and extended in 3Q-2b; **not** a new checkpoint | `editorContext.ts`, CP9/3Q-2b tests and records |
+
+### 15.3 Canonical checkpoint sequence
+
+1. **3Q-2a — Foundation:** accepted.
+2. **3Q-2b — Docked workspace:** accepted.
+3. **Terminal docking:** separate accepted checkpoint.
+4. **3Q-3a — Shell and navigation:** next. Rail panels dock only when the window can
+   preserve the minimum usable workspace width; otherwise they are scrim-backed
+   overlays. Escape/outside-click dismissal, focus management, titlebar context,
+   move-strip removal, active-rail labelling and accessibility.
+5. **3Q-3b — Chat, diff and transcript surfaces:** New C-1…C-4, W-4/W-7, T-3, and
+   the remaining approval/execution transcript presentation.
+6. **3Q-3c — Settings and dialogs:** T-1/T-2, **New C-5** adoption, danger styling,
+   settings field rows and dialog consistency.
+7. **3Q-4 — Accessibility, motion and final acceptance:** the old 3Q-8/3Q-9/3Q-10
+   material and §9 in full.
+
+**Explicitly deferred:** W-3 (file type icons/filter/breadcrumb), W-5 (editor line
+numbers) and S-1/S-2/S-3 (token literals, scale inconsistency, nested surfaces) remain
+open and unassigned until a later checkpoint is approved for them. They are not
+silently dropped and must not be described as delivered by 3Q-3.
+
+### 15.4 Disposition of the 2026-11-04 findings
+
+The full mapping is in `docs/PHASE3Q-1-UI-UX-AUDIT.md`, Appendix A. Summary:
+
+- **3Q-3a:** A-1, A-2, A-3, A-7 and S-5/S-6.
+- **3Q-3b:** Old B-1…B-7, Old C-4, Old C-5, Old C-6, Old D-1, Old D-3, Old E-3,
+  T-3 and W-4/W-7.
+- **3Q-3c:** Old A-6, Old C-3, Old F-2…F-6, Old G-1, Old G-3…G-5 and T-1/T-2.
+
+**C-label collision.** The 2026-11-04 audit and this document both use `C-1…C-6` for
+different findings, so every mapping must say **Old** or **New**. In particular:
+Old C-3 is the fourteen native confirm dialogs (3Q-3c); Old C-4 is composer overflow
+(3Q-3b); Old C-5 is the Enter/Shift+Enter hint (3Q-3b); Old C-6 is composer attachment
+rows (3Q-3b, a chat-composer surface). New C-1…C-4 are markdown, truncation, approval
+JSON and verdict (3Q-3b); **New C-5** is the fourteen native confirm dialogs (3Q-3c).
+- **3Q-4:** A-4, H-1…H-4 and S-4.
+- **Delivered:** Old A-5, Old C-1, Old D-2, Old D-5, Old E-1 (editor), Old E-2,
+  Old E-4, Old E-7, Old E-8, Old E-9, Old E-10, Old F-1, Old F-7, Old H-6 and all
+  3Q-2b workspace work already listed in §14.
+- **Separately scoped popover infrastructure:** Old C-2, Old G-2 and Old H-5. These
+  are not part of 3Q-3a and must not be bundled into it.
+- **Deferred:** E-5/E-6 (W-3) and the editor line-number portion of E-1 (W-5).
+
+### 15.5 Approved 3Q-3a decisions (2026-11-09)
+
+| Decision | Approval |
+| --- | --- |
+| Rail labels | **Option A:** visible labels beneath all rail icons, retaining the 72 px rail; labels hidden on the mobile bottom bar |
+| Titlebar task context | Show the opened task's title; do **not** label a continuable task “read only” |
+| Move strip | Remove it from the Tauri app; retain the native titlebar drag region |
+| Rail panels | Dock and push content at **≥968 px** window width; scrim-backed overlay below 968 px, including 900 px and mobile |
+| Shared primitives | **Excluded from 3Q-3a.** No shared app-wide Popover or ConfirmDialog primitive in this checkpoint |
+
+These decisions authorize no implementation by themselves. 3Q-3a still requires its
+own bounded implementation instruction and review.
+
+### 15.6 Numbering conflicts resolved
+
+| Old numbering | Canonical disposition |
+| --- | --- |
+| Old 3Q-2 design system | Split into 3Q-2a/3Q-2b; both accepted |
+| Old 3Q-3 shell and navigation | Becomes **3Q-3a** |
+| Old 3Q-4 native chat redesign | Becomes **3Q-3b** (with diff/transcript surfaces) |
+| Old 3Q-5 coding workspace | Delivered by 3Q-2b/terminal work; W-3/W-5 deferred |
+| Old 3Q-6 settings | Becomes **3Q-3c** |
+| Old 3Q-7 dialogs and menus | Becomes **3Q-3c**, except shared popover infrastructure, which is separately scoped |
+| Old 3Q-8/3Q-9/3Q-10 | Become **3Q-4** |
+| Old C-3 / G-1 confirm dialogs | Adopted in **3Q-3c**; the shared ConfirmDialog primitive is separately scoped |
+| Old E-3 / W-7 diff captions | **3Q-3b** |
+| Old F-2…F-6 settings | **3Q-3c** |
+
+This reconciliation is documentation-only. It changed the two audit documents and the
+canonical project log; no source, test, stylesheet, dependency or application state was
+modified.
+
+### 15.7 3Q-3a responsive dock rule (2026-11-09)
+
+The original 900 px acceptance case cannot both dock a 280 px panel and preserve the
+workspace's minimum usable width. The breakpoint is derived from existing geometry, not
+chosen by preference:
+
+| Component | Width |
+| --- | --- |
+| Rail | 72 px |
+| Main-panel horizontal insets (2 × 12 px `--app-inset` + 2 × 24 px `--panel-gutter`) | 72 px |
+| File-workspace minimum (`SPLIT_MIN_WIDTH` 220 + 4 px splitter + `EDITOR_MIN_WIDTH` 320) | 544 px |
+| Docked rail panel | 280 px |
+| **Required window width to dock** | **968 px** |
+
+`72 + 72 + 544 + 280 = 968`. At 900 px without docking, the file workspace has
+`900 − 72 − 72 = 756 px`, comfortably above 544. Docking at 900 px would leave only
+476 px and force the explorer or editor below its declared minimum.
+
+**Responsive rule:**
+
+- **≥ 968 px:** dock the rail panel and push the main panel; it must not overlay
+  readable content.
+- **< 968 px:** use the scrim-backed overlay, including the 900×560 minimum window and
+  the mobile bottom rail. Do not shrink the workspace below 544 px to make the dock fit.
+- Resizing across the breakpoint must switch presentation without losing the open panel
+  state, focus ownership or the trigger's `aria-expanded` contract.
+
+**Acceptance cases:**
+
+- **1280×800:** docked panel; main content remains at least 544 px and no horizontal
+  overflow appears.
+- **900×560:** overlay with scrim; the file workspace retains at least 544 px, and the
+  panel is dismissable by Escape, outside click and close.
+- **Cross-breakpoint resize:** the panel switches between docked and overlay without
+  resetting its content, duplicating it, or stranding focus.

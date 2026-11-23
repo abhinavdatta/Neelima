@@ -1,14 +1,17 @@
 // App shell: wires the event channel, restores the active workspace, and renders
 // the rail / floating panel / home / composer layout.
-import { useEffect, useRef } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { listen } from "./tauri";
 import { cmd } from "./tauri";
+import type { BootState } from "./tauri";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getState, setState, toast, useStore, resetTask } from "./store";
+import { createBootController } from "./boot";
+import type { BootController } from "./boot";
 import { clearedTaskView, workspaceSwitchClearsTask } from "./workspaceSwitch";
 import Sidebar from "./components/Sidebar";
 import FileTree from "./components/FileTree";
-import TitleBar, { WindowMoveStrip } from "./components/TitleBar";
+import TitleBar from "./components/TitleBar";
 import Chat from "./components/Chat";
 import Composer from "./components/Composer";
 import ProviderPane from "./components/ProviderPane";
@@ -18,19 +21,41 @@ import SearchPane from "./components/SearchPane";
 import SettingsModal from "./components/SettingsModal";
 import TerminalPanel from "./components/TerminalPanel";
 import DiffModal from "./components/DiffModal";
+import ApprovalAnnouncer from "./components/ApprovalAnnouncer";
+import BootFailure from "./components/BootFailure";
 import { Icon } from "./components/Icon";
+import { workspaceName } from "./shell";
 import { DEFAULT_CUSTOM_THEME, parseCustomTheme, THEME_TOKENS } from "./theme";
 import { describePushRejection, reduceProviderRequestEvent, reduceStreamEvent } from "./providerStatus";
 import { shouldAcceptApprovalEvent } from "./approvalLifecycle";
 import { appendAgentChange, parseFileChanged } from "./agentChanges";
 import { noteSecretClick } from "./easterEggs";
+import { toastIconName, toastToneClass } from "./uiPrimitives";
+import { codingBackgroundActivity, commitModeSession, createModeSession, enterMode, normalizeLastMode, returnToModeSelection, taskEventDisposition } from "./modeState";
+import { isSilentAuthoringNotification } from "./authoring";
+import type { AppMode, CodingRoute } from "./modeState";
+import ModeSelection from "./components/ModeSelection";
+import StudyMode from "./components/StudyMode";
+import BackgroundCodingNotice from "./components/BackgroundCodingNotice";
+import "./fonts.css";
 import "./styles.css";
+import "./verde.css";
 
 let earlyTaskEvents: any[] = [];
 
 export function App() {
   const s = useStore();
   const editorContextWorkspace = useRef<string | null>(null);
+  const bootRef = useRef<BootController<BootState> | null>(null);
+  const handoffSent = useRef(false);
+  // 3R-2 follow-up: startup failure is a state, not a toast that scrolls away.
+  // It clears only when an attempt succeeds.
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [modeSession, setModeSession] = useState(createModeSession);
+  const [modePending, setModePending] = useState(false);
+  // One transition at a time: a second click must not race a contradictory
+  // session mode while Rust is processing the first command.
+  const modeTransition = useRef(false);
 
   // CP9: explicit editor context belongs to the workspace it was captured in.
   // Filtering at render/send already prevents a leak; clearing on a workspace
@@ -50,7 +75,12 @@ export function App() {
   }, [s.activeWorkspacePath]);
 
   useEffect(() => {
-    const requested = s.settings?.theme ?? "dark";
+    const requested = s.settings?.theme;
+    // 3R-2: before the boot read lands, the palette belongs to the Rust
+    // document-start seed. Defaulting here (the old `?? "dark"`) repainted a
+    // saved light profile dark for a frame and then light again — the seed's
+    // flash, inverted.
+    if (!requested) return;
     const media = window.matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       const isPureDark = requested === "pure_dark";
@@ -76,32 +106,53 @@ export function App() {
     return () => media.removeEventListener("change", apply);
   }, [s.settings?.theme, s.settings?.custom_theme]);
 
+  // The effect runs after Preact committed the ready shell or BootFailure.
+  // The native command performs the single show/focus/close transition.
   useEffect(() => {
-    (async () => {
-      try {
-        const settings = await cmd.settingsGet();
-        setState({ settings });
-        const wl = await cmd.workspaceList();
-        const active = wl.workspaces.find((w: any) => w.id === wl.active);
-        setState({ workspaces: wl.workspaces, activeWorkspace: wl.active, activeWorkspacePath: active?.path ?? null });
-        if (active) {
-          try {
-            await cmd.workspaceUse(active.id);
-          } catch (e) {
-            setState({ activeWorkspace: null, activeWorkspacePath: null });
-            toast("warn", `Saved project folder is unavailable: ${String(e)}`);
-          }
-        }
-        const [adapters, providers, tasks] = await Promise.all([cmd.adaptersList(), cmd.providersList(), cmd.historyTasks()]);
-        setState({ adapters, providers, tasks });
-        const preferred = inferPreferredProvider(settings, providers);
-        setState({ providerSelected: preferred });
-      } catch (e) {
-        toast("error", String(e));
-      }
+    const success = !!s.settings && !bootError;
+    const failed = !!bootError && !s.settings;
+    if ((!success && !failed) || handoffSent.current) return;
+    handoffSent.current = true;
+    void cmd.startupHandoff(success).catch((error) => {
+      handoffSent.current = false;
+      console.error("Could not reveal Neelima after startup", error);
+    });
+  }, [s.settings, bootError]);
 
-      await listen("evt", (e: any) => handleEvent(e.payload));
-    })();
+  useEffect(() => {
+    let disposed = false;
+    // 3R-2: subscribe first, then read the shell state in one call. The gate
+    // queues anything emitted while the read is in flight and replays it after
+    // the state is applied, instead of those events landing nowhere. The
+    // controller keeps one subscription across retries.
+    const controller = createBootController<BootState>({
+      subscribe: (handler) => listen("evt", (e: any) => handler(e.payload)),
+      load: () => cmd.boot(),
+      dispatch: handleEvent,
+      apply: (boot) => {
+        if (disposed) return;
+        setBootError(null);
+        setState({
+          settings: boot.settings,
+          workspaces: boot.workspaces,
+          activeWorkspace: boot.active,
+          activeWorkspacePath: boot.active_workspace_path,
+          adapters: boot.adapters,
+          providers: boot.providers,
+          tasks: boot.tasks,
+          providerSelected: inferPreferredProvider(boot.settings, boot.providers),
+        });
+        for (const warning of boot.warnings) toast("warn", warning);
+      },
+      onSubscribed: (off) => {
+        if (disposed) off();
+      },
+      onError: (error) => {
+        if (!disposed) setBootError(String(error));
+      },
+    });
+    bootRef.current = controller;
+    void controller.start();
 
     const onKey = (ev: KeyboardEvent) => {
       if (ev.ctrlKey && ev.key.toLowerCase() === "n") {
@@ -119,81 +170,202 @@ export function App() {
     });
     cmd.syncViewport().catch(() => {});
     return () => {
+      disposed = true;
+      controller.dispose();
       window.removeEventListener("keydown", onKey);
       unResize.then((unlisten) => unlisten()).catch(() => {});
     };
   }, []);
 
   useEffect(() => {
+    if (modeSession.activeMode !== "coding") return;
     const mode = s.view === "provider" && s.providerAuthOpen && !s.settingsOpen ? "provider" : "chat";
     cmd.webviewMode(mode).catch((e) => toast("error", `Could not update the provider view: ${String(e)}`));
-  }, [s.view, s.settingsOpen]);
+  }, [s.view, s.settingsOpen, modeSession.activeMode]);
 
-  const showWelcome = s.view === "chat" && s.entries.length === 0;
-  // Route-aware shell: the persistent composer belongs to chat surfaces only
-  // (home + active conversation). Settings, provider, marketplace,
-  // automations, files and search are not chat sessions. The draft lives in
-  // the store (composerText), so hiding the composer never discards input.
-  const showComposer = (s.view === "chat" || s.view === "task") && !s.settingsOpen;
+  useEffect(() => {
+    if (modeSession.activeMode !== "coding" || modeSession.coding.lastRoute === s.view) return;
+    setModeSession((current) => current.coding.lastRoute === s.view ? current : {
+      ...current,
+      coding: { ...current.coding, lastRoute: s.view as CodingRoute },
+    });
+  }, [s.view, modeSession.activeMode]);
+
+  const bootFailed = !!bootError && !s.settings;
+  const lastMode = normalizeLastMode(s.settings?.last_mode);
+  const codingActivity = codingBackgroundActivity({
+    agentState: s.agentState,
+    taskId: s.taskId,
+    taskStartPending: s.taskStartPending,
+    pendingApprovals: s.pendingCalls.length,
+    bridgeApproval: !!s.bridgeApproval,
+  });
+
+  const beginModeTransition = () => {
+    if (modeTransition.current) return false;
+    modeTransition.current = true;
+    setModePending(true);
+    return true;
+  };
+
+  const endModeTransition = () => {
+    modeTransition.current = false;
+    setModePending(false);
+  };
+
+  const chooseMode = async (mode: AppMode) => {
+    if (!beginModeTransition()) return;
+    const label = mode === "coding" ? "Coding" : "Study";
+    try {
+      const result = await commitModeSession(mode, (next) => cmd.modeSessionSet(next), async () => {
+        try {
+          await cmd.modeSetLast(mode);
+          if (s.settings) setState({ settings: { ...s.settings, last_mode: mode } });
+        } catch (error) {
+          // Preference persistence is independent: Rust already owns the
+          // active mode, so a failed save only loses the next-launch hint.
+          toast("warn", `Opened ${label} Mode, but the previous mode could not be saved: ${String(error)}`);
+        }
+        setModeSession((current) => enterMode(current, mode));
+        setState({ sessionMode: mode });
+      });
+      if (!result.ok) toast("error", `Could not open ${label} Mode: ${String(result.error)}`);
+    } finally {
+      endModeTransition();
+    }
+  };
+
+  const returnToSelection = async () => {
+    if (!beginModeTransition()) return;
+    try {
+      const result = await commitModeSession("none", (mode) => cmd.modeSessionSet(mode), () => {
+        setModeSession((current) => returnToModeSelection(current, getState().view as CodingRoute));
+        setState({ sessionMode: "none" });
+        // If a provider child WebView was covering part of Coding, hide it while
+        // selection/Study is displayed without closing the provider session.
+        cmd.webviewMode("chat").catch(() => {});
+        if (codingActivity) toast("info", "Coding work is continuing in the background. Return to Coding to see progress or handle an approval.");
+      });
+      if (!result.ok) toast("error", `Could not change mode: ${String(result.error)}`);
+    } finally {
+      endModeTransition();
+    }
+  };
+
+  const returnToCoding = async () => {
+    if (!beginModeTransition()) return;
+    try {
+      const result = await commitModeSession("coding", (mode) => cmd.modeSessionSet(mode), () => {
+        setModeSession((current) => ({
+          ...enterMode(current, "coding"),
+          coding: { ...current.coding, mounted: true, lastRoute: getState().view as CodingRoute },
+        }));
+        setState({ sessionMode: "coding" });
+      });
+      if (!result.ok) toast("error", `Could not return to Coding Mode: ${String(result.error)}`);
+    } finally {
+      endModeTransition();
+    }
+  };
 
   return (
     <div id="app">
-      <Sidebar />
-      <div class="window-shell">
-        <WindowMoveStrip />
-        <main class="main-panel">
-          <TitleBar />
-          {showWelcome ? <Welcome /> : null}
-          <section class="content">
-            {s.view === "chat" || s.view === "task" ? <Chat /> : null}
-            {s.view === "files" ? <FileTree /> : null}
-            {s.view === "provider" ? <ProviderPane /> : null}
-            {s.view === "automations" ? <AutomationsPane /> : null}
-            {s.view === "marketplace" ? <MarketplacePane /> : null}
-            {s.view === "search" ? <SearchPane /> : null}
-          </section>
-          {showComposer ? <Composer /> : null}
-          {s.terminalOpen ? <TerminalPanel /> : null}
-        </main>
-      </div>
-      <SettingsModal />
-      <DiffModal />
-      <div class="toasts">
+      {bootFailed ? (
+        <CodingExperience bootError={bootError} onRetry={() => {
+          handoffSent.current = false;
+          setBootError(null);
+          void bootRef.current?.retry();
+        }} />
+      ) : null}
+      {!bootFailed && modeSession.coding.mounted ? (
+        <div class={`mode-coding-root${modeSession.activeMode === "coding" ? "" : " mode-surface-hidden"}`}>
+          {/* Once Coding is first opened, keep its stateful tree mounted while
+              Study/selection is visible. This preserves editor drafts, PTYs,
+              task-owned approval UI and event subscriptions. */}
+          <CodingExperience onReturnToSelection={returnToSelection} />
+        </div>
+      ) : null}
+      {!bootFailed && modeSession.activeMode === null ? (
+        <>
+          <ModeSelection lastMode={lastMode} pending={modePending} onSelect={chooseMode}
+            onReturnToCoding={returnToCoding} codingActivity={codingActivity} />
+        </>
+      ) : null}
+      {!bootFailed && modeSession.activeMode === "study" ? (
+        <StudyMode study={modeSession.study} onChangeMode={returnToSelection}
+          onReturnToCoding={returnToCoding} codingActivity={codingActivity} />
+      ) : null}
+      {(modeSession.activeMode === "coding" || bootFailed) ? <SettingsModal /> : null}
+      {(modeSession.activeMode === "coding" || bootFailed) ? <DiffModal /> : null}
+      {/* Screen-reader only: announces each newly pending approval once (3Q-4B). */}
+      <ApprovalAnnouncer />
+      <div class="toasts" role="status" aria-live="polite">
         {s.toasts.map((t) => (
-          <div class={`toast toast-${t.level}`} key={t.id}>{t.text}</div>
+          <div class={toastToneClass(t.level)} key={t.id} title={t.text}>
+            <span class="toast-icon" aria-hidden="true">
+              <Icon name={toastIconName(t.level)} size={12} />
+            </span>
+            <span class="toast-text">{t.text}</span>
+          </div>
         ))}
       </div>
     </div>
   );
 }
 
+function CodingExperience({
+  bootError = null,
+  onRetry,
+  onReturnToSelection,
+}: {
+  bootError?: string | null;
+  onRetry?: () => void;
+  onReturnToSelection?: () => void;
+}) {
+  const s = useStore();
+  const showWelcome = !bootError && s.view === "chat" && s.entries.length === 0;
+  // The Coding store and component tree remain alive across mode switches.
+  const showComposer = !bootError && (s.view === "chat" || s.view === "task") && !s.settingsOpen;
+  return (
+    <>
+      <Sidebar />
+      <div class="window-shell">
+        <main class={`main-panel${showWelcome ? " is-home" : ""}`}>
+          <TitleBar onReturnToModeSelection={onReturnToSelection} />
+          {showWelcome ? <Welcome /> : null}
+          <section class="content">
+            {bootError ? <BootFailure message={bootError} onRetry={onRetry ?? (() => {})} /> : <>
+              {s.view === "chat" || s.view === "task" ? <Chat /> : null}
+              {s.view === "files" ? <FileTree /> : null}
+              {s.view === "provider" ? <ProviderPane /> : null}
+              {s.view === "automations" ? <AutomationsPane /> : null}
+              {s.view === "marketplace" ? <MarketplacePane /> : null}
+              {s.view === "search" ? <SearchPane /> : null}
+            </>}
+          </section>
+          {showComposer ? <Composer /> : null}
+          <TerminalPanel visible={s.terminalOpen} />
+        </main>
+      </div>
+    </>
+  );
+}
+
 function Welcome() {
   const s = useStore();
+  const project = workspaceName(s.activeWorkspacePath);
   return (
     <section class="welcome">
       <div class="welcome-hero">
-        <div>
-          {/* 🥚 seven quick clicks tell you a secret (easterEggs.ts) */}
-          <h1 onClick={noteSecretClick}>Hi there, Ready to Achieve Great Things?</h1>
-          <p title={s.activeWorkspacePath ?? undefined}>{s.activeWorkspacePath ? `Working in ${s.activeWorkspacePath}` : "Choose a project folder to give your assistant a place to work."}</p>
-        </div>
-      </div>
-      <div class="feature-grid">
-        <button class="feature-card" onClick={() => setState({ composerText: "Review this workspace, summarize the project, and suggest a short prioritized task list." })}>
-          <span class="feature-icon"><Icon name="layers" size={24} /></span>
-          <span class="feature-copy">Ask Neelima to inspect the open workspace and summarize the project.</span>
-          <span class="feature-label">Review this project</span>
-        </button>
-        <button class="feature-card" onClick={() => setState({ composerText: "Explain the main files and architecture in this workspace in clear, beginner-friendly language." })}>
-          <span class="feature-icon"><Icon name="code" size={23} /></span>
-          <span class="feature-copy">Get a guided explanation based on files in the selected workspace.</span>
-          <span class="feature-label">Explain this codebase</span>
-        </button>
-        <button class="feature-card" onClick={() => setState({ composerText: "Inspect this workspace and identify the three most useful next engineering tasks, with reasons." })}>
-          <span class="feature-icon"><Icon name="arrow-up-right" size={22} /></span>
-          <span class="feature-copy">Get practical next steps grounded in the project's current files.</span>
-          <span class="feature-label">Plan next steps</span>
-        </button>
+        {/* 🥚 seven quick clicks tell you a secret (easterEggs.ts) */}
+        <h1 onClick={noteSecretClick}>How can I help you today?</h1>
+        {/* The full path stays reachable through the title; only the project
+            name is painted, so the first screen has one line of context. */}
+        <p title={s.activeWorkspacePath ?? undefined}>
+          {project
+            ? <>Working in <b>{project}</b> · private workspace</>
+            : "Choose a project folder to give your assistant a place to work."}
+        </p>
       </div>
     </section>
   );
@@ -209,6 +381,12 @@ function inferPreferredProvider(settings: any, providers: any): string {
 
 function handleEvent(p: any) {
   if (!p || !p.kind) return;
+  // 3S-4b-3: a silent authoring run still uses the shared provider bus, so its
+  // login/bridge/page notices must not reopen the provider overlay or toast in
+  // normal Chat. The authoring dialog subscribes to `evt` itself, so dropping
+  // them here removes the duplicate without hiding them from the request that
+  // produced them.
+  if (isSilentAuthoringNotification(p)) return;
   const st = getState();
   if (p.kind === "task-started") {
     if (typeof p.task_id !== "string") return;
@@ -233,9 +411,9 @@ function handleEvent(p: any) {
     "agent-state", "transcript", "approval-request", "command-output", "relay-outbound",
   ]);
   if (taskScopedKinds.has(p.kind)) {
-    if (typeof p.task_id !== "string") return;
-    if (st.taskId && st.taskId !== p.task_id) return;
-    if (!st.taskId) {
+    const disposition = taskEventDisposition(p.task_id, st.taskId, st.taskStartPending, st.view === "task");
+    if (disposition === "ignore") return;
+    if (disposition === "buffer") {
       // Buffer events until the task-start request ID confirms which task is
       // ours. This prevents late events from an older task being adopted.
       // Contract for any caller of raw ui_task_start (the composer path):
@@ -245,10 +423,8 @@ function handleEvent(p: any) {
       // dropped on this floor — the approval card never renders. Diagnostics
       // harnesses must either honour this handshake or track the returned
       // task id themselves before the first task-scoped event fires.
-      if (st.taskStartPending && st.view !== "task") {
-        earlyTaskEvents.push(p);
-        if (earlyTaskEvents.length > 128) earlyTaskEvents.shift();
-      }
+      earlyTaskEvents.push(p);
+      if (earlyTaskEvents.length > 128) earlyTaskEvents.shift();
       return;
     }
   }
@@ -345,7 +521,8 @@ function handleEvent(p: any) {
     case "provider-login-required":
       toast("warn", p.reason ?? `Please sign into ${p.adapter} in its provider window, then return to Neelima chat.`);
       setState({ view: "provider", providerAuthOpen: true, providerLoginWaiting: true, providerLoginState: p.reason?.toLowerCase().includes("challenge") || p.reason?.toLowerCase().includes("verification") ? "challenge" : "logged_out" });
-      cmd.webviewMode("provider").catch((error) => toast("error", `Could not open provider sign-in: ${String(error)}`));
+      // The coding route is retained. The Coding-mode effect opens the provider
+      // overlay only when Coding becomes visible, never over Study/selection.
       break;
     case "term-data":
       window.dispatchEvent(new CustomEvent("term-data", { detail: p }));
@@ -396,7 +573,7 @@ function handleEvent(p: any) {
         providerLoginReason: p.state === "logged_in" ? null : (p.reason ?? null),
         ...(returnedToChat ? { view: "chat" as const, providerAuthOpen: false } : {}),
       });
-      if (returnedToChat) toast("info", "Provider session ready. Continue in Neelima chat.");
+      if (returnedToChat) toast("success", "Provider session ready. Continue in Neelima chat.");
       break;
     }
     case "provider-bridge-unreachable":
@@ -411,7 +588,7 @@ function handleEvent(p: any) {
       // Keep the persistent provider webview mounted in Rust, but return to
       // Neelima's own conversation as the single workspace interface.
       setState({ providerLoginWaiting: false, providerMounted: true, providerLoginState: "logged_in", providerBridgeError: null, providerAuthOpen: false, view: "chat" });
-      toast("info", "Provider session ready. Continue in Neelima chat.");
+      toast("success", "Provider session ready. Continue in Neelima chat.");
       break;
     case "adapters-reloaded":
       cmd.adaptersList().then((a) => setState({ adapters: a })).catch(() => {});

@@ -17,7 +17,7 @@ function load(relative) {
   return mod.exports;
 }
 
-const { buttonClass, iconButtonClass, panelClass, statusChipClass, tabBarClass, tabClass } = load("uiPrimitives.ts");
+const { buttonClass, iconButtonClass, panelClass, statusChipClass, tabBarClass, tabClass, toastIconName, toastToneClass } = load("uiPrimitives.ts");
 const { parseCustomTheme, THEME_TOKENS } = load("theme.ts");
 
 test("primary is the filled class and secondary is the chromed class", () => {
@@ -129,10 +129,53 @@ test("the primary is not out-shouted by a light secondary in dark theme", () => 
   const css = readFileSync(join(here, "..", "src", "styles.css"), "utf8");
   const darkBlock = css.slice(css.indexOf('[data-theme="dark"] .btn-no {'));
   assert.ok(darkBlock.length, "a dark-theme .btn-no override must exist");
-  assert.match(darkBlock.slice(0, 120), /background: #33343b/);
+  // Literal tracks the Verde dark palette; the assertion's point is that the
+  // dark override is a real, darker background rather than the light value.
+  assert.match(darkBlock.slice(0, 120), /background: #333b38/);
   assert.doesNotMatch(darkBlock.slice(0, 120), /#f0eef6/);
   // ...and it must stay colour-only, so screen geometry is unchanged.
   assert.doesNotMatch(darkBlock.slice(0, 160), /padding|border-radius|width|height/);
+});
+
+test("a confirmation and a note never share a tone or a glyph", () => {
+  assert.equal(toastToneClass("success"), "toast toast-success");
+  assert.equal(toastToneClass("info"), "toast toast-info");
+  assert.equal(toastToneClass("warn"), "toast toast-warn");
+  assert.equal(toastToneClass("error"), "toast toast-error");
+  assert.equal(toastIconName("success"), "check");
+  assert.equal(toastIconName("info"), "info");
+  assert.equal(toastIconName("warn"), "alert");
+  assert.equal(toastIconName("error"), "close");
+  // An unknown level must fall back to the neutral note, never to a green check.
+  assert.equal(toastToneClass("bogus"), "toast toast-info");
+  assert.equal(toastIconName("bogus"), "info");
+});
+
+test("the toast tones carry distinct icon colours in the Verde layer", () => {
+  const css = readFileSync(join(here, "..", "src", "verde.css"), "utf8");
+  const icon = css.slice(css.indexOf("#app .toast-icon {"));
+  assert.match(icon, /background: var\(--v-surface-2\)/, "the default disc is neutral, not success green");
+  assert.match(css, /#app \.toast-success \.toast-icon \{ background: var\(--v-mint\); color: var\(--v-accent-deep\); \}/);
+  assert.match(css, /#app \.toast-info \.toast-icon/);
+  assert.match(css, /#app \.toast-warn \.toast-icon/);
+  assert.match(css, /#app \.toast-error \.toast-icon/);
+});
+
+test("a dialog in a short window stacks two compact toasts and clips the third", () => {
+  const css = readFileSync(join(here, "..", "src", "verde.css"), "utf8");
+  const block = css.slice(css.indexOf("#app:has(.modal-backdrop) .toasts { gap: 6px; }"));
+  assert.ok(block.length > 0, "the compact dialog stack exists");
+  assert.match(block, /padding: 4px 10px/, "toasts shrink so two fit below the dialog");
+  assert.match(block, /text-overflow: ellipsis/, "a compact line truncates rather than wraps");
+  // 3Q-4D: the third toast used to be display:none, which also removed it from
+  // the accessibility tree, so the message was silently lost. It is clipped
+  // instead: out of the visible stack, still in the live region.
+  const overflow = /:nth-last-of-type\(n \+ 3\) \{([^}]*)\}/.exec(block);
+  assert.ok(overflow, "only beyond two is limited");
+  assert.doesNotMatch(overflow[1], /display:\s*none/, "the third message stays announced, never display:none");
+  assert.match(overflow[1], /clip-path:\s*inset\(50%\)/, "it is clipped out of the visible stack");
+  assert.match(overflow[1], /position:\s*absolute/, "and takes no room in the stack");
+  assert.doesNotMatch(block.slice(0, block.indexOf("nth-last-of-type")), /:not\(:last-of-type\) \{ display: none; \}/);
 });
 
 test("reduced motion is handled app-wide, not just for the easter egg", () => {

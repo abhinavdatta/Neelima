@@ -7,6 +7,33 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppMode {
+    Coding,
+    Study,
+}
+
+impl AppMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "coding" => Some(Self::Coding),
+            "study" => Some(Self::Study),
+            _ => None,
+        }
+    }
+}
+
+/// Unknown or malformed values for this optional preference are treated as
+/// unset. A future mode must not make the entire settings file look corrupt.
+fn deserialize_last_mode<'de, D>(deserializer: D) -> Result<Option<AppMode>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(AppMode::parse))
+}
+
 pub const DEFAULT_HOTKEY: &str = "CmdOrCtrl+Alt+Shift+X";
 pub const DEFAULT_RESULT_CAP: usize = 30 * 1024;
 pub const DEFAULT_MAX_ITERATIONS: u32 = 25;
@@ -16,6 +43,12 @@ pub const DEFAULT_EXPLORER_WIDTH: u32 = 272;
 /// these only stop a hand-edited file from collapsing a pane to nothing.
 pub const MIN_EXPLORER_WIDTH: u32 = 160;
 pub const MAX_EXPLORER_WIDTH: u32 = 1200;
+/// Terminal docking: remembered height of the bottom drawer (CSS pixels).
+pub const DEFAULT_TERMINAL_HEIGHT: u32 = 220;
+/// Absolute schema bounds for a persisted drawer height. The UI additionally
+/// clamps to the live window (leaving workspace room above the drawer).
+pub const MIN_TERMINAL_HEIGHT: u32 = 120;
+pub const MAX_TERMINAL_HEIGHT: u32 = 800;
 /// Step 3: project-context token budgets are bounded at save time so a
 /// hand-edited settings file cannot ask for an unbounded prompt.
 pub const MIN_CONTEXT_TOKENS: usize = 256;
@@ -138,6 +171,9 @@ pub struct WorkspaceEntry {
 pub struct Settings {
     /// UI color theme preference; defaults to Dark to preserve the current appearance.
     pub theme: Theme,
+    /// Last mode deliberately selected by the user; never an authorization input.
+    #[serde(default, deserialize_with = "deserialize_last_mode")]
+    pub last_mode: Option<AppMode>,
     /// User-edited JSON token map or CSS :root variable block for Custom theme.
     pub custom_theme: String,
     /// B3: default AskAll — every risky action needs explicit approval.
@@ -153,6 +189,9 @@ pub struct Settings {
     /// the workspace reopens at the size the user chose. `#[serde(default)]` on
     /// Settings makes an older settings.json (without this field) load cleanly.
     pub explorer_width: u32,
+    /// Terminal docking: height of the bottom drawer, in CSS pixels. An older
+    /// settings.json without this field loads the default via `serde(default)`.
+    pub terminal_height: u32,
     pub workspaces: Vec<WorkspaceEntry>,
     pub active_workspace_id: Option<String>,
     pub providers: Providers,
@@ -172,6 +211,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::Dark,
+            last_mode: None,
             custom_theme: String::new(),
             permission_mode: PermissionMode::AskAll,
             max_iterations: DEFAULT_MAX_ITERATIONS,
@@ -180,6 +220,7 @@ impl Default for Settings {
             shell: None,
             hotkey: DEFAULT_HOTKEY.into(),
             explorer_width: DEFAULT_EXPLORER_WIDTH,
+            terminal_height: DEFAULT_TERMINAL_HEIGHT,
             workspaces: Vec::new(),
             active_workspace_id: None,
             providers: Providers::default(),
@@ -240,6 +281,15 @@ impl SettingsStore {
         self.inner.lock().unwrap().clone()
     }
 
+    /// Run `f` while holding the settings lock. Authoring confirmation uses
+    /// this so profile/adapter validation and consent consumption see one
+    /// configuration snapshot instead of a clone that can go stale between
+    /// validation and consumption.
+    pub fn with_locked<T>(&self, f: impl FnOnce(&Settings) -> T) -> T {
+        let inner = self.inner.lock().unwrap();
+        f(&inner)
+    }
+
     pub fn set(&self, next: Settings) -> Result<Settings, String> {
         validate_settings(&next)?;
         let mut current = self.inner.lock().unwrap();
@@ -256,6 +306,20 @@ impl SettingsStore {
         self.save(&next)?;
         *current = next;
         Ok(current.clone())
+    }
+
+    /// Persist a deliberate mode choice only when the value changes.
+    pub fn set_last_mode(&self, mode: AppMode) -> Result<bool, String> {
+        let mut current = self.inner.lock().unwrap();
+        if current.last_mode == Some(mode) {
+            return Ok(false);
+        }
+        let mut next = current.clone();
+        next.last_mode = Some(mode);
+        validate_settings(&next)?;
+        self.save(&next)?;
+        *current = next;
+        Ok(true)
     }
 
     fn save(&self, settings: &Settings) -> Result<(), String> {
@@ -293,6 +357,12 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
     if !(MIN_EXPLORER_WIDTH..=MAX_EXPLORER_WIDTH).contains(&next.explorer_width) {
         return Err(format!(
             "explorer_width must be {MIN_EXPLORER_WIDTH}..={MAX_EXPLORER_WIDTH} pixels"
+        ));
+    }
+    // Terminal docking: the same hand-edited-file protection for the drawer.
+    if !(MIN_TERMINAL_HEIGHT..=MAX_TERMINAL_HEIGHT).contains(&next.terminal_height) {
+        return Err(format!(
+            "terminal_height must be {MIN_TERMINAL_HEIGHT}..={MAX_TERMINAL_HEIGHT} pixels"
         ));
     }
     for (name, provider) in [
@@ -442,6 +512,7 @@ mod tests {
         assert_eq!(settings.theme, Theme::Dark);
         assert!(settings.custom_theme.is_empty());
         assert_eq!(Settings::default().theme, Theme::Dark);
+        assert_eq!(settings.last_mode, None);
         assert_eq!(
             serde_json::from_value::<Theme>(serde_json::json!("pure_dark")).unwrap(),
             Theme::PureDark
@@ -450,6 +521,40 @@ mod tests {
             serde_json::from_value::<Theme>(serde_json::json!("custom")).unwrap(),
             Theme::Custom
         );
+    }
+
+    #[test]
+    fn invalid_last_mode_is_ignored_without_losing_other_settings() {
+        for value in [
+            serde_json::json!("future_mode"),
+            serde_json::json!(17),
+            serde_json::json!({"bad": true}),
+        ] {
+            let mut input = serde_json::json!({"theme": "light", "custom_theme": "preserve me"});
+            input["last_mode"] = value;
+            let settings: Settings = serde_json::from_value(input).unwrap();
+            assert_eq!(settings.last_mode, None);
+            assert_eq!(settings.theme, Theme::Light);
+            assert_eq!(settings.custom_theme, "preserve me");
+        }
+        let known: Settings =
+            serde_json::from_value(serde_json::json!({"last_mode": "study"})).unwrap();
+        assert_eq!(known.last_mode, Some(AppMode::Study));
+    }
+
+    #[test]
+    fn repeated_last_mode_selection_does_not_save_again() {
+        let dir =
+            std::env::temp_dir().join(format!("neelima-mode-settings-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+        assert!(store.set_last_mode(AppMode::Coding).unwrap());
+        let path = store.path();
+        let before = std::fs::read(&path).unwrap();
+        assert!(!store.set_last_mode(AppMode::Coding).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(store.set_last_mode(AppMode::Study).unwrap(), true);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
@@ -574,19 +679,55 @@ mod tests {
         });
         let parsed: Settings = serde_json::from_value(legacy).unwrap();
         assert_eq!(parsed.explorer_width, DEFAULT_EXPLORER_WIDTH);
+        assert_eq!(parsed.terminal_height, DEFAULT_TERMINAL_HEIGHT);
 
-        // A remembered width round-trips through serialization for the UI.
+        // A remembered width/height round-trips through serialization for the UI.
         let saved = Settings {
             explorer_width: 331,
+            terminal_height: 314,
             ..Default::default()
         };
         let json = serde_json::to_value(&saved).unwrap();
         assert_eq!(json["explorer_width"], 331);
+        assert_eq!(json["terminal_height"], 314);
+    }
+
+    #[test]
+    fn terminal_height_is_validated() {
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-terminal-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+
+        let ok = Settings {
+            terminal_height: 260,
+            ..Default::default()
+        };
+        assert!(store.set(ok).is_ok());
+
+        let too_short = Settings {
+            terminal_height: MIN_TERMINAL_HEIGHT - 1,
+            ..Default::default()
+        };
+        assert!(store.set(too_short).is_err());
+        // A rejected save must not publish the bad value in memory.
+        assert_eq!(store.get().terminal_height, 260);
+
+        let too_tall = Settings {
+            terminal_height: MAX_TERMINAL_HEIGHT + 1,
+            ..Default::default()
+        };
+        assert!(store.set(too_tall).is_err());
+        assert_eq!(store.get().terminal_height, 260);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn explorer_width_is_validated() {
-        let dir = std::env::temp_dir().join(format!("neelima-settings-width-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("neelima-settings-width-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = SettingsStore::load(&dir).unwrap();
 

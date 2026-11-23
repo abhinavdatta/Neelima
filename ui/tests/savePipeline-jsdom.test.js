@@ -271,7 +271,7 @@ test("failed ui_file_save keeps the draft dirty and the review open; retry clear
     assert.equal(notes.original, DRAFT_NOTES, "saved snapshot is the new clean base");
     assert.equal(gamma.original, "gamma");
     assert.equal(gamma.draft, "gamma", "the other tab was never touched by either attempt");
-    assert.ok(getState().toasts.some((t) => t.level === "info" && t.text.includes("Saved notes.md")));
+    assert.ok(getState().toasts.some((t) => t.level === "success" && t.text.includes("Saved notes.md")));
     // CP10 integration defect: the footer is a rendered projection of the SAME
     // structural dirty rule, so a successful save must stop saying "unsaved
     // draft" immediately (not only after a tab switch/remount).
@@ -379,7 +379,7 @@ test("external-modification conflict keeps the review open, rebases the diff ont
     assert.equal(notes.original, DRAFT_NOTES, "new clean base is the saved draft");
     assert.equal(gamma.original, "gamma");
     assert.equal(gamma.draft, "gamma", "the other tab was never cleared");
-    assert.ok(getState().toasts.some((t) => t.level === "info" && t.text.includes("Saved notes.md")));
+    assert.ok(getState().toasts.some((t) => t.level === "success" && t.text.includes("Saved notes.md")));
   });
 });
 
@@ -424,7 +424,7 @@ test("missing destination failure keeps the review available, the draft dirty, a
     assert.equal(docs.find((d) => d.path === "notes.md")?.draft, DRAFT_NOTES, "draft preserved");
     assert.equal(docs.find((d) => d.path === "notes.md")?.original, ORIGINAL_NOTES, "baseline preserved");
     assert.equal(stub.calls.filter((c) => c.name === "fileSave").length, 1, "exactly one attempt");
-    assert.equal(getState().toasts.filter((t) => t.level === "info" && t.text.includes("Saved")).length, 0, "no false success toast");
+    assert.equal(getState().toasts.filter((t) => t.level === "success" && t.text.includes("Saved")).length, 0, "no false success toast");
   });
 });
 

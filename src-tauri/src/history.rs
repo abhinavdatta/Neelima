@@ -566,7 +566,11 @@ mod tests {
             injection_warning: None,
         };
         history.append(task_id, &entry).unwrap();
-        let calls = history.read_transcript(task_id, 10).unwrap().remove(0).calls;
+        let calls = history
+            .read_transcript(task_id, 10)
+            .unwrap()
+            .remove(0)
+            .calls;
         assert_eq!(calls[0].started_ms, Some(1_000));
         assert_eq!(calls[0].duration_ms, Some(42));
         assert_eq!(calls[0].exit_code, Some(0));
@@ -575,7 +579,11 @@ mod tests {
         // A fresh store over the same root (the app-restart case) must read
         // the same metadata back; the transcript, not memory, is authoritative.
         let reopened = HistoryStore::new(root.clone());
-        let reread = reopened.read_transcript(task_id, 10).unwrap().remove(0).calls;
+        let reread = reopened
+            .read_transcript(task_id, 10)
+            .unwrap()
+            .remove(0)
+            .calls;
         assert_eq!(reread[0].exit_code, Some(0));
         assert_eq!(reread[0].duration_ms, Some(42));
         assert_eq!(reread[0].action_id.as_deref(), Some("act-123"));
@@ -588,7 +596,11 @@ mod tests {
             .unwrap();
         let legacy = "{\"id\":8,\"ts\":0,\"kind\":\"tool_calls\",\"calls\":[{\"id\":\"old\",\"tool\":\"run_command\",\"status\":\"error\",\"output\":\"failed\"}]}\n";
         std::fs::write(history.task_dir(legacy_id).join("transcript.jsonl"), legacy).unwrap();
-        let old = history.read_transcript(legacy_id, 10).unwrap().remove(0).calls;
+        let old = history
+            .read_transcript(legacy_id, 10)
+            .unwrap()
+            .remove(0)
+            .calls;
         assert_eq!(old[0].started_ms, None);
         assert_eq!(old[0].duration_ms, None);
         assert_eq!(old[0].exit_code, None);

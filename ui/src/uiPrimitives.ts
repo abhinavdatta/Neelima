@@ -56,6 +56,21 @@ export function tabClass(state: TabState, extra?: string): string {
   return merge(state.dirty ? `${base} editor-tab-dirty` : base, extra);
 }
 
+export type ToastLevel = "success" | "info" | "warn" | "error";
+
+/** Notification tone. `success` (emerald check) is reserved for an action that
+ *  completed; `info` is a neutral state note. Unknown levels fall back to
+ *  `info`, never to `success`, so a wrong level cannot read as a confirmation. */
+export function toastToneClass(level: ToastLevel, extra?: string): string {
+  const safe = level === "success" || level === "warn" || level === "error" ? level : "info";
+  return merge(`toast toast-${safe}`, extra);
+}
+
+/** The status glyph per level: confirmation, note, warning, failure. */
+export function toastIconName(level: ToastLevel): "check" | "info" | "alert" | "close" {
+  return level === "success" ? "check" : level === "warn" ? "alert" : level === "error" ? "close" : "info";
+}
+
 export type ChipTone = "ok" | "warn" | "danger" | "muted";
 
 export function statusChipClass(tone: ChipTone = "muted", extra?: string): string {

@@ -374,7 +374,11 @@ mod windows_quote_tests {
         let out = run(&ws, "definitely-not-a-real-program-xyz9x7 --flag one", 20).await;
         assert!(!out.ok, "{}", out.output);
         assert!(out.output.contains("[exit code: 1]"), "{}", out.output);
-        assert_eq!(out.exit_code, Some(1), "the shell's failure code is retained");
+        assert_eq!(
+            out.exit_code,
+            Some(1),
+            "the shell's failure code is retained"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

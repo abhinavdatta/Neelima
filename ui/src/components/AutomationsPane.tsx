@@ -30,7 +30,7 @@ export function AutomationsPane() {
       </div>
       <div class="card">
         <h3>Checkpoints</h3>
-        <button class="ghost" onClick={async () => { try { const result = await cmd.checkpointCreate("manual"); toast("info", `Checkpoint created: ${String(result.id ?? "saved").slice(0, 12)}`); } catch (e) { toast("error", `Could not create checkpoint: ${String(e)}`); } }}>Create checkpoint now</button>
+        <button class="ghost" onClick={async () => { try { const result = await cmd.checkpointCreate("manual"); const skipped = result?.excluded?.length ? ` — not captured: ${result.excluded.join(", ")}` : ""; toast("success", `Checkpoint created: ${String(result.id ?? "saved").slice(0, 12)}${skipped}`); } catch (e) { toast("error", `Could not create checkpoint: ${String(e)}`); } }}>Create checkpoint now</button>
       </div>
     </div>
   );
