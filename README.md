@@ -234,7 +234,8 @@ The repository includes the source for a Chrome and Edge Manifest V3 extension w
 
 - **Ollama**: `GET /api/tags` + `POST /api/chat` (streaming, NDJSON). Context window (`num_ctx`, default 8192) and temperature (default 0.7) are configurable in Settings.
 - **LM Studio**: OpenAI-compatible `http://localhost:1234/v1` (`/models`, `/chat/completions`, SSE streaming).
-- Same ` ```tool ` protocol by default. Settings: base URL, model picker (live from the server), context window, temperature. Cancel aborts the stream immediately. The **only** network destinations in the entire binary are `127.0.0.1` and the pages you load in the webview.
+- Same ` ```tool ` protocol by default. Settings: base URL, model picker (live from the server), context window, temperature. Cancel aborts the stream immediately.
+- **Network use by Neelima's own code:** your configured local-model endpoint, which is validated to be this machine only (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1` — `providers.rs`), and GitHub's `api.github.com` / `raw.githubusercontent.com` when you preview, install or update a marketplace skill (`skills.rs`). Cloud provider chats add that provider's own site inside its webview, so the provider's page traffic and policies apply. There is no telemetry and no update check: `update_check_opt_in` is a stored placeholder that nothing acts on (`settings.rs`). `reqwest` is used only in those two modules, so no other backend HTTP client exists in this tree.
 
 ## Architecture
 
