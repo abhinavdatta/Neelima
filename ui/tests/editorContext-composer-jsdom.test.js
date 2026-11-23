@@ -39,6 +39,8 @@ g.__composerStub = g.__composerStub ?? {
   skills: [],
   skillsError: null,
   preview: null,
+  tasks: [],
+  historyTasksError: null,
 };
 const record = (name, args) => { g.__composerStub.calls.push({ name, args }); };
 export const cmd = new Proxy({}, {
@@ -49,6 +51,10 @@ export const cmd = new Proxy({}, {
       return Promise.resolve(g.__composerStub.skills ?? []);
     }
     if (String(prop) === "contextPreview") return Promise.resolve(g.__composerStub.preview);
+    if (String(prop) === "historyTasks") {
+      if (g.__composerStub.historyTasksError) return Promise.reject(new Error(g.__composerStub.historyTasksError));
+      return Promise.resolve(g.__composerStub.tasks ?? []);
+    }
     if (String(prop) === "taskStart") {
       if (g.__composerStub.taskStartError) return Promise.reject(new Error(g.__composerStub.taskStartError));
       return g.__composerStub.taskStart(...args);
@@ -733,5 +739,82 @@ test("slashes inside paths and URLs never open the picker", async () => {
       await typeInto(text);
       assert.equal(q(".slash-skill-picker"), null, `no picker for ${text}`);
     }
+  });
+});
+
+// ---- Recent tasks: a chat started now must be visible without a restart ----
+
+const taskMeta = (id, title) => ({
+  id, title, started_ms: 1, ended_ms: null, workspace: "C:/ws",
+  provider: "ollama", status: "running", iterations: 0,
+});
+
+test("a task started in this session is re-read into Recent tasks", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskStartError = null;
+    stub.historyTasksError = null;
+    stub.tasks = [taskMeta("task-1", "Hello there")];
+    bundle.setState({ composerText: "Hello there", tasks: [] });
+    await mountComposer();
+
+    buttonByLabel("Send task").click();
+    await until("the sidebar list includes the accepted task", () => {
+      assert.deepEqual(bundle.getState().tasks.map((task) => task.id), ["task-1"]);
+    });
+    assert.equal(stub.calls.filter((call) => call.name === "historyTasks").length, 1, "one refresh per accepted start");
+    assert.equal(bundle.getState().taskId, "task-1");
+  });
+});
+
+test("a continuation is re-read into Recent tasks too", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskContinueError = null;
+    stub.historyTasksError = null;
+    stub.tasks = [taskMeta("task-2", "Follow-up")];
+    bundle.setState({
+      openTask: { id: "old-task", title: "Old task" },
+      composerText: "keep going",
+      tasks: [taskMeta("old-task", "Old task")],
+    });
+    await mountComposer();
+
+    buttonByLabel("Send task").click();
+    await until("the continuation refreshes the list", () => {
+      assert.equal(stub.calls.filter((call) => call.name === "taskContinue").length, 1);
+      assert.deepEqual(bundle.getState().tasks.map((task) => task.id), ["task-2"]);
+    });
+    assert.equal(bundle.getState().taskId, "task-2");
+  });
+});
+
+test("a failed history refresh never fails the send", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskStartError = null;
+    stub.historyTasksError = "history store unavailable";
+    stub.tasks = [];
+    const existing = taskMeta("older", "An older task");
+    bundle.setState({ composerText: "Send anyway", tasks: [existing] });
+    await mountComposer();
+
+    buttonByLabel("Send task").click();
+    await until("the send still completes", () => {
+      assert.equal(bundle.getState().composerText, "");
+      assert.equal(bundle.getState().taskId, "task-1");
+    });
+    assert.deepEqual(bundle.getState().tasks.map((task) => task.id), ["older"], "the previous list is kept");
+    assert.ok(!bundle.getState().toasts.some((toast) => toast.text.includes("history store unavailable")), "no error is surfaced for a background refresh");
+    stub.historyTasksError = null;
   });
 });
