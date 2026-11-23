@@ -1,7 +1,51 @@
 // Thin typed wrappers over the Tauri command surface + the single "evt" event
 // channel. Every command here is label-checked on the Rust side.
 import { invoke } from "@tauri-apps/api/core";
-import type { Adapter, Settings, TaskMeta, TranscriptEntry } from "./types";
+import type { Adapter, Settings, TaskMeta, TranscriptEntry, WorkspaceEntry } from "./types";
+
+/** 3R-2: one startup read. `active` is the workspace actually opened, so a
+ *  saved folder that no longer exists arrives as null plus a `warnings` entry
+ *  instead of a half-initialised shell. */
+export interface BootState {
+  settings: Settings;
+  workspaces: WorkspaceEntry[];
+  active: string | null;
+  active_workspace_path: string | null;
+  adapters: Adapter[];
+  providers: any;
+  tasks: TaskMeta[];
+  warnings: string[];
+}
+
+export interface AuthoringProviderTarget {
+  profile_id: string;
+  name: string;
+  url: string;
+  adapter: string;
+}
+
+/** 3S-4b-1 start result. Local/manual providers return `started`; a web
+ *  provider stops at `awaiting_consent` with the exact server-generated
+ *  prompt and no transmission. */
+export interface AuthoringStartResult {
+  request_id: string;
+  status: "started" | "awaiting_consent";
+  provider?: AuthoringProviderTarget;
+  prompt?: string;
+  new_chat?: boolean;
+  requires_acknowledgement?: boolean;
+  consent_expires_in_ms?: number;
+}
+
+/** 3S-4b-2 confirm: the consent was consumed and the silent web-authoring run
+ *  was started. Progress arrives as `skill-authoring` events for this request
+ *  ID; the exact approved prompt is echoed so a UI can display what was sent. */
+export interface AuthoringConfirmResult {
+  request_id: string;
+  status: "started";
+  provider: AuthoringProviderTarget;
+  prompt: string;
+}
 
 export const cmd = {
   pickWorkspace: () => invoke<string | null>("ui_pick_workspace"),
@@ -28,8 +72,12 @@ export const cmd = {
       content,
       expectedOriginal,
     }),
+  boot: () => invoke<BootState>("ui_boot"),
+  startupHandoff: (success: boolean) => invoke<void>("ui_startup_handoff", { success }),
   settingsGet: () => invoke<Settings>("ui_settings_get"),
   settingsSet: (s: Settings) => invoke<Settings>("ui_settings_set", { next: s }),
+  modeSetLast: (mode: "coding" | "study") => invoke<"coding" | "study">("ui_mode_set_last", { mode }),
+  modeSessionSet: (mode: "none" | "coding" | "study") => invoke<"none" | "coding" | "study">("ui_mode_session_set", { mode }),
   adaptersList: () => invoke<Adapter[]>("ui_adapters_list"),
   adaptersOpenFolder: () => invoke<void>("ui_adapters_open_folder"),
   inspectorStart: (name: string, url: string) => invoke<void>("ui_adapter_start_inspector", { name, url }),
@@ -50,8 +98,8 @@ export const cmd = {
   taskStart: (prompt: string, providerId: string, requestId: string, skillIds: string[] = [], skillBudget = 8192, context: { enabled: boolean; exclude: string[] } = { enabled: true, exclude: [] }) =>
     invoke<string>("ui_task_start", { prompt, providerId, skillIds, skillBudget, requestId, context }),
   taskStop: () => invoke<void>("ui_task_stop"),
-  taskContinue: (taskId: string, providerId: string, prompt: string, requestId: string, context: { enabled: boolean; exclude: string[] } = { enabled: true, exclude: [] }) =>
-    invoke<string>("ui_task_continue", { taskId, providerId, prompt, requestId, context }),
+  taskContinue: (taskId: string, providerId: string, prompt: string, requestId: string, context: { enabled: boolean; exclude: string[] } = { enabled: true, exclude: [] }, skillIds: string[] = [], skillBudget = 8192) =>
+    invoke<string>("ui_task_continue", { taskId, providerId, prompt, requestId, context, skillIds, skillBudget }),
   approve: (decisions: { id: string; approved: boolean }[]) => invoke<void>("ui_approve", { decisions }),
   bridgeApprove: (requestId: string, approved: boolean, reason?: string) => invoke<boolean>("browser_bridge_decide", { requestId, approved, reason: reason ?? null }),
   relayReply: (text: string) => invoke<void>("ui_relay_reply", { text }),
@@ -63,8 +111,10 @@ export const cmd = {
   termResize: (id: number, rows: number, cols: number) => invoke<void>("ui_terminal_resize", { id, rows, cols }),
   termKill: (id: number) => invoke<void>("ui_terminal_kill", { id }),
   checkpoints: () => invoke<any[]>("ui_checkpoint_list"),
-  checkpointCreate: (label: string) => invoke<any>("ui_checkpoint_create", { label }),
-  checkpointRestorePreview: (id: string) => invoke<{ checkpoint: string; checkpoint_files: number; tracked_files_to_remove: number }>("ui_checkpoint_restore_preview", { id }),
+  checkpointCreate: (label: string) =>
+    invoke<{ id: string; ts: number; label: string; excluded?: string[] }>("ui_checkpoint_create", { label }),
+  checkpointRestorePreview: (id: string) =>
+    invoke<{ checkpoint: string; checkpoint_files: number; tracked_files_to_remove: number; excluded?: string[] }>("ui_checkpoint_restore_preview", { id }),
   checkpointRestore: (id: string) => invoke<any>("ui_checkpoint_restore", { id }),
   historyTasks: () => invoke<TaskMeta[]>("ui_history_tasks"),
   historyOpen: (taskId: string) => invoke<TranscriptEntry[]>("ui_history_open", { taskId }),
@@ -81,6 +131,21 @@ export const cmd = {
   skillReveal: (location: string, id: string) => invoke<void>("ui_skill_reveal", { location, id }),
   skillUpdatePreview: (location: string, id: string) => invoke<any>("ui_skill_update_preview", { location, id }),
   skillRead: (location: string, id: string) => invoke<string>("ui_skill_read", { location, id }),
+  skillLocalCreate: (files: Record<string, string>) => invoke<any>("ui_skill_local_create", { files }),
+  skillLocalSave: (id: string, files: Record<string, string>, expectedUpdatedAt: number) => invoke<any>("ui_skill_local_save", { id, files, expectedUpdatedAt }),
+  skillLocalFiles: (id: string) => invoke<{ path: string; size: number }[]>("ui_skill_local_files", { id }),
+  skillFileRead: (id: string, path: string) => invoke<string>("ui_skill_file_read", { id, path }),
+  // 3S-4a/3S-4b-1: Rust owns the authoring state machine and issues the
+  // request ID. The caller supplies only a description and an allowed provider
+  // id; it can never choose or reuse the identity of a consent slot.
+  skillAuthorStart: (description: string, providerId: string) =>
+    invoke<AuthoringStartResult>("ui_skill_author_start", { description, providerId }),
+  skillAuthorAcknowledge: (requestId: string) =>
+    invoke<void>("ui_skill_author_acknowledge", { requestId }),
+  skillAuthorConfirm: (requestId: string) =>
+    invoke<AuthoringConfirmResult>("ui_skill_author_confirm", { requestId }),
+  skillAuthorCancel: (requestId: string) => invoke<void>("ui_skill_author_cancel", { requestId }),
+  skillAuthorReply: (requestId: string, text: string) => invoke<void>("ui_skill_author_reply", { requestId, text }),
   openGitHub: (url: string) => invoke<void>("ui_open_github", { url }),
 };
 

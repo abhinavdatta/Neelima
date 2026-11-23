@@ -163,6 +163,9 @@ pub struct ManualProvider {
     current_task: Arc<Mutex<String>>,
     /// Correlation ID of the round currently in send/wait (Step 2).
     current_request: Arc<Mutex<Option<String>>>,
+    /// 3S-4a authoring: keep relay request lifecycle events out of the normal
+    /// Chat/provider surfaces. The authoring dialog gets its own `relay` event.
+    silent: bool,
 }
 
 impl ManualProvider {
@@ -172,6 +175,16 @@ impl ManualProvider {
             relay,
             current_task: Arc::new(Mutex::new(String::new())),
             current_request: Arc::new(Mutex::new(None)),
+            silent: false,
+        }
+    }
+
+    /// 3S-4a: an authoring exchange that never emits normal task/provider
+    /// lifecycle events. It still uses the real relay slot and wait semantics.
+    pub fn new_authoring(app: tauri::AppHandle, relay: Arc<RelaySlot>) -> Self {
+        ManualProvider {
+            silent: true,
+            ..Self::new(app, relay)
         }
     }
 
@@ -185,26 +198,31 @@ impl ManualProvider {
             &uuid::Uuid::new_v4().simple().to_string()[..8]
         );
         *self.current_request.lock().unwrap() = Some(request_id.clone());
-        crate::request::begin_and_emit(&self.app, &request_id, "manual", Some(task_id), None);
-        crate::request::transition_and_emit(
-            &self.app,
-            &request_id,
-            crate::request::REQUEST_SUBMITTED,
-            None,
-        );
-        use tauri::Emitter;
-        let _ = self.app.emit(
-            "evt",
-            json!({"kind": "relay-outbound", "task_id": task_id, "text": text}),
-        );
+        if !self.silent {
+            crate::request::begin_and_emit(&self.app, &request_id, "manual", Some(task_id), None);
+            crate::request::transition_and_emit(
+                &self.app,
+                &request_id,
+                crate::request::REQUEST_SUBMITTED,
+                None,
+            );
+            use tauri::Emitter;
+            let _ = self.app.emit(
+                "evt",
+                json!({"kind": "relay-outbound", "task_id": task_id, "text": text}),
+            );
+        }
         Ok(())
     }
 
     pub async fn wait_reply(&mut self, cancel: Arc<Notify>) -> Result<String, String> {
         let request_id = self.current_request.lock().unwrap().clone();
+        let silent = self.silent;
         let finish = |next: &str, category: Option<&str>| {
-            if let Some(request_id) = request_id.as_deref() {
-                crate::request::transition_and_emit(&self.app, request_id, next, category);
+            if !silent {
+                if let Some(request_id) = request_id.as_deref() {
+                    crate::request::transition_and_emit(&self.app, request_id, next, category);
+                }
             }
         };
         // Arm first, then check the buffer: a paste delivered in between is
@@ -266,6 +284,10 @@ pub enum LocalTarget {
     /// Production: emits `evt` through the Tauri app and uses the shared
     /// request registry.
     App(tauri::AppHandle),
+    /// 3S-4a authoring: performs the real local HTTP exchange, but emits no
+    /// application events and uses a private registry. Authoring must never
+    /// appear in the normal Chat/provider preview or request log.
+    Silent(Arc<crate::request::RequestRegistry>),
     /// Test harness: records every emitted payload verbatim and drives an
     /// isolated registry. Deterministic mock — no Tauri runtime involved.
     #[cfg(test)]
@@ -279,6 +301,7 @@ impl LocalTarget {
     fn registry(&self) -> Arc<crate::request::RequestRegistry> {
         match self {
             LocalTarget::App(app) => crate::request::registry_of(app),
+            LocalTarget::Silent(registry) => registry.clone(),
             #[cfg(test)]
             LocalTarget::Test { registry, .. } => registry.clone(),
         }
@@ -289,6 +312,7 @@ impl LocalTarget {
                 use tauri::Emitter;
                 let _ = app.emit("evt", payload);
             }
+            LocalTarget::Silent(_) => {}
             #[cfg(test)]
             LocalTarget::Test { sink, .. } => sink.lock().unwrap().push(payload),
         }
@@ -386,6 +410,16 @@ fn local_request_body(kind: LocalKind, model: &str, messages: &[Value], cfg: &Lo
 impl LocalProvider {
     pub fn new(app: tauri::AppHandle, kind: LocalKind, cfg: LocalCfg) -> Self {
         Self::with_target(LocalTarget::App(app), kind, cfg)
+    }
+
+    /// 3S-4a: a real local provider whose lifecycle events stay private to the
+    /// authoring operation. It never emits into the normal Chat stream.
+    pub fn new_authoring(kind: LocalKind, cfg: LocalCfg) -> Self {
+        Self::with_target(
+            LocalTarget::Silent(Arc::new(crate::request::RequestRegistry::default())),
+            kind,
+            cfg,
+        )
     }
 
     /// Test-only constructor: deterministic mock target with a recording

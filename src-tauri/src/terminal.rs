@@ -38,12 +38,7 @@ impl TermState {
     /// reader/wait thread for each session still emits its final `Exit` event,
     /// so callers get a truthful terminal status rather than a silent close.
     pub fn kill_all(&self) -> usize {
-        let sessions: Vec<(u32, TermSession)> = self
-            .sessions
-            .lock()
-            .unwrap()
-            .drain()
-            .collect();
+        let sessions: Vec<(u32, TermSession)> = self.sessions.lock().unwrap().drain().collect();
         let count = sessions.len();
         for (_, mut session) in sessions {
             let _ = session.killer.kill();
@@ -367,22 +362,34 @@ mod tests {
     fn test_command(script: &str) -> (String, Vec<String>) {
         #[cfg(windows)]
         {
-            ("cmd.exe".to_string(), vec!["/c".to_string(), script.to_string()])
+            (
+                "cmd.exe".to_string(),
+                vec!["/c".to_string(), script.to_string()],
+            )
         }
         #[cfg(not(windows))]
         {
-            ("/bin/sh".to_string(), vec!["-c".to_string(), script.to_string()])
+            (
+                "/bin/sh".to_string(),
+                vec!["-c".to_string(), script.to_string()],
+            )
         }
     }
 
     fn long_running_command() -> (String, Vec<String>) {
         #[cfg(windows)]
         {
-            ("cmd.exe".to_string(), vec!["/c".to_string(), "pause".to_string()])
+            (
+                "cmd.exe".to_string(),
+                vec!["/c".to_string(), "pause".to_string()],
+            )
         }
         #[cfg(not(windows))]
         {
-            ("/bin/sh".to_string(), vec!["-c".to_string(), "sleep 30".to_string()])
+            (
+                "/bin/sh".to_string(),
+                vec!["-c".to_string(), "sleep 30".to_string()],
+            )
         }
     }
 
@@ -402,11 +409,7 @@ mod tests {
     fn start_for_test(spawned: SpawnedTerm, state: Arc<TermState>) -> (u32, Receiver<TermEvent>) {
         let id = spawned.id;
         let (tx, rx) = mpsc::channel();
-        state
-            .sessions
-            .lock()
-            .unwrap()
-            .insert(id, spawned.session);
+        state.sessions.lock().unwrap().insert(id, spawned.session);
         let sink: EventSink = Arc::new(move |event| {
             if let TermEvent::Exit { session, .. } = &event {
                 // Mirror the production sink, which removes the session when
@@ -464,7 +467,9 @@ mod tests {
                         break;
                     }
                 }
-                Ok(TermEvent::Exit { .. }) => panic!("shell exited before input was echoed: {output:?}"),
+                Ok(TermEvent::Exit { .. }) => {
+                    panic!("shell exited before input was echoed: {output:?}")
+                }
                 Err(error) => panic!("shell did not echo input: {error}; output={output:?}"),
             }
         }
@@ -474,8 +479,14 @@ mod tests {
     #[test]
     fn unknown_sessions_report_errors_instead_of_panicking() {
         let state = TermState::default();
-        assert_eq!(write(&state, 999, "x").unwrap_err(), "terminal session not found");
-        assert_eq!(resize(&state, 999, 24, 80).unwrap_err(), "terminal session not found");
+        assert_eq!(
+            write(&state, 999, "x").unwrap_err(),
+            "terminal session not found"
+        );
+        assert_eq!(
+            resize(&state, 999, 24, 80).unwrap_err(),
+            "terminal session not found"
+        );
         assert_eq!(kill(&state, 999).unwrap_err(), "terminal session not found");
     }
 

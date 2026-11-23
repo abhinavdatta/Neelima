@@ -35,19 +35,28 @@ g.__composerStub = g.__composerStub ?? {
   taskStart: async () => "task-1",
   taskContinue: async () => "task-2",
   taskStartError: null,
+  taskContinueError: null,
+  skills: [],
+  skillsError: null,
   preview: null,
 };
 const record = (name, args) => { g.__composerStub.calls.push({ name, args }); };
 export const cmd = new Proxy({}, {
   get: (_t, prop) => (...args) => {
     record(String(prop), args);
-    if (String(prop) === "skillsList") return Promise.resolve([]);
+    if (String(prop) === "skillsList") {
+      if (g.__composerStub.skillsError) return Promise.reject(new Error(g.__composerStub.skillsError));
+      return Promise.resolve(g.__composerStub.skills ?? []);
+    }
     if (String(prop) === "contextPreview") return Promise.resolve(g.__composerStub.preview);
     if (String(prop) === "taskStart") {
       if (g.__composerStub.taskStartError) return Promise.reject(new Error(g.__composerStub.taskStartError));
       return g.__composerStub.taskStart(...args);
     }
-    if (String(prop) === "taskContinue") return g.__composerStub.taskContinue(...args);
+    if (String(prop) === "taskContinue") {
+      if (g.__composerStub.taskContinueError) return Promise.reject(new Error(g.__composerStub.taskContinueError));
+      return g.__composerStub.taskContinue(...args);
+    }
     if (String(prop) === "settingsGet") return Promise.resolve(null);
     return Promise.resolve(null);
   },
@@ -108,7 +117,7 @@ const withDom = async (run) => {
     pretendToBeVisual: true,
   });
   const previous = {};
-  for (const key of ["document", "window", "Node", "Element", "HTMLElement", "getComputedStyle", "Event", "CustomEvent"]) {
+  for (const key of ["document", "window", "Node", "Element", "HTMLElement", "HTMLTextAreaElement", "getComputedStyle", "Event", "CustomEvent", "MouseEvent", "KeyboardEvent"]) {
     try {
       previous[key] = globalThis[key];
       globalThis[key] = dom.window[key];
@@ -166,6 +175,12 @@ const reset = () => {
     providerSelected: "ollama",
     providerRequest: null,
   });
+  const stub = globalThis.__composerStub;
+  if (stub) {
+    stub.skills = [];
+    stub.skillsError = null;
+    stub.taskContinueError = null;
+  }
 };
 
 const mountComposer = async () => {
@@ -486,5 +501,237 @@ test("a bounded whole-file capture is labelled as truncated in the UI", async ()
     assert.match(row.textContent, /first \d+ of 1200 lines/);
     assert.match(row.textContent, /truncated, not the whole file/);
     assert.equal(bundle.getState().editorContexts[0].truncated, true);
+  });
+});
+
+// ---- 3S-3: "/" picker, prompt chips and continuation skill parity ----------
+
+const skill = (id, name, location = "app", enabled = true) => ({
+  id, name, description: `${name} description`, enabled, location,
+  source_repo: "", branch: "", source_path: "", license: "unknown",
+  modified_files: [], origin: location === "app" ? "local" : "github",
+});
+
+const typeInto = async (text, caret = text.length) => {
+  const el = q("textarea[aria-label='Message Neelima']");
+  assert.ok(el, "composer textarea exists");
+  const setter = Object.getOwnPropertyDescriptor(globalThis.window.HTMLTextAreaElement.prototype, "value").set;
+  setter.call(el, text);
+  el.setSelectionRange(caret, caret);
+  el.dispatchEvent(new globalThis.window.Event("input", { bubbles: true }));
+  await sleep(30);
+};
+
+const pressKey = async (key) => {
+  q("textarea[aria-label='Message Neelima']").dispatchEvent(
+    new globalThis.window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }),
+  );
+  await sleep(30);
+};
+
+test("typing / opens a picker, selecting inserts a chip and removes only the token", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.skills = [skill("review", "Review"), skill("alpha", "Alpha")];
+    await mountComposer();
+
+    await typeInto("Please /rev more", "Please /rev".length);
+    await until("slash picker opens", () => assert.ok(q(".slash-skill-picker")));
+    const options = qa('.slash-skill-picker [role="option"]');
+    assert.equal(options.length, 1, "only enabled skills matching the query are offered");
+    assert.match(options[0].textContent, /Review/);
+
+    await pressKey("Enter");
+    await until("review chip added", () => assert.ok(q('[data-prompt-skill="app:review"]')));
+    assert.equal(bundle.getState().composerText, "Please more", "only the slash token is removed");
+    assert.equal(stub.calls.filter((call) => call.name === "taskStart").length, 0, "Enter selected, did not send");
+    await until("caret restored to the textarea", () => {
+      const el = q("textarea[aria-label='Message Neelima']");
+      assert.equal(globalThis.document.activeElement, el);
+      assert.equal(el.selectionStart, "Please ".length);
+    });
+
+    buttonByLabel("Send task").click();
+    await until("taskStart invoked", () => assert.equal(stub.calls.filter((call) => call.name === "taskStart").length, 1));
+    const call = stub.calls.find((entry) => entry.name === "taskStart");
+    assert.equal(call.args[0], "Please more", "the skill name never becomes prompt text");
+    assert.deepEqual(call.args[3], ["app:review"]);
+    assert.equal(call.args[4], 8192);
+    await until("chip cleared after an accepted send", () => assert.equal(q("[data-prompt-skill]"), null));
+  });
+});
+
+test("chips and checkboxes stay independent; continuation carries both", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.skills = [skill("review", "Review"), skill("alpha", "Alpha")];
+    bundle.setState({ openTask: { id: "old-task", title: "Old task" } });
+    await mountComposer();
+
+    const alphaLabel = qa("[data-skills-picker] .task-skills-panel label").find((label) => label.textContent.includes("Alpha"));
+    assert.ok(alphaLabel, "checkbox row for Alpha exists");
+    alphaLabel.querySelector("input").click();
+    await sleep(20);
+    assert.equal(alphaLabel.querySelector("input").checked, true);
+
+    await typeInto("continue /rev");
+    await pressKey("Enter");
+    await until("review chip added", () => assert.ok(q('[data-prompt-skill="app:review"]')));
+    assert.equal(q("[data-skills-picker] summary").getAttribute("title"), "Skills · 2", "the label counts the outgoing union");
+
+    buttonByLabel("Send task").click();
+    await until("continuation invoked", () => assert.equal(stub.calls.filter((call) => call.name === "taskContinue").length, 1));
+    const call = stub.calls.find((entry) => entry.name === "taskContinue");
+    assert.equal(call.args[0], "old-task");
+    assert.deepEqual(call.args[5], ["app:alpha", "app:review"], "checkboxes first, chips second, deduped");
+    assert.equal(call.args[6], 8192, "the same budget is sent on continuation");
+    await until("chip consumed", () => assert.equal(q("[data-prompt-skill]"), null));
+    assert.equal(qa("[data-skills-picker] .task-skills-panel label").find((label) => label.textContent.includes("Alpha")).querySelector("input").checked, true,
+      "removing or sending a chip never unchecks the persistent selection");
+    assert.deepEqual(bundle.getState().activeTaskSkills, ["Alpha", "Review"], "reflects what was submitted");
+  });
+});
+
+test("removing a chip leaves the checkbox selection untouched, and vice versa", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.skills = [skill("review", "Review")];
+    bundle.setState({ composerText: "hi" });
+    await mountComposer();
+
+    const box = qa('[data-skills-picker] .task-skills-panel input[type="checkbox"]')[0];
+    box.click();
+    await sleep(20);
+    assert.equal(box.checked, true);
+
+    await typeInto("hi /rev");
+    await pressKey("Enter");
+    await until("chip added", () => assert.ok(q("[data-prompt-skill]")));
+    assert.equal(q("[data-skills-picker] summary").getAttribute("title"), "Skills · 1", "a checked skill plus its chip is one selection");
+    buttonByLabel("Remove skill Review from this message").click();
+    await until("chip removed", () => assert.equal(q("[data-prompt-skill]"), null));
+    assert.equal(box.checked, true, "removing the chip must not uncheck the skill");
+
+    box.click();
+    await sleep(20);
+    assert.equal(box.checked, false);
+    await typeInto("hi /rev");
+    await pressKey("Enter");
+    await until("chip re-added", () => assert.ok(q("[data-prompt-skill]")));
+    assert.equal(box.checked, false, "adding a chip must not check the skill");
+  });
+});
+
+test("more than eight selected skills blocks the send instead of trimming", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.skills = Array.from({ length: 9 }, (_, index) => skill(`s${index}`, `Skill ${index}`));
+    bundle.setState({ composerText: "do it" });
+    await mountComposer();
+    for (const box of qa('[data-skills-picker] .task-skills-panel input[type="checkbox"]')) box.click();
+    await sleep(30);
+    buttonByLabel("Send task").click();
+    await sleep(60);
+    assert.equal(stub.calls.filter((call) => call.name === "taskStart").length, 0, "nothing is sent");
+    assert.ok(bundle.getState().toasts.some((toast) => toast.level === "error" && toast.text.includes("at most 8")));
+  });
+});
+
+test("a failed send keeps the draft and the chips", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskStartError = "provider unavailable";
+    stub.skills = [skill("review", "Review")];
+    await mountComposer();
+    await typeInto("Keep this /rev");
+    await pressKey("Enter");
+    await until("chip added", () => assert.ok(q("[data-prompt-skill]")));
+    buttonByLabel("Send task").click();
+    await until("error surfaced", () => assert.ok(bundle.getState().toasts.some((toast) => toast.text.includes("provider unavailable"))));
+    assert.equal(bundle.getState().composerText, "Keep this", "draft preserved");
+    assert.ok(q('[data-prompt-skill="app:review"]'), "chip preserved for retry");
+    assert.deepEqual(bundle.getState().activeTaskSkills, [], "no task was accepted");
+    stub.taskStartError = null;
+  });
+});
+
+test("a failed continuation keeps the draft and the chips", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskContinueError = "provider unavailable";
+    stub.skills = [skill("review", "Review")];
+    bundle.setState({ openTask: { id: "old-task", title: "Old task" } });
+    await mountComposer();
+    await typeInto("continue /rev");
+    await pressKey("Enter");
+    await until("chip added", () => assert.ok(q("[data-prompt-skill]")));
+    buttonByLabel("Send task").click();
+    await until("error surfaced", () => assert.ok(bundle.getState().toasts.some((toast) => toast.text.includes("provider unavailable"))));
+    assert.equal(bundle.getState().composerText, "continue", "draft preserved");
+    assert.ok(q('[data-prompt-skill="app:review"]'), "chip preserved for retry");
+    assert.deepEqual(bundle.getState().activeTaskSkills, [], "no continuation was accepted");
+    stub.taskContinueError = null;
+  });
+});
+
+test("a failed skill load is retryable and the library reloads on workspace change", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.skills = [skill("review", "Review")];
+    stub.skillsError = "library unreadable";
+    await mountComposer();
+    await until("load error shown", () => assert.match(q("[data-skills-picker] .task-skills-panel").textContent, /Could not load skills/));
+    assert.equal(qa('[data-skills-picker] .task-skills-panel input[type="checkbox"]').length, 0, "an error is not rendered as an empty library");
+
+    stub.skillsError = null;
+    qa("[data-skills-picker] .task-skills-panel button").find((button) => button.textContent.includes("retry")).click();
+    await until("retry loads the library", () => assert.equal(qa('[data-skills-picker] .task-skills-panel input[type="checkbox"]').length, 1));
+
+    const before = stub.calls.filter((call) => call.name === "skillsList").length;
+    bundle.setState({ activeWorkspacePath: "C:/other" });
+    await until("workspace change reloads skills", () => {
+      assert.ok(stub.calls.filter((call) => call.name === "skillsList").length > before);
+    });
+
+    const afterWorkspace = stub.calls.filter((call) => call.name === "skillsList").length;
+    bundle.setState((current) => ({ skillsRevision: (current.skillsRevision ?? 0) + 1 }));
+    await until("Settings/Marketplace writes reload the library", () => {
+      assert.ok(stub.calls.filter((call) => call.name === "skillsList").length > afterWorkspace);
+    });
+  });
+});
+
+test("slashes inside paths and URLs never open the picker", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.skills = [skill("review", "Review")];
+    await mountComposer();
+    for (const text of ["src/app.ts", "see https://example.com/review", "cat /usr/bin"]) {
+      await typeInto(text);
+      assert.equal(q(".slash-skill-picker"), null, `no picker for ${text}`);
+    }
   });
 });

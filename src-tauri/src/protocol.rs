@@ -429,7 +429,10 @@ pub fn truncate(s: &str, max: usize) -> &str {
     }
 }
 
-/// Format one result block.
+/// Format one result block. The trailing newline is load-bearing: a batch of
+/// results is concatenated, and without it the closing fence of one block and
+/// the opener of the next merge into a single line that no fence scanner can
+/// recognise (the following results would then be swallowed as data).
 pub fn format_result(call: &ToolCall, ok: bool, output: &str) -> String {
     let payload = serde_json::json!({
         "id": call.id,
@@ -437,7 +440,7 @@ pub fn format_result(call: &ToolCall, ok: bool, output: &str) -> String {
         "output": output,
     });
     format!(
-        "```result\n{}\n```",
+        "```result\n{}\n```\n",
         serde_json::to_string(&payload)
             .unwrap_or_else(|_| "{\"id\":\"?\",\"ok\":false,\"output\":\"format error\"}".into())
     )
@@ -601,11 +604,48 @@ mod tests {
         assert!(block.starts_with("```result\n"));
         let inner = block
             .trim_start_matches("```result\n")
-            .trim_end_matches("\n```");
+            .trim_end_matches("\n```\n");
         let v: Value = serde_json::from_str(inner).unwrap();
         assert_eq!(v["id"], "7");
         assert_eq!(v["ok"], true);
         assert_eq!(v["output"], "hello\nworld");
+    }
+
+    /// A batch concatenates result blocks. Each block must keep its own
+    /// closing fence on its own line; a merged 6-backtick line would make the
+    /// scanner treat every later result as part of the first block.
+    #[test]
+    fn consecutive_result_blocks_stay_separately_fenced() {
+        let first = ToolCall {
+            id: "1".into(),
+            tool: "read_file".into(),
+            args: json!({}),
+            security_nonce: None,
+        };
+        let second = ToolCall {
+            id: "2".into(),
+            tool: "write_file".into(),
+            args: json!({}),
+            security_nonce: None,
+        };
+        let batch = format!(
+            "Results of your tool calls:\n{}{}",
+            format_result(&first, true, "a"),
+            format_result(&second, true, "b")
+        );
+        let mut openers = 0;
+        for line in batch.lines() {
+            let trimmed = line.trim();
+            if trimmed == "```result" {
+                openers += 1;
+            }
+            assert!(
+                !trimmed.starts_with("``````"),
+                "merged fence line: {trimmed:?}"
+            );
+        }
+        assert_eq!(openers, 2);
+        assert_eq!(batch.lines().filter(|l| l.trim() == "```").count(), 2);
     }
 
     /// Phase 3I: a no-tool reply that leads with DONE carries its complete

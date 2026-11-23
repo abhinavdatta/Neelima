@@ -739,7 +739,11 @@ pub async fn run(mut input: AgentInput) {
                 text: protocol::truncate(&visible_reply, 20_000).to_string(),
                 calls: Vec::new(),
                 diff: None,
-                injection_warning: injection_heuristic(&reply),
+                // The model's own ```tool fences are protocol, not untrusted
+                // data. Scanning the raw reply flagged EVERY tool-using reply
+                // with "embedded tool-call block in data". Tool OUTPUT is
+                // still scanned where it is recorded (below).
+                injection_warning: injection_heuristic(&visible_reply),
             });
         }
 
@@ -808,16 +812,14 @@ pub async fn run(mut input: AgentInput) {
                 nudge_count += 1;
                 if nudge_count > 3 {
                     push(entry(
-                        "done",
-                        "no tool calls and no DONE — treating the reply as the final answer".into(),
+                        "error",
+                        "task stalled: no tool calls and no DONE after 3 nudges — explicit failure, not completion".into(),
                     ));
-                    finish(
+                    finish_error(
                         &shared,
                         &app,
-                        &mut meta,
-                        &input,
-                        AgentState::Done,
-                        "final answer".into(),
+                        &input.task_id,
+                        "no tool calls and no DONE after 3 nudges; task failed".into(),
                     );
                     input.app.state::<ActiveAgent>().clear(&input.task_id);
                     return;
@@ -1095,27 +1097,27 @@ pub async fn run(mut input: AgentInput) {
                         // checked. A mismatch refuses the call; the existing
                         // tool executor is never reached, so nothing is
                         // written and no second save path exists.
-                        let refusal = approval_baselines.get(approval_key).and_then(
-                            |(_, baseline)| {
-                                preview_baseline_conflict(&input.ws, call, baseline).map(
-                                    |message| {
-                                        // A >2 MB/unreadable destination has no
-                                        // captured baseline: the approved call is
-                                        // refused (fail closed), not treated as
-                                        // permission to overwrite.
-                                        let category = if matches!(
-                                            baseline,
-                                            PreviewBaseline::Unavailable
-                                        ) {
-                                            crate::action::category::BASELINE_UNAVAILABLE
-                                        } else {
-                                            crate::action::category::STALE_BASELINE
-                                        };
-                                        (message, category)
-                                    },
-                                )
-                            },
-                        );
+                        let refusal =
+                            approval_baselines
+                                .get(approval_key)
+                                .and_then(|(_, baseline)| {
+                                    preview_baseline_conflict(&input.ws, call, baseline).map(
+                                        |message| {
+                                            // A >2 MB/unreadable destination has no
+                                            // captured baseline: the approved call is
+                                            // refused (fail closed), not treated as
+                                            // permission to overwrite.
+                                            let category =
+                                                if matches!(baseline, PreviewBaseline::Unavailable)
+                                                {
+                                                    crate::action::category::BASELINE_UNAVAILABLE
+                                                } else {
+                                                    crate::action::category::STALE_BASELINE
+                                                };
+                                            (message, category)
+                                        },
+                                    )
+                                });
                         if let Some((message, category)) = refusal {
                             record.status = "refused".into();
                             action_record_refused(&app, action_id.as_deref(), category);
@@ -1151,8 +1153,7 @@ pub async fn run(mut input: AgentInput) {
                                 // never from a model claim, and only for bytes
                                 // that actually changed.
                                 if write_changed_bytes(call, &out) {
-                                    let workspace =
-                                        input.ws.root().to_string_lossy().into_owned();
+                                    let workspace = input.ws.root().to_string_lossy().into_owned();
                                     for path in changed_paths(&input.ws, call) {
                                         let _ = app.emit(
                                             EVT,
@@ -1180,8 +1181,7 @@ pub async fn run(mut input: AgentInput) {
                         }
                     };
                     if record.started_ms.is_some() {
-                        record.duration_ms =
-                            Some(history::now_ms().saturating_sub(started_ms));
+                        record.duration_ms = Some(history::now_ms().saturating_sub(started_ms));
                     }
                     if record.status == "running" {
                         record.status = if ok { "ok".into() } else { "error".into() };
@@ -1320,14 +1320,21 @@ impl Drop for AgentLifecycleGuard {
         if let Some(ledger) = crate::action::ledger_of(&self.app) {
             let _ = ledger.fail_open_for_task(&self.task_id);
         }
-        // Clear the webview task flag before releasing the active-task slot.
-        // A new task can only start after `clear`, so the old guard cannot
-        // overwrite the new task's flag afterward.
+        // Capture the session before releasing the active-task slot: a new
+        // task may start and mount a replacement as soon as `active` is
+        // cleared, and this task's cleanup must not target that replacement.
+        let owned_session = crate::webprov::current_session_generation(&self.state);
         *self.state.task_active.lock().unwrap() = false;
         if let Some(active) = self.app.try_state::<ActiveAgent>() {
             active.clear(&self.task_id);
         }
-        crate::webprov::destroy_if_idle(&self.app, &self.state, false);
+        // The task hid the provider while `task_active` was set, so the hide
+        // path intentionally had no idle clock. Restore it for the exact
+        // session this task used; a replacement cannot be hit by this callback.
+        if let Some(session) = owned_session {
+            crate::webprov::destroy_if_idle_for_session(&self.app, &self.state, session, false);
+            crate::webprov::schedule_hidden_idle_cleanup(&self.app, &self.state, session);
+        }
     }
 }
 
@@ -1435,8 +1442,12 @@ fn classify_clause(clause: &str) -> ClaimKind {
 /// Same as claimed_paths, but each token carries the way its own clause uses
 /// it (see ClaimKind). First occurrence decides; later duplicates keep it.
 fn classified_paths(summary: &str) -> Vec<(String, ClaimKind)> {
+    // The hyphen must be the last member of the class. Written as `.-/` it is
+    // a RANGE (. through /), so '-' is not a member: "approval-probe.txt" was
+    // tokenized as "probe.txt" and a successful write was reported unverified
+    // (3R-4E). Hyphenated names are ordinary workspace filenames.
     let re =
-        regex::Regex::new(r"[A-Za-z0-9_][A-Za-z0-9_.-/\\]*[A-Za-z0-9_]\.[A-Za-z][A-Za-z0-9]{1,7}")
+        regex::Regex::new(r"[A-Za-z0-9_][A-Za-z0-9_./\\-]*[A-Za-z0-9_]\.[A-Za-z][A-Za-z0-9]{1,7}")
             .unwrap();
     let ranges = sentence_ranges(summary);
     let mut out: Vec<(String, ClaimKind)> = Vec::new();
@@ -1716,19 +1727,17 @@ pub(crate) enum PreviewBaseline {
 /// Capture the preview-time baseline for a write/edit/delete call. `None`
 /// means the call is not a guardable file mutation or its arguments/path are
 /// invalid (the tool's own validation still runs and fails closed).
-pub(crate) fn capture_preview_baseline(
-    ws: &Workspace,
-    call: &ToolCall,
-) -> Option<PreviewBaseline> {
-    if !matches!(call.tool.as_str(), "write_file" | "edit_file" | "delete_file") {
+pub(crate) fn capture_preview_baseline(ws: &Workspace, call: &ToolCall) -> Option<PreviewBaseline> {
+    if !matches!(
+        call.tool.as_str(),
+        "write_file" | "edit_file" | "delete_file"
+    ) {
         return None;
     }
     let path = call.args.get("path").and_then(Value::as_str)?;
     let abs = ws.resolve(path).ok()?;
     match std::fs::metadata(&abs) {
-        Ok(meta) if meta.len() > tools::MAX_DIFF_BYTES as u64 => {
-            Some(PreviewBaseline::Unavailable)
-        }
+        Ok(meta) if meta.len() > tools::MAX_DIFF_BYTES as u64 => Some(PreviewBaseline::Unavailable),
         // An existing file whose exact bytes cannot be captured is also
         // Unavailable — never Absent, which would let a write proceed as if
         // there were nothing to protect.
@@ -1737,9 +1746,7 @@ pub(crate) fn capture_preview_baseline(
                 .map(PreviewBaseline::Content)
                 .unwrap_or(PreviewBaseline::Unavailable),
         ),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            Some(PreviewBaseline::Absent)
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(PreviewBaseline::Absent),
         Err(_) => Some(PreviewBaseline::Unavailable),
     }
 }
@@ -1763,9 +1770,9 @@ pub(crate) fn preview_baseline_conflict(
     let changed = match baseline {
         PreviewBaseline::Unavailable => unreachable!("handled above"),
         PreviewBaseline::Absent => abs.exists(),
-        PreviewBaseline::Content(expected) => {
-            std::fs::read_to_string(&abs).map(|now| &now != expected).unwrap_or(true)
-        }
+        PreviewBaseline::Content(expected) => std::fs::read_to_string(&abs)
+            .map(|now| &now != expected)
+            .unwrap_or(true),
     };
     changed.then(|| {
         format!(
@@ -2275,6 +2282,36 @@ mod tests {
     }
 
     #[test]
+    fn hyphenated_claim_is_matched_whole() {
+        // 3R-4E regression: `.-/` in the token class parsed as the range
+        // '.'-='/', so the hyphen was not a member. "approval-probe.txt" was
+        // tokenized as "probe.txt" and the real successful write was reported
+        // as unverified. The summary below is the exact acceptance transcript.
+        let note = summarize_write_claims(
+            "Created approval-probe.txt with exactly the requested 34 bytes. Content verified on disk.",
+            &ops(&[("write_file", "approval-probe.txt", FOO::Succeeded)]),
+        )
+        .expect("a completed write claim must be checked");
+        assert!(
+            note.contains("verified against recorded file operations — approval-probe.txt"),
+            "hyphenated path must be kept whole: {note}"
+        );
+        assert!(!note.contains("unverified"), "{note}");
+    }
+
+    #[test]
+    fn hyphenated_claims_keep_distinct_files_distinct() {
+        // The class widening must not make a different hyphenated file match.
+        let note = summarize_write_claims(
+            "DONE: Created other-probe.txt.",
+            &ops(&[("write_file", "approval-probe.txt", FOO::Succeeded)]),
+        )
+        .expect("note emitted");
+        assert!(note.contains("other-probe.txt"), "{note}");
+        assert!(note.contains("unverified"), "{note}");
+    }
+
+    #[test]
     fn false_file_claims_are_reported_unverified() {
         // The Phase 3N real-world failure: the agent claimed README.md but no
         // successful write exists in the ledger.
@@ -2556,10 +2593,8 @@ mod tests {
     // ---- CP6: approved agent changes and stale baselines ------------------
 
     fn temp_workspace(label: &str) -> (Workspace, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!(
-            "neelima-cp6-{label}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("neelima-cp6-{label}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         (Workspace::open(&root).unwrap(), root)
     }
@@ -2600,7 +2635,9 @@ mod tests {
         let conflict = preview_baseline_conflict(&ws, &call, &baseline)
             .expect("a changed destination must conflict");
         assert!(conflict.starts_with("CONFLICT::"), "{conflict}");
-        assert!(conflict.contains("nothing was written") || conflict.contains("Nothing was written"));
+        assert!(
+            conflict.contains("nothing was written") || conflict.contains("Nothing was written")
+        );
         assert_eq!(
             std::fs::read_to_string(root.join("a.txt")).unwrap(),
             "external\n",
@@ -2712,12 +2749,9 @@ mod tests {
             Some(PreviewBaseline::Unavailable),
             "unreadable bytes are never treated as nonexistent"
         );
-        assert!(preview_baseline_conflict(
-            &ws,
-            &binary_call,
-            &PreviewBaseline::Unavailable
-        )
-        .is_some());
+        assert!(
+            preview_baseline_conflict(&ws, &binary_call, &PreviewBaseline::Unavailable).is_some()
+        );
         std::fs::remove_dir_all(root).ok();
     }
 
@@ -2777,7 +2811,10 @@ mod tests {
             write_changed_bytes(&append, &out),
             "an append has no diff but always writes"
         );
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\ntwo\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "one\ntwo\n"
+        );
 
         let mv = ToolCall {
             id: "4".into(),
@@ -2797,7 +2834,10 @@ mod tests {
             security_nonce: None,
         };
         assert!(changed_paths(&ws, &read).is_empty(), "reads change nothing");
-        assert!(!write_changed_bytes(&read, &tools::execute(&ws, &read, &Settings::default())));
+        assert!(!write_changed_bytes(
+            &read,
+            &tools::execute(&ws, &read, &Settings::default())
+        ));
 
         let escape = write_call("6", "../outside.txt", "x");
         assert!(

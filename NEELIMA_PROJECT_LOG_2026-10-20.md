@@ -2029,3 +2029,1990 @@ never written (current SHA-256 `81E709E7…C006D`). No `neelima` process remaine
 Branch `fix/vite-security`, HEAD `320a322`, no commit, no push, no reset/clean/stash,
 `.tmp/` evidence preserved. Note: the index holds 1,926 staged entries (`.tmp` evidence
 added by an earlier session); this checkpoint neither staged nor altered them.
+
+---
+
+## 3Q-2b review follow-up — evidence reconciliation (2026-11-09)
+
+This entry supersedes the conflicting figures above; the historical entries are kept.
+
+**Test counts.** Fresh, authoritative run: **229/229 UI** (0 fail) and **288/288 Rust
+lib** (0 fail). The checkpoint itself added 38 UI tests, not 37: `previewCache.test.js`
+13, `splitPane.test.js` 9, `fileMenu.test.js` 6, **9** mounted cases in
+`fileTree-jsdom.test.js` (the earlier "8" under-counted by one), and 1 in
+`uiPrimitives.test.js`. 13+9+6+9+1 = 38, so 186 + 38 = 224 at checkpoint close; the 5
+review tests below take it to 229. `uiPrimitives.test.js` appears twice in the
+`test:ui` script; Node deduplicates the repeated path, so its 16 tests count once (the
+suite total is 224/229 unique tests, never 240/245). Raw logs:
+`.tmp/3q2b-review-followup-ui.log` and `.tmp/3q2b-review-followup-rust-lib.log`.
+
+**Missing save-time invalidation coverage — added.** New mounted regression tests, each
+proving the cached preview cannot be served stale:
+
+- `fileTree-jsdom.test.js` → "a successful save invalidates the cached preview, so the
+  saved bytes are shown next";
+- "a verified agent write invalidates the cached preview of that path";
+- "Refresh invalidates cached previews and re-reads the file on screen";
+- "a workspace switch never shows the previous workspace's cached preview";
+- "a failed preview shows the backend error and is never cached as content" (no body
+  rendered, no stranded loading, retry performs a real read).
+
+**Preview edge cases — verified.** Rust `ui::file_preview_tests` is now 23 tests: binary
+(NUL bytes + unsupported extension), oversized multi-line file (bounded body,
+`has_more:true`, real next page), single oversized line, unreadable/missing file,
+directory and workspace escape. A real defect was fixed: a file whose single line was
+truncated by the reader's 128 KB line cap reported `has_more:false`, presenting a
+fragment as a complete preview; it is now `has_more:true`. Editor/save size limits and
+workspace confinement are unchanged.
+
+**Terminal scope recorded.** Terminal docking was deliberately excluded from 3Q-2b by
+the later approved scope (the original audit gate had listed it). The existing terminal
+and its lifecycle are unchanged; no terminal code was added; docking/integration
+remains deferred to its own checkpoint.
+
+**Git correction (supersedes the Git paragraph above).** HEAD is **`06636e0`** on
+`fix/vite-security`, not `320a322` (that is `main`, the branch point). The index holds
+**0 staged entries**; the "1,926 staged entries" statement is not reproducible and is
+withdrawn. Preserved untouched: modified tracked `PHASE3-LIVE-BRIDGE-LOG.md`, untracked
+`.tmp/` evidence and `.tmpclickrail.js`. This follow-up changed only
+`src-tauri/src/ui.rs`, `ui/tests/fileTree-jsdom.test.js`, this log,
+`WORK-LOG-2026-10-19.md`, `docs/PHASE3Q-1-DESIGN-AUDIT-2026-11-08.md` and one README
+test-count line. Nothing staged/unstaged/committed/pushed/reset/cleaned/stashed/switched.
+No 3Q-3 work was started.
+---
+
+## Terminal docking and integration checkpoint (2026-11-09)
+
+**Status: implementation complete; awaiting review.** This is a separate checkpoint from the accepted 3Q-2b file-manager work. The existing xterm.js and Rust PTY terminal was integrated into the workspace as an app-level dock; no second terminal or command pathway was introduced.
+
+**Lifecycle design.** `TerminalPanel` is mounted unconditionally in `App` and receives `visible`; hiding only applies `display:none`, so xterm, scrollback and the PTY stay alive. Session ownership is tracked separately from visibility: `start()` is the only PTY creation site and requires a workspace, the drawer having been opened at least once, and current visibility. On a workspace change the effect cleanup invalidates the old session, removes its listeners, kills its PTY and disposes its xterm; if the drawer is hidden the replacement is deferred, and showing it creates exactly one new session. Teardown kills the owned session and disposes xterm. A Preact double-invocation of the effect was found by the mounted tests: the duplicate used to overwrite the first invocation's cleanup with `undefined`, leaking the PTY/on unmount. The effect now stores and returns the same cleanup on a duplicate call.
+
+**Dock and sizing.** A vertical `role="separator"` above the terminal drags with the pointer or resizes with Up/Down (16 px), PageUp/PageDown (64 px) and Home/End. Height defaults to 220 px, has a 120 px minimum, an 800 px absolute maximum and a live maximum of `available workspace height - 200 px`; restored values are clamped against the live layout. Height persists through `terminal_height` in settings, with one write per completed drag/keyboard gesture. Hiding and view switches do not write or recreate anything. Reopening refits without stealing focus.
+
+**Changed files.**
+- `ui/src/terminalDock.ts` (new pure bounds/drag/keyboard module), `ui/tests/terminalDock.test.js` (new, 10 tests).
+- `ui/src/components/TerminalPanel.tsx` (visibility prop, deferred creation, resizer, persisted height).
+- `ui/src/components/ui/SplitPane.tsx` (horizontal orientation; explorer behaviour unchanged), `ui/src/App.tsx` (stable app-level mount), `ui/src/components/TitleBar.tsx` (show/hide state and aria-pressed), `ui/src/styles.css` (dock owns height; fixed-height/media flex-basis overrides removed).
+- `src-tauri/src/settings.rs` (validated `terminal_height`, default 220, 120–800, legacy default; 1 new test), `ui/src/types.ts`.
+- `ui/tests/terminal-jsdom.test.js` (7 new mounted cases; existing mount helper now passes `visible`), `package.json` (registers `terminalDock.test.js` in `test:ui`), `README.md`.
+- Preserved, not edited: the pre-existing modification to `src-tauri/src/ui.rs` (PTY kill on workspace switch/removal) and `ui/tests/fileTree-jsdom.test.js`.
+
+**Test evidence.** UI suite **246/246** (0 fail; 229 before this checkpoint + 17 new: 10 pure `terminalDock` tests and 7 mounted lifecycle tests). Rust workspace **354/354** (0 fail), Rust lib **289/289** (0 fail; the single new settings test is `terminal_height_is_validated`). `tsc --noEmit` clean. Vite production build and Tauri acceptance debug build succeeded. Raw logs: `.tmp/term-dock/rust-tests.log`, `.tmp/term-dock/acceptance-build.log`, `.tmp/term-dock/drive-output.json`.
+
+**Native acceptance.** Isolated acceptance build (`.tmp/cp10-gui/tauri.acceptance.conf.json`, identifier `com.neelima.cp10acceptance`), disposable `%TEMP%` workspaces and WebView2 profile, driven over CDP. No user window or shipping profile was touched.
+- At startup the dock exists but is hidden; the TitleBar shows "Show terminal". Opening it reaches `Live` with one xterm and exactly one `pwsh.exe`/`conhost.exe` pair.
+- Typing `echo TERM_MARKER_31415` produced the marker in the xterm buffer. Hide kept the xterm (1 instance) and the marker in the buffer; show kept the same one shell PID.
+- Two ArrowUp presses changed the dock 220 -> 252 px. The acceptance settings file contained `terminal_height: 252`; after restarting the app the dock restored 252 px before opening, and opening created one new shell (old shell PID gone).
+- A further ArrowUp changed 252 -> 268 px and hide/show left the same shell PID (7328). Workspace switch while hidden (`3q2b-ws-a` -> `3q2b-ws-b`) left zero xterms and zero shells, status `Starting…`; showing the dock created exactly one new shell, prompt in `ws-b`, still 268 px.
+- Closing the window left no `pwsh` child. Fixture hashes were unchanged, the temp base was deleted (`stillExist: []`), and the acceptance settings were restored byte-for-byte (`matchesBackup: true`).
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e0`, 0 staged entries. No stage/unstage/commit/push/reset/clean/stash/switch. `.tmp/` evidence and `.tmpclickrail.js` preserved. No later checkpoint started.
+
+**Remaining limitations.** Native acceptance covered keyboard resizing, hide/show, restart persistence, teardown and a hidden workspace switch; pointer dragging and a visible workspace switch are covered by mounted tests only. Window shrinking is handled by the same clamp logic but was not exercised by resizing the real window (deliberately not manipulated). The existing backend PTY tests still cover shell input/output/resize/exit; the GUI pass adds lifecycle evidence, not a second backend implementation.
+
+**Final-build rerun.** After the last one-line visibility-ref fix was rebuilt, native acceptance was repeated on fresh disposable fixtures: the marker command executed and survived hide/show with one xterm; 220 -> 252 px persisted and restored after restart with one new shell; a hidden `ws-a` -> `ws-b` switch left zero shells/xterms and show created exactly one shell in `ws-b`; teardown again left fixture hashes unchanged and restored acceptance settings byte-for-byte. Final logs: `.tmp/term-dock/drive-final.json`, `.tmp/term-dock/enter-final.json`, `.tmp/term-dock/cleanup-final.json`.
+
+---
+
+## Roadmap reconciliation — canonical 3Q sequence (2026-11-09)
+
+**Documentation only.** No source, test, stylesheet, dependency or application behavior was modified. This entry records the approved reconciliation of the two Phase 3Q audits; it does not begin implementation.
+
+**Authority and history.** `docs/PHASE3Q-1-DESIGN-AUDIT-2026-11-08.md` is now the planning authority for checkpoint numbering and scope. Its new §15 defines the canonical sequence. `docs/PHASE3Q-1-UI-UX-AUDIT.md` remains the historical source for its findings and now carries a planning-status note plus Appendix A mapping every finding to its new checkpoint, delivered status, separate task or explicit deferral. No historical finding, rationale or prior checkpoint record was deleted or rewritten.
+
+**Canonical sequence.** 3Q-2a foundation accepted; 3Q-2b docked workspace accepted; terminal docking accepted as its own checkpoint; **3Q-3a** shell and navigation; **3Q-3b** chat, diff and transcript surfaces; **3Q-3c** settings and dialogs; **3Q-4** accessibility, motion and final acceptance. W-3/W-5 and S-1/S-2/S-3 are explicitly deferred and unassigned. Editor-to-agent context sharing is delivered (CP9, extended in 3Q-2b) and is not a checkpoint.
+
+**Approved 3Q-3a decisions.** Rail labels use Option A (labels beneath all icons, retaining the 72 px rail; hidden on the mobile bottom bar). The titlebar shows an opened task's title and does not claim read-only for continuable tasks. The always-visible move strip is removed while the native titlebar drag region is retained. Rail panels dock on desktop and use scrim-backed overlays on mobile, with Escape/outside-click dismissal and focus management. No shared app-wide Popover or ConfirmDialog primitive is included in 3Q-3a; that infrastructure is separately scoped.
+
+**Mapping.** Delivered and preserved findings, old-to-new checkpoint assignments, and deferred items are recorded in the newer audit §15 and the older audit Appendix A. The old C-2/G-2/H-5 popover work is explicitly outside 3Q-3a; C-3/G-1 confirm adoption belongs to 3Q-3c with the shared primitive separately scoped.
+
+**Changed files.** `docs/PHASE3Q-1-DESIGN-AUDIT-2026-11-08.md` (new §15), `docs/PHASE3Q-1-UI-UX-AUDIT.md` (planning-status note and Appendix A), this log (this entry).
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e0`, 0 staged entries. Nothing was staged, unstaged, committed, pushed, reset, cleaned, stashed or branch-switched. All pre-existing modified and untracked files, including `.tmp/` evidence, remain preserved. No later checkpoint was started.
+
+### Correction — C-label mapping (2026-11-09)
+
+Review found an ambiguity caused by both audits reusing `C-1…C-6` for different findings. The reconciliation tables now distinguish **Old** (2026-11-04) from **New** (2026-11-08) numbering, with explicit prefixes on every C row in the old-finding table and an explicit New-numbering label on the newer-finding table.
+
+- **New C-5** (fourteen native `window.confirm` calls) remains **3Q-3c**. It was never moved to 3Q-3b; the earlier summary's bare “C-5” was ambiguous.
+- **Old C-3** (native confirm dialogs) → **3Q-3c**.
+- **Old C-4** (composer overflow) → **3Q-3b**.
+- **Old C-5** (Enter/Shift+Enter hint) → **3Q-3b**, not the dialog finding.
+- **Old C-6** (attachment row status chips) was reclassified from 3Q-3c to **3Q-3b** because it is a chat-composer surface, matching Old C-4/C-5.
+- **Old C-2** (composer menus) remains in the separately scoped popover task. **New C-2** (truncation) and **New C-3** (approval JSON) remain **3Q-3b**.
+
+The 53-ID inventory remains complete; no historical text was rewritten. This correction changed only the two audit documents and this appended note. No source, test, stylesheet, dependency or application behavior changed, and no staging, commit, push, reset, clean, stash or branch switch occurred.
+
+### Responsive dock breakpoint for 3Q-3a (2026-11-09)
+
+Review found a geometric conflict in the proposed 3Q-3a acceptance criteria: a 900 px window cannot host the 72 px rail, a 280 px docked panel, the main-panel insets, and the file workspace's minimum width simultaneously.
+
+**Derived minimum.** Rail 72 px + main-panel horizontal insets 72 px (2 × 12 px `--app-inset` + 2 × 24 px `--panel-gutter`) + file-workspace minimum 544 px (`SPLIT_MIN_WIDTH` 220 + 4 px splitter + `EDITOR_MIN_WIDTH` 320) + dock 280 px = **968 px**. At 900 px undocked, the file workspace has 756 px, above 544; docking at 900 px would leave 476 px and violate the explorer/editor minimums.
+
+**Rule recorded.** At **≥968 px** the rail panel docks and pushes the main panel. Below 968 px, including 900×560 and the mobile bottom rail, it uses the scrim-backed overlay. The workspace is never shrunk below 544 px to force a dock, and no horizontal overflow is introduced. Resizing across 968 px switches presentation without losing panel content, focus or `aria-expanded` state.
+
+**Acceptance cases recorded.** 1280×800 docks with at least 544 px main content; 900×560 overlays with the workspace still at least 544 px and Escape/outside-click/close dismissal; resizing across the breakpoint preserves panel state and focus.
+
+**Changed files.** `docs/PHASE3Q-1-DESIGN-AUDIT-2026-11-08.md` (§15.3, §15.5, new §15.7), `docs/PHASE3Q-1-UI-UX-AUDIT.md` (Appendix A.1 and the A-1 row in A.2), this appended note. No source, test, stylesheet, dependency or application behavior changed; nothing staged, committed, pushed, reset, cleaned, stashed or switched. 3Q-3a implementation remains unauthorized.
+
+---
+
+## 3Q-3a — Shell and navigation implementation (2026-11-09)
+
+**Implemented (awaiting review).** The shell now follows the approved navigation contract. The dock breakpoint is derived, not duplicated: `ui/src/shell.ts` composes `RAIL_WIDTH` (72), the shared main-panel insets (2 × 12 + 2 × 24), `MIN_WORKSPACE_WIDTH` (544, from `SPLIT_MIN_WIDTH` 220 + 4 px splitter + `EDITOR_MIN_WIDTH` 320) and `DOCK_PANEL_WIDTH` (280) into `DOCK_BREAKPOINT = 968`. No CSS media query repeats 968; presentation is chosen once from `window.innerWidth` and expressed with the `rail-docked` class.
+
+At **≥968 px** the rail panel is a 280 px layout column and the sidebar becomes 352 px, pushing rather than covering the main panel. Below **968 px** it is the existing 300 px (or viewport-capped) scrim-backed overlay. Crossing the breakpoint preserves the open panel, its contents, `aria-expanded`, and focus. The close control takes focus on open; Escape, outside pointer-down and the close control dismiss the panel and return focus to the triggering rail button. Rail labels are now beneath all icons (Home, Project, Browser, Search, Tools, Tasks, Settings) in the retained 72 px rail; current views use `aria-current="page"` and panels use `aria-expanded`/`aria-controls`. On mobile the existing bottom-bar layout still hides labels.
+
+The titlebar now names an opened task without claiming it is read-only in the continuable chat view; the explicit past-task view still says read-only, and other views keep their labels. The always-visible `.window-move-strip` was removed from `App.tsx` and `TitleBar.tsx`; the native `data-tauri-drag-region` remains. Terminal docking, editor/tabs, preview and approval behavior were not changed.
+
+**Files.** New `ui/src/shell.ts`, `ui/tests/shell.test.js`, `ui/tests/shell-jsdom.test.js`; changed `ui/src/components/Sidebar.tsx`, `ui/src/components/TitleBar.tsx`, `ui/src/App.tsx` (move-strip removal only), `ui/src/styles.css`, `package.json` (registers both shell tests), this log and `WORK-LOG-2026-10-19.md`. Existing terminal, editor and Rust changes preserved.
+
+**Tests.** UI **258/258** (0 fail; 246 baseline + 12 new: 8 pure shell tests and 4 mounted shell tests). The duplicate `uiPrimitives.test.js` entry remains in `test:ui`; Node deduplicates the same path, so it is counted once. Rust `npm run test:rust` **354/354** (0 fail, 11 suites). `tsc --noEmit` clean. Vite production build and Tauri acceptance debug build succeeded. Logs: `.tmp/3q3a/acceptance-build.log`, `.tmp/3q3a/rust-tests.log`, `.tmp/3q3a/drive-output.json`.
+
+**Native acceptance.** Isolated `com.neelima.cp10acceptance` build, disposable `%TEMP%` workspaces/profile, driven over CDP; the user's window and shipping profile were untouched. At a **1279×800** CSS viewport (the requested 1280×800 class after Windows frame rounding) opening Tasks produced `.rail-docked`, a 352 px sidebar, a 280 px panel, a 903 px main panel, no scrim and no horizontal overflow. Resizing to **900×560** switched to the overlay: 72 px rail, 300 px panel, scrim present, 804 px main panel, no overflow, panel content unchanged and `aria-expanded="true"`. Escape closed it and returned focus to "Projects and recent tasks"; reopening and widening back to 1279 px re-docked the same panel with focus on its close control. Screenshots: `.tmp/3q3a/1280-docked.png`, `.tmp/3q3a/900-overlay.png`, `.tmp/3q3a/1280-redocked.png`.
+
+**Cleanup.** The acceptance app was stopped by its recorded PID; the disposable temp base was deleted (`stillExist: []`) and the acceptance settings were restored from the byte-for-byte backup (`restored: true`). `.tmp/3q3a/` evidence remains.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged entries**. Nothing was staged, unstaged, committed, pushed, reset, cleaned, stashed or branch-switched. All pre-existing modified and untracked files, including `.tmp/` evidence and `PHASE3-LIVE-BRIDGE-LOG.md`, remain preserved. No later checkpoint was started.
+
+**Remaining limitations.** Native acceptance covered both presentation modes and cross-breakpoint resizing; the 1280 request measured 1279 CSS px because Windows rounded the physical window width. Real-window dismissal by outside click was exercised in the mounted test rather than natively (native Escape was exercised). The mobile bottom-bar overlay was not natively resized below 900 px; it uses the same overlay path. Focus is moved to the close control on open and returned on dismiss, but the panel is not a full modal focus trap; that belongs with the separately scoped shared popover work.
+
+---
+
+## 3Q-3b-1 — Chat Markdown, copy and bounded transcript text (2026-11-09)
+
+**Implemented (awaiting review).** Assistant replies now render a deliberately small Markdown subset through a dependency-free parser (`ui/src/chatMarkdown.ts`) and a Preact renderer (`ui/src/components/ChatMarkdown.tsx`). Supported blocks are headings, paragraphs, ordered/unordered lists, blockquotes, fenced code, simple pipe tables and inline code/bold/italic/links. Raw HTML stays literal text; Markdown images render alt text only and never fetch; links render their label and destination as inert, selectable text rather than navigable anchors. There is no `innerHTML`, HTML parser or syntax-highlighting dependency. Inputs above 200,000 characters are not parsed; the complete original text is shown unformatted with an explicit notice.
+
+Message-level and fenced-code copy controls use `ui/src/chatText.ts` and `ui/src/components/CopyButton.tsx`. They report success only after `navigator.clipboard.writeText` resolves, report an unavailable/rejected clipboard as `Copy failed`, and reset after 2.4 s. Tool arguments and output no longer use silent `slice`; `ui/src/components/BoundedPre.tsx` shows the exact collapsed/truncated count and expands to the complete available text inside a bounded scroll region. The stream preview now says “Latest 2,400 of N characters” rather than bare “chars”.
+
+**Layout.** Assistant blocks are capped at `min(92%, 74ch)` with a 1.62 line height; user-message alignment and transcript ordering are unchanged. Dark-theme styles cover Markdown, code, tables, links, image placeholders and copy states. Reduced-motion behavior, approvals, editor, terminal, workspace and Rust execution paths were not changed.
+
+**Files.** New `ui/src/chatMarkdown.ts`, `ui/src/chatText.ts`, `ui/src/components/ChatMarkdown.tsx`, `ui/src/components/CopyButton.tsx`, `ui/src/components/BoundedPre.tsx`, `ui/tests/chatMarkdown.test.js`, `ui/tests/chatText.test.js`, `ui/tests/chat-jsdom.test.js`; changed `ui/src/components/Chat.tsx`, `ui/src/styles.css`, `package.json` (registers the three tests), this log and `WORK-LOG-2026-10-19.md`.
+
+**Tests.** UI **277/277** (0 fail; 258 baseline + 19 new: 11 parser/security, 3 clipboard, 5 mounted chat). New cases cover every supported block/inline form, incomplete syntax, raw HTML, `javascript:`/external links, image syntax, large-input bounds, deep nesting, resolved/rejected/unavailable clipboard, hostile DOM, message and code copy, collapsed/expanded arguments and output, and stream wording. Existing UI tests preserved. `tsc --noEmit` and the Vite production build pass. No Rust code changed; the Rust suite was not rerun for this frontend-only checkpoint.
+
+**Native acceptance.** Isolated `com.neelima.cp10acceptance` build, disposable `%TEMP%` workspace/profile and a seeded task transcript, driven over CDP. At **1279×800** (the requested 1280×800 class after Windows frame rounding): no document overflow; assistant block 558 px; code block 558 px with internal horizontal scroll; table 558 px fitting without page overflow; collapsed tool text exactly 400/4,000 characters with explicit markers; expanded arguments 696 and output 6,016 characters with internal scrolling; code and reply copy controls present; heading/list/blockquote/code/table all rendered; no active `script`/`img`; hostile text visible literally; titlebar showed the task. At **900×560**: no document overflow; chat 755 px; same 558 px block; code/tool content scrolled internally; table fit; same copy controls and inert behavior. Screenshots: `.tmp/3q3b/1280-markdown.png`, `1280-tool.png`, `900-markdown.png`, `900-code.png`, `900-tool.png`; raw metrics in `.tmp/3q3b/drive-output.json`. Cleanup stopped the acceptance PID, deleted the disposable base/task/profile (`stillExist: []`) and restored the acceptance settings from backup (`restored: true`).
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged entries**. 19 modified tracked paths and pre-existing/untracked paths including `.tmp/`, `.tmpclickrail.js`, `PHASE3-LIVE-BRIDGE-LOG.md` were preserved. Nothing was staged, unstaged, committed, pushed, reset, cleaned, stashed or branch-switched. No later checkpoint started.
+
+**Remaining limitations.** Links are intentionally not clickable and images are alt-text-only in this checkpoint. The parser is a subset: no nested lists, embedded HTML, setext headings, autolinks, images, syntax highlighting or complex nested emphasis. A message larger than 200,000 characters is shown complete but unformatted. Native acceptance measured 1279 CSS px for the 1280 request because Windows rounded the physical window; clipboard success/failure and hostile-DOM behavior are mounted-test evidence, not native browser evidence.
+
+## 3Q-3b-1 Closeout Correction — Git Accounting (2026-11-09)
+
+**Superseding correction.** The 3Q-3b-1 completion report understated the new-path count as "five new source/test files." The correct count is **eight new 3Q-3b-1 paths**: five source files and three test files. No implementation, test, audit or historical log entry was changed; this is an appended correction.
+
+**Five new source files (untracked).**
+- `ui/src/chatMarkdown.ts`
+- `ui/src/chatText.ts`
+- `ui/src/components/ChatMarkdown.tsx`
+- `ui/src/components/BoundedPre.tsx`
+- `ui/src/components/CopyButton.tsx`
+
+**Three new test files (untracked).**
+- `ui/tests/chatMarkdown.test.js`
+- `ui/tests/chatText.test.js`
+- `ui/tests/chat-jsdom.test.js`
+
+**Earlier accepted untracked paths, not new to 3Q-3b-1.**
+- `.tmp/` (collapsed directory entry; existing evidence including `.tmp/3q3b/`)
+- `.tmpclickrail.js`
+- `ui/src/shell.ts`
+- `ui/src/terminalDock.ts`
+- `ui/tests/shell-jsdom.test.js`
+- `ui/tests/shell.test.js`
+- `ui/tests/terminalDock.test.js`
+
+**Exact Git accounting at correction time.** Branch `fix/vite-security`, HEAD `06636e0`; **0 staged entries**; **19 modified tracked paths**; **15 untracked entries** in default `git status --short` (8 new 3Q-3b-1 paths + 7 earlier accepted untracked entries). The `.tmp/` entry is a collapsed directory and is not counted as a 3Q-3b-1 file. Nothing was staged, unstaged, committed, pushed, reset, cleaned, stashed or branch-switched, and all `.tmp/` evidence was preserved.
+
+---
+
+## Provider READY-probe idle lifecycle fix (2026-11-10)
+
+**Problem.** The READY check (`ui_provider_probe`) claims the shared task flag, then mounts and uses a browser provider. With `task_active` set, `hide_if_any` deliberately starts no hidden-idle clock because an active task owns the page. The probe cleared the flag when it finished but restored no sweep, so a probe that mounted a hidden provider could leave it resident indefinitely. The same hole applied to probe failures (invalid provider, build failure, send failure) and to a provider that was already mounted when the probe could not use it.
+
+**Design.** Provider ownership is now session-bound and serialized:
+- `WebviewState.session_seq` is a monotonic mount generation; `MountedProfile.generation` records it and `current_session_generation()` returns `None` when nothing is mounted.
+- `WebviewState.idle_timer_token` invalidates older timer callbacks and `hidden` records real pane visibility independently of `hidden_since`.
+- `WebviewState.lifecycle` is held across mount/unmount/destroy, closing the TOCTOU window where a stale callback could pass a generation check and then unmount a replacement.
+- `hidden_idle_decision()` is pure: skip while a task is active or the pane is visible, skip on session mismatch, destroy at the ten-minute boundary, otherwise schedule the remainder. A mount made while a task or probe held the flag starts its clock at the first moment cleanup is allowed.
+- `schedule_hidden_idle_cleanup(app, state, expected_session)` and `destroy_if_idle_for_session()` bind every timer and destruction to the exact session, so a Close or replacement turns the callback into a no-op rather than acting on a new mount.
+- `hide_if_any` no longer queues destruction during a task; `set_visible(true)` cancels a pending timer.
+- `ui_provider_probe` keeps all fallible work inside one async block and, after it resolves, always releases `task_active`, restores the sweep for the probe's own session — or, when the probe never reached a provider, the live one via `probe_cleanup_session` — and only then lets `ProbeActiveGuard` clear `probe_active`. Task start and continue refuse while `probe_active` is set, so the restore cannot race a new task.
+- The task-completion path captures its session before releasing the task slot and restores the same sweep, so a hidden provider cannot be stranded there either.
+
+**Files.** Changed `src-tauri/src/webprov.rs`, `src-tauri/src/ui.rs`, `src-tauri/src/agent.rs`; appended this entry. No UI, settings, provider-auth, adapter, origin-validation, bridge-approval or ten-minute-policy changes; the WebView2 background-throttling switches are unchanged.
+
+**Tests.** Eleven new Rust tests, deterministic (no real ten-minute sleeps): `probe_mount_starts_hidden_idle_countdown_after_completion`, `hidden_idle_boundary_destroys_only_the_matching_session`, `visible_provider_is_never_scheduled_for_hidden_destroy`, `closed_or_replaced_provider_ignores_post_probe_cleanup`, `failed_probe_still_gets_a_cleanup_plan`, `failed_probe_restores_the_live_provider_session`, `existing_hidden_clock_is_preserved_not_restarted`, `active_task_blocks_idle_scheduling_until_it_ends`, `stale_idle_callback_cannot_target_replacement`, `repeated_schedules_invalidate_older_timers`, `probe_guard_clears_task_and_probe_flags_on_drop`.
+
+**Results (after the final edit).** Rust `npm run test:rust` **365/365**, 0 failed (300 library tests + 65 integration tests across 11 binaries). Focused: `webprov::tests` 32/32, `ready_check_tests` 2/2. UI `npm run test:ui` **277/277**, 0 failed (its jsdom console messages are the pre-existing CodeMirror teardown noise). `tsc --noEmit` clean; Vite production build and Tauri debug build (`cargo build`) succeed. `cargo fmt --check` still exits 1 on 44 pre-existing diffs in unrelated modules; the changed regions contribute no diff (one new multi-line call in `agent.rs` was collapsed to satisfy rustfmt).
+
+**Evidence.** `.tmp/provider-idle-fix/` — `rust-tests.log`, `rust-tests-final.log`, `focused-guard.log`, `focused-webprov-final.log`, `ui-tests-final.log`, `tsc.log`, `vite-build.log`, `cargo-check2.log`, `cargo-build-final.log`, `fmt*.log`.
+
+**Native acceptance.** Not run. A live READY probe requires an authenticated provider page in the isolated profile and the ten-minute boundary would need a sustained native session; the lifecycle decisions are covered deterministically instead. The isolated acceptance identity was not launched, so the shipping profile was untouched.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged entries**, **21** modified tracked paths and 15 untracked `git status --short` entries (1938 paths when `.tmp/` is enumerated). Before this checkpoint the counts were 19 modified and the same untracked entries: `src-tauri/src/webprov.rs` and `src-tauri/src/agent.rs` were clean and became modified here, while `src-tauri/src/ui.rs` was already modified by earlier accepted work. Only those three Rust paths gained changes this checkpoint. Nothing was staged, unstaged, committed, pushed, reset, cleaned, stashed or branch-switched; pre-existing modifications and `.tmp/` evidence were preserved; `PHASE3-LIVE-BRIDGE-LOG.md` was not touched.
+
+**Remaining limitations.** Native READY-probe acceptance and a native visible provider/workspace switch during a probe were not exercised. Close is refused while a probe runs by design, so "Close during a probe" is covered as flag/generation behavior rather than a native click. A probe attempted while a different provider is mounted still fails with PROFILE_LOCKED (unchanged), but now restores that provider's idle clock. 3Q-3b-2 was not started.
+
+## 2026-11-10 — READY-probe lifecycle fix: final verification (lock safety, completion coverage, native acceptance)
+
+Verification checkpoint. One concrete defect was found and fixed (a lock-order inversion in `clear_profile_session`); formatting in three earlier-added error returns and one test import was corrected. No other implementation changes, and 3Q-3b-2 was not started.
+
+**Lock safety.** `state.lifecycle` is acquired in exactly four places: `mount` (`webprov.rs:1410`), `unmount_if_any` (`:1604`), `clear_profile_session` (`:1648`) and `destroy_if_idle_for_session` (`:1910`).
+- `mount` is `async` but contains no `.await` (scanned 1405–1575), so its `std::sync::MutexGuard` is never held across a suspension point and the future completes in one poll. `schedule_hidden_idle_cleanup` (`:1849`) reads the flags/timestamps without `lifecycle`; its spawned task sleeps and only then calls `destroy_if_idle_for_session`, so no guard crosses an await.
+- Order is consistent: `mount` takes lifecycle → mounted → task_active → hidden_since; `destroy_if_idle_for_session` takes lifecycle → task_active → hidden_since → (via `unmount_locked`) mounted; `clear_profile_session` now takes lifecycle → task_active → mounted.
+- `hide_if_any` (`:1724`) is called under `lifecycle` only from `mount` (`:1531`), immediately after mount resets `hidden_since` to `None` (`:1433`), so that call always reaches the Schedule branch — never the Destroy branch that re-enters `destroy_if_idle_for_session`. The re-entrancy is unreachable but depends on that reset, so it is recorded here as an invariant.
+- **Defect fixed:** `clear_profile_session` previously held `task_active` for its whole body and then called `unmount_if_any`, which takes `lifecycle`. A due hidden-idle callback takes `lifecycle` and then `task_active`, so clearing provider data concurrently with the sweep was a classic ABBA deadlock. It now takes `lifecycle` first, checks `task_active` under it, calls `unmount_locked` while holding it, and keeps the lock through the directory removal — which also closes the check/unmount/delete race a released guard would open.
+
+**task_active coverage.** Setters: `AgentLifecycleGuard::start` (`agent.rs:1289`) and `ui_provider_probe` (`ui.rs:1638`). Clearing: `AgentLifecycleGuard::drop` (`agent.rs:1327`) for normal completion, error, Stop/cancellation, provider send failure and unwind (the guard is the first live value in `run`, and every exit returns through it); the probe clears explicitly (`ui.rs:1700`) and `ProbeActiveGuard` (`ui.rs:1590–1593`) clears on every early return. Drop captures the task's session generation **before** releasing the active slot and then calls `destroy_if_idle_for_session` + `schedule_hidden_idle_cleanup`, so a new task cannot be hit. `ui_task_start`/`ui_task_continue` set nothing before `agent::run`, so a failure before guard creation strands no flag. Panic: debug builds unwind and run Drop; the release profile sets `panic = "abort"` (root `Cargo.toml`), so a panic terminates the process instead of leaving a stuck flag.
+
+**Probe confirmations.** Probe ownership is claimed under the `ActiveAgent` lock and every task start consults `probe_active` under that same lock, so a probe can never clear another task's flag. A failed probe schedules for `probe_cleanup_session(probe, live)` (`webprov.rs:1834`), preferring its own session and falling back to the still-mounted one. A stale probe's schedule is skipped by the generation check, and its timer by the token check. Close is refused while `task_active` or `probe_active` is set, and the probe's provider handle is dropped when the command returns, so no late mount follows a Close. Repeated probes invalidate older timers (`begin_idle_timer`), leaving one live callback per session.
+
+**Native acceptance (isolated).** The binary was rebuilt with `TAURI_CONFIG` carrying only `productName`/`identifier = com.neelima.cp10acceptance`; the built exe reports 0 occurrences of `com.neelima.app` and 1 of the acceptance id, so the shipping profile was never launched. `WEBVIEW2_USER_DATA_FOLDER` was deliberately omitted: a process-wide override conflicts with the provider child webview's own `data_directory` and mount fails with WebView2 `0x8007139F`. App data was already isolated by the acceptance identifier. The offline bundled `demo` adapter (`app://demo-chat.html`) avoided needing any signed-in provider.
+- before probe: `mounted:false`
+- probe 1: `ok:true` (reply received in 15.6 s), `mounted:true` after
+- explicit Close: immediately `mounted:false`
+- probe 2: `ok:true`, `mounted:true`
+- hidden-idle observation: `mounted:true` at +598 s, `mounted:false` at +618 s (the unmodified 600 s timer); process tree 13 → 7, i.e. six provider WebView2 processes released
+- acceptance settings restored byte-for-byte (sha256 `a7a2…25ce`), fixtures removed, app stopped
+
+**Tests (final tree).** `npm run test:rust` exit 0, **365 passed / 0 failed** (300 library + 65 integration). `npm run test:ui` exit 0, **277 passed / 0 failed**. `cargo check --lib` exit 0. `cargo fmt --check` exits 1 on **57** pre-existing diffs in unrelated files (e2e tests, `agent.rs`, `terminal.rs`, `history.rs`, `settings.rs`, `exec.rs`, and old `ui.rs` tests); `webprov.rs` and the regions changed here now have **zero** diffs. This corrects the previous entry's claim that the changed regions contributed no diff: three long `Err` returns and one test import added by the accepted probe work were unformatted and are fixed here. One flake was observed in the first full run: `a_reused_call_id_cannot_inherit_an_earlier_approval` failed at `agent_loop_e2e.rs:1327` ("the fresh approval landed on disk") while the app was still shutting down; it passes alone (3.15 s) and in the full 28-test file, and the two subsequent full runs are green. It is unrelated to provider lifecycle and was not reproduced.
+
+**Evidence.** `.tmp/ready-probe-native/` — `drive.log`, `probe-start.json`, `poll.log`, `poll-result.json`, `proctree.log`, `rust-tests*.log`, `ui-tests.log`, `fmt*.log`, `cleanup.json`, `settings.backup.json`, plus the setup/launch/drive/poll/proctree/stop scripts.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged entries**, **21** modified tracked paths, **15** untracked `git status --short` entries (14 real new paths plus a stray `.tmpclickrail.js`). No staging, commit, push, reset, clean, stash or branch switch; pre-existing modifications and `.tmp/` evidence preserved.
+
+**Remaining limitations.** Native acceptance used the offline demo provider, not a signed-in ChatGPT/Claude page, so an authenticated probe's reply path is still only covered by the command's own path plus this offline mount/reply/sweep run. Close during a probe remains refused by design (flag/generation coverage, not a native click). `hide_if_any` calling `schedule_hidden_idle_cleanup` while `mount` holds `lifecycle` is safe only because `mount` resets `hidden_since` first; a future change there could deadlock. The lock audit is manual reasoning plus tests, not a static-analysis proof.
+
+## 2026-11-10 — 3Q-3b-2: approval hierarchy, browser-origin clarity and execution-verdict cards
+
+Approval and verdict-checkpoint (UI presentation only). No Rust, settings, provider-lifecycle, dialog-migration, composer or shared-Popover work.
+
+**Problem.** Three surfaces under-served the trust story they carry. Every transcript `system` entry rendered as the same grey `.sys-row`, so the execution check (the product's only proof-of-execution signal) was visually indistinguishable from chatter. Approval cards showed the tool name and a raw JSON blob, hiding the action and its target behind the least readable representation. A browser-extension approval was styled identically to an agent approval, so the "this did not come from the agent" distinction rested on the head text alone.
+
+**Design.**
+- `ui/src/verdict.ts` is a pure classifier for the exact wordings `agent.rs::summarize_write_claims` emits (`verified against recorded file operations — …`, `verified — …; unverified (no successful write recorded) — ….`, `no successful write recorded for … (recorded as failed) — claim(s) unverified.`, and the no-ledger "mentions N path(s)" form). It parses the claim list into per-path `verified`/`unverified`/`failed` states, de-duplicates without reordering, and returns `null` for anything unrecognised — an unknown shape stays an ordinary system row rather than being given a guess at a trust status. It is read-only presentation: nothing in it can upgrade or invent a verdict.
+- `ui/src/components/VerdictCard.tsx` renders that verdict with a text badge (`Verified` / `Partial` / `Unverified`) plus icon, colour and `role="status"`, `aria-label="Execution check: <status>"`, so status never depends on colour. Each claimed path is listed with its own state tag.
+- `ui/src/approvalSummary.ts` maps tool names to an action verb and picks the first target-ish argument (`path`/`file`/`directory`/`pattern`/`command`/…), truncating long values with a visible ellipsis and never mutating the arguments it reads. The card now leads with `Run command — <cmd>` (or `Write — src/app.ts`) and moves the untouched JSON behind a "Show full arguments" details block reusing `BoundedPre`.
+- Bridge approvals keep their own `.bridge-approval` card with a warn border and an origin chip naming the requesting site, immediately followed by "From the browser extension, not the agent."
+- New styles use the semantic `--text-*/--surface-*/--line-*/--ok/--warn/--danger` tokens, so light, dark, pure-dark and custom themes resolve without per-theme overrides; the light-theme block only needed no addition because the new surfaces are token-driven.
+
+**Files.** New: `ui/src/verdict.ts`, `ui/src/approvalSummary.ts`, `ui/src/components/VerdictCard.tsx`, `ui/tests/verdict.test.js`, `ui/tests/approvalSummary.test.js`. Modified: `ui/src/components/Chat.tsx` (verdict dispatch, `ApprovalRequestDetail`, bridge origin), `ui/src/styles.css`, `package.json` (`test:ui` now runs both new test files), and three appended mounted tests in `ui/tests/chat-jsdom.test.js` (itself still untracked from 3Q-3b-1). `NEELIMA_PROJECT_LOG_2026-10-20.md` is this entry. The five new paths are the only new untracked paths this checkpoint; the four other touched paths were already modified/untracked, so the modified-tracked count did not grow.
+
+**Tests.** `npm run test:ui` exit 0, **297 passed / 0 failed** (was 277; +20 = 10 verdict, 7 approvalSummary, 3 chat-jsdom). New coverage: verified/singular/partial/mixed/failed/no-ledger classification, unknown text and near-miss prefixes returning `null`, duplicate de-duplication, no-mutation and truncation behaviour, plus mounted assertions that execution checks render as status cards and **never** as `.sys-row`, that an approval card leads with its action summary and keeps JSON in an expander, and that a bridge approval shows its site origin. `npm run test:rust` exit 0, **365 passed / 0 failed** (unchanged; no Rust touched). `tsc --noEmit` exit 0. Vite production build exit 0. Tauri debug build (`tauri build --debug --no-bundle`) exit 0.
+
+**Native acceptance (isolated).** Rebuilt with `--config .tmp/cp10-gui/tauri.acceptance.conf.json` (productName/identifier only); the exe reports 1 occurrence of `cp10acceptance` and 0 of `com.neelima.app`, so the shipping profile was never launched. A disposable workspace plus a transcript seeded with the three real backend wordings rendered at exact CSS viewports:
+- 1280×800 (innerWidth 1279): 3 verdict cards — `verdict-verified`/Verified (`src/app.ts`), `verdict-partial`/Partial (`src/app.ts` verified + `src/util.ts` unverified), `verdict-unverified`/Unverified (`docs/missing.md`, tagged `failed`); badges visible, `role="status"` + aria-label on each, `sysRowsForChecks: 0`, no card or document overflow, card width 1070 px.
+- 900×560 (innerWidth 900): same three cards at 691 px, badges still visible, template text intact at 755 px chat width, no card or document overflow.
+- Screenshots: `.tmp/3q3b2/ac/1280-verdicts.png`, `900-verdicts.png`, `900-unverified.png` (dark theme).
+- Cleanup: acceptance settings restored byte-for-byte (sha256 `a7a2…25ce`, matching the pre-run backup hash), fixture workspace/profile/task removed, app stopped (0 `neelima` processes). The debug binary was then rebuilt without the config override so `target/debug/neelima.exe` again carries the shipping identifier (verified: 1 `com.neelima.app`, 0 `cp10acceptance`).
+
+**Evidence.** `.tmp/3q3b2/ac/` — `setup.js`, `launch.ps1`, `resize.ps1`, `drive.js`, `cleanup.js`, `setup.json`, `drive-output.json`, `build.log`, `build-normal.log`, `cleanup.json`, screenshots; `.tmp/3q3b2/ui-tests.log`, `rust-tests.log`.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged entries**, **21** modified tracked paths (unchanged from the previous entry; this checkpoint modified only already-modified paths), **20** untracked `git status --short` entries — up from 15 by exactly the five new 3Q-3b-2 paths. Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched; pre-existing modifications and `.tmp/` evidence preserved; `PHASE3-LIVE-BRIDGE-LOG.md` not touched.
+
+**Remaining limitations.** Native acceptance covered verdict cards, which come from transcript data; the approval card and bridge-origin card depend on live store state (`pendingCalls`/`bridgeApproval`) that a seeded transcript cannot set without a signed-in provider, so they are covered by mounted jsdom tests rather than a native screenshot. Native runs used the dark theme only; light-theme correctness rests on the token-based styles, not a captured light run. `cargo fmt --check` still exits 1 on pre-existing diffs in unrelated files. 3Q-3b-3 was not started.
+
+## 2026-11-11 — 3Q-3b-2 closeout: native approval and bridge-origin card acceptance
+
+Verification only. No source, test, style, dependency or behaviour change; nothing was staged, committed or pushed. This closes the limitation recorded in the previous entry, which had left the approval card and bridge-origin card covered by mounted jsdom tests rather than a native run.
+
+**What was exercised.** Two approval lifecycles, both through production paths:
+- Agent approvals came from the **manual relay provider** (a first-class product path): the pasted "model reply" carried a real ````tool` block, so Rust parsed it, hit the real `action::approval_required` gate under the default `AskAll` mode, and executed only after an explicit decision. The tool result was relayed back and the task finished with a `done` row.
+- Bridge approvals came from **`browser_bridge_propose`**, the same UI-webview intake command the extension transport uses (`allow-app-commands` grants it to `webviews: ["ui"]`). Payloads were real v1 `tool.propose` objects, so schema validation, the action ledger, the approval gate, execution and the decision round-trip were all the production ones — no store injection and no DOM fabrication.
+
+**Two harness dead ends, recorded so they are not repeated.** The bundled `demo` adapter cannot produce a tool-call approval: its canned reply checks `text.indexOf("```result")`, and the protocol preamble itself contains the phrase "results as ```result blocks", so the demo always answers DONE on the first turn. A loopback HTTP fixture adapter is also unusable: `src-tauri/capabilities/provider.json` scopes remote URLs to `https://*/*`, so `lb_bridge` is denied from an `http://127.0.0.1` origin and the app truthfully reports "bridge unreachable" (`provider runtime has not reported ready`) rather than mounting a dead page. The fixture files remain under `.tmp/3q3b2-native/fixture/` as evidence; they were removed from the acceptance profile.
+
+**Agent approval card.** At 1280×800 (`innerWidth` 1279) the card is 1070 px wide inside a 1133 px chat: head "Approval required — 1 tool call(s)", sub "Approve or reject every item, then submit once. Nothing runs before you submit.", risk chip `write`, tool `write_file`, summary `Write` + `agent-approved.txt`, "Show full arguments" collapsed by default and opening to the complete 98-character JSON, "Preview diff" present. Approve/Reject are 31 px high, enabled, `aria-pressed="false"`, `tabIndex 0`; "Submit decisions" starts `disabled` and no item is ever implicitly rejected. Choosing Approve sets `aria-pressed="true"`, reveals "Approved — pending submit" and enables Submit.
+- Approved: the card cleared, the tool row reached `status-ok` / "succeeded" with output `wrote 48 bytes to agent-approved.txt [48 bytes, content verified on disk]`, the file existed in the disposable workspace with the expected 48 bytes, and the task completed.
+- At 900×560 (`innerWidth` 900, chat 755 px, card 691 px) a 99-character target wrapped inside the summary (`targetOverflow: false`), the expanded 139-character JSON fitted without card overflow, and after expanding and scrolling, Approve/Reject sat fully between the chat top and the composer top. Rejecting produced `status-rejected` / "rejected", output `rejected by the user`, **no** file on disk, and the task still completed after the denial was relayed back.
+- No card or document horizontal overflow at either size; the collapsed card sits above the composer at both.
+
+**Bridge-origin card.** Distinct `.bridge-approval` card, head "Approval required — browser extension request", origin chip plus "From the browser extension, not the agent. This site asked Neelima to run a tool in your workspace."
+- Known origin (`site: "github.com"`): chip read `github.com`, summary `Write` + `bridge-approved.txt`, a 1200-character argument payload behind the expander; Approve resolved the proposal as `approved_and_executed` and the 1254-byte file appeared in the workspace.
+- No origin supplied: the backend defaulted the site, the chip read `generic` — the UI displayed what the backend supplied and invented no hostname. Reject resolved the proposal as `rejected` and no file was written.
+- Geometry identical to the agent card (1070 px at 1280, 691 px at 900), no overflow at either size.
+
+**Full-transcript scroll check (the earlier screenshot concern).** Re-opened the seeded verdict task at both sizes: 3 verdict cards, and the last one (`verdict-unverified`, `docs/missing.md`, badge "Unverified") scrolls fully between the chat top and composer top at 900×560 (top 182 / bottom 267) and at 1280×800 (top 420 / bottom 506), badge visible and paths intact. The earlier apparent obscuring was scroll position, not clipping.
+
+**Evidence.** `.tmp/3q3b2-native/` — `setup.js`, `install-fixture.js` (unused path, kept), `fixture/`, `launch.ps1`, `resize.ps1`, `drive.js`, `cleanup.js`, `drive-output.json` (every stage and all 72 checks), `manifest.json`, `acceptance-settings.backup.json`, `cleanup.json`, `build.log`, `rebuild-shipping.log`, and screenshots `1280-agent-approval.png`, `1280-agent-approve-chosen.png`, `1280-agent-approved.png`, `1280-bridge-approval.png`, `1280-bridge-approved.png`, `900-agent-approval.png`, `900-agent-rejected.png`, `900-bridge-default-origin.png`, `900-verdict-scroll.png`, `1280-verdict-scroll.png`.
+
+**Cleanup.** Acceptance settings restored byte-for-byte (sha256 `a7a20019c2da4f37b45c593f8cd6c9f84b46b0089476220fe465547067f925ce`, matching the pre-run backup), the 11 tasks this run created plus the seeded fixture task removed, the disposable workspace/profile tree deleted, the loopback fixture server stopped, and the app exited (0 `neelima` processes). The debug binary was rebuilt without the config override so `target/debug/neelima.exe` again carries the shipping identifier (1 `com.neelima.app`, 0 `cp10acceptance`); the shipping profile was never launched.
+
+**Checks.** 72/72 driver assertions passed. No test suite was re-run because no repository source, test or config file changed in this checkpoint — the 297/297 UI and 365/365 Rust results from the previous entry still describe the code under test.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged**, **21** modified tracked paths and **20** untracked entries — unchanged by this verification run, whose only repository writes are this log entry and new `.tmp/3q3b2-native/` evidence.
+
+**Remaining limitations.** One tool (`write_file`, risk `write`) was exercised; read and command approvals under other permission modes were not re-driven natively. The "no origin" case reaches the UI as the backend's `generic` default, so the component's `"unknown site"` fallback for an empty string remains jsdom-only. Native runs used the dark theme only. The 1280 capture measures 1279 px, the same window-chrome offset as previous checkpoints. 3Q-3b-3 was not started.
+
+
+## 2026-11-11 — Provider lifecycle deadlock: sync commands moved off the window thread
+
+**Defect.** The READY-probe lifecycle fix introduced `WebviewState::lifecycle`, and `webprov::mount` holds it for its whole body while doing work the window thread must service (`window.add_child`, then `hide_if_any` → `wv.hide()`). Three commands — `ui_providers_close`, `ui_provider_clear_session`, `ui_adapter_finish_inspector` — were synchronous, so Tauri ran them **on the window thread**, where they take the same mutex. Starting one during a mount therefore produced a circular wait: window thread waits for the lock, mount worker waits for the window thread. The message loop stops permanently — sidebar, titlebar and composer all dead, last frame still painted, 0 % CPU, renderer and Rust workers alive.
+
+**Reproduction (pre-fix, isolated acceptance build).** Mount, then Close 15 ms later: neither command ever settled, 22/39 native `WM_NULL` pings timed out, `Process.Responding` went false and stayed false (104/104 pings hung over the following 6 s, CPU delta 0.00 s over 10 s). Close with no provider (4 ms) and Close with a live provider (16 ms) were both fine, which isolates the trigger to *overlap* with a mount. The page kept answering CDP throughout, so only the window thread was stuck. Evidence: `.tmp/diag-freeze/e4-isolated.json`, `e3-deadlock.json`, `e1b-blocking.json` (the last also proved sync commands run on the window thread: a 60 k-file clear stopped 16/16 pings while it deleted).
+
+**Fix.** The three commands are now `async fn`, so Tauri runs them on the async runtime: waiting on `lifecycle` can no longer stall input. No lock was added, removed or reordered; no `try_lock`, reload, poller or actor; the lifecycle serialization and mount-generation checks are untouched. Their bodies contain no `.await`, so no `MutexGuard` can cross a suspension point. Each command carries a comment explaining the invariant, and `webprov.rs`, `ui.rs` were not otherwise touched.
+
+**Guard tests (3 new, in `ui.rs` `mod command_threading`).** Source-derived invariants so the class cannot silently return: (1) those three commands must be `async`; (2) no synchronous `#[tauri::command]` body may call `unmount_if_any`, `clear_profile_session` or `webprov::mount` (with a guard against the guard going vacuous if the helpers are renamed); (3) the async commands must still drive the lifecycle. Verified non-vacuous by flipping `ui_providers_close` back to `sync` (2 tests failed with the intended message) and restoring it.
+
+**Native acceptance after the fix** (`com.neelima.cp10acceptance`, disposable profile, CDP + `WM_NULL` pinger; `.tmp/diag-freeze/e5-after-fix.json`):
+
+| Case | Result |
+| --- | --- |
+| mount + Close @15 ms | both ok (468 / 451 ms), 0/9 hung pings, Responding True |
+| mount + Clear Session @15 ms | login 388 ms, clear 3 927 ms over a 12 000-file profile, **0/58 hung pings**, max gap 86 ms |
+| inspector start + finish @15 ms | both ok (421 / 404 ms), 0/12 hung pings |
+| Close with nothing mounted | 2 ms |
+| mount → Close → diagnose → remount → 3 s → diagnose | mounted true, then `{"mounted":false}`, remount 349 ms, still mounted and `status=ready` (ping 11 ms) after 3 s — no stale timer destroyed the replacement |
+| repeated Close ×3 / Clear ×3 | all ok, 4–7 ms after the first clear |
+| window responsiveness | every case ended `Responding True` with no hung ping |
+
+**Checks.** Rust **368/368** (303 lib including the 3 new guards, plus 65 integration/doc), UI **297/297**, `tsc --noEmit` + Vite production build clean, Tauri debug build clean. `cargo fmt --check` still reports pre-existing debt in `ui.rs` (lines 291–3200) and 59 other diffs; the new code is rustfmt-clean (last `ui.rs` diff is 3200, before the new module).
+
+**Cleanup.** Acceptance app stopped (0 `neelima` processes), acceptance settings restored from backup (`providers.web` back to `[]`), synthetic `frz` profile removed, the one adapter file the inspector race created deleted (5 files, as before). Debug binary rebuilt without the acceptance config (`com.neelima.app` present, `cp10acceptance` absent); the shipping profile was never launched.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, **0 staged**, **21** modified tracked paths, **20** untracked entries; no staging, commit, push, reset, clean, stash or branch switch. Only `src-tauri/src/ui.rs`, this log and new `.tmp/diag-freeze/` evidence were written.
+
+**Remaining limitations.** Native races were driven through the command layer (the same entry points the buttons use) rather than by clicking; the acceptance provider was the bundled demo adapter, so a live ChatGPT mount (likely a wider window) was not exercised. The guard tests assert the source-level invariant, not a live thread schedule; the native run is what proves the window keeps pumping. macOS/Linux were not tested. 3Q-3b-3 was not started.
+
+
+### 2026-11-11 — Live ChatGPT acceptance for the deadlock fix (closes the previous limitation)
+
+**Setup.** The only gap in the entry above was that native races used the bundled demo adapter. This run repeated them against the real `chatgpt` adapter with an authenticated session: the shipping provider profile `p9lpbjv0h` (353 MB, ChatGPT) was **copied** — read-only source, source newest file still `2026-11-03T23:36:20` afterwards — into a disposable acceptance profile `realcg`, mounted by the isolated `com.neelima.cp10acceptance` build, then deleted. The shipping app was never launched and its profile was never written to.
+
+**Live connector verdict.** `ui_providers_login` returned in 411 ms (it returns once the child webview exists; navigation continues). The real page reached `https://chatgpt.com` and the diagnose poll settled at +8 s: `status=ready`, `login_state=logged_in`, `connected=true`, `input_found=true`, reason `authenticated account marker found`, `ping_ms=24`, `last_bridge_error=null`. So the copied session authenticated and the connector was genuinely live, not a stub.
+
+**The reported sequence** — connector still loading, user clicks Close (`.tmp/diag-freeze/e6-live-chatgpt.json`):
+
+| Case | Result |
+| --- | --- |
+| live mount → Close at 300 ms | mount 397 ms, Close 87 ms, 0/18 hung pings, max gap 79 ms |
+| live mount → Close at 1 500 ms | mount 339 ms, Close 20 ms, 0/35 hung pings, max gap 85 ms |
+| live mount → Clear Session at 1 500 ms | mount 406 ms, Clear 1 459 ms (deleted the 353 MB profile), **0/55 hung pings**, max gap 94 ms |
+| live Close (after ready) | 45 ms, diagnose `{"mounted":false}`, 0/23 hung pings |
+| window responsiveness | `Responding=True` in every case; **0** suspicious log lines (no `0x8007139F`, no unreachable/never-ready/ProcessFailed) |
+
+**Cleanup.** App stopped (0 `neelima` processes), `realcg` deleted, acceptance settings restored (`providers.web == []`), adapters unchanged at 5, acceptance profiles back to the original five, shipping binary rebuilt (`com.neelima.app` present, `cp10acceptance` absent).
+
+**Note for the record.** Copying the provider profile duplicates the account session into a second WebView2 profile for the duration of the test; the copy was destroyed at the end. No credential contents were read or printed — only file existence/size and the app-level `login_state` verdict.
+
+**Limitations.** Close and Clear were driven through the command layer with the page genuinely loading, not by clicking the buttons; a real streaming reply during the race was not exercised (no prompt was sent, so no message was spent); macOS/Linux untested. 3Q-3b-3 was not started.
+
+### 2026-11-11 — Checkpoint A: checkpoint creation and restore moved off the Tauri window thread
+
+**Root cause.** `ui_checkpoint_create` and `ui_checkpoint_restore` were synchronous Tauri commands, so their Git work ran on the window thread and the message loop stopped for the whole operation. Audit: cold create 107,761 ms with **1474/1476** WM_NULL pings hung; the same Git work from the CLI took 105,045 ms, so Git dominated the time while the UI paid for it.
+
+**Implementation.** `checkpoints.rs` gained `CheckpointGate` (a `busy` flag plus RAII `GateLease`) and `run_off_thread(gate, task_conflict, work)`: it reserves the gate, moves the lease into `tokio::task::spawn_blocking`, and reports a worker panic or join failure as `checkpoint worker failed: ...` instead of success. `ui.rs` made `ui_checkpoint_create` and `ui_checkpoint_restore` `async` and routed `snapshot`/`restore` through that helper. `ui_checkpoint_list` and `ui_checkpoint_restore_preview` stay synchronous but take the gate with `begin(...)` and fail fast (`a checkpoint operation is already running`) rather than queueing on the window thread. `ui_task_start` reserves the gate across its no-task decision, because the old implicit one-thread ordering no longer keeps a task from starting mid-snapshot. `lib.rs` manages the gate as app state. Lock order is only gate then `ActiveAgent`; no guard is held across `.await` (the guard drops before the `spawn_blocking(..).await`, and the lease moves into the worker), and the gate mutex is held for a few instructions only.
+
+**Not changed.** No Git exclude patterns, no checkpoint contents/metadata/ID/ordering changes, no restore-semantics or confirmation changes, no `ui_file_preview` offset work, no provider lifecycle work, no new dependencies, and no other command converted.
+
+**Tests (+8, `checkpoints::tests`).** Gate refusal and lease-drop release; task-conflict refusal not leaving the gate busy; the worker thread differs from the caller; the async executor is not starved by a blocking worker; a worker panic is reported as failure and frees the gate; a cancelled command future keeps the gate until the work finishes; a real `snapshot` runs off-thread with the gate observed reserved during the work and released after; and a brace-matched source assertion that both destructive commands are `async` and route through the worker, that list/preview fail fast on the gate, that task start reserves it, that `snapshot`/`restore` each have exactly one producer in `ui.rs`, and that all four commands plus the managed gate are still registered.
+
+**Verification.** Rust **376/376** (311 lib including the 8 new, plus 65 integration/doc), UI **297/297**, `tsc --noEmit` + Vite production build clean, Tauri debug acceptance build clean. `checkpoints.rs` is rustfmt-clean; the remaining `cargo fmt --check` output is the pre-existing debt in `agent.rs`, `exec.rs`, `history.rs`, `settings.rs`, `terminal.rs`, `tests/agent_loop_e2e.rs` and untouched regions of `ui.rs`.
+
+**Native acceptance.** Isolated `com.neelima.cp10acceptance` build, a disposable 13,501-file + 64 MB workspace and a temporary WebView2 profile (both outside the repo), with a 60 ms WM_NULL pinger:
+
+| Scenario | Duration | Pings | Hung | Max gap | Result |
+| --- | --- | --- | --- | --- | --- |
+| Cold create via the sidebar `+ Snapshot now` | 125,742 ms | 1,880 | **0** | 122 ms | panel list 0 to 1 item |
+| Warm create via `+ Snapshot now` | 1,278 ms | 19 | **0** | 147 ms | panel list 1 to 2 items |
+| `ui_checkpoint_restore_preview` | 603 ms | 4 | 1 | 316 ms | preview ok (13,501 files) |
+| `ui_checkpoint_restore` | 20,186 ms | 296 | **0** | 87 ms | 13,501 restored, backup `c9d4a56` |
+| Duplicate create during the cold run | refused in 4 ms | 2 | 0 | 80 ms | `a checkpoint operation is already running` |
+| `ui_checkpoint_list` during the cold run | refused | 3 | 0 | 84 ms | same busy error (fails fast, no freeze) |
+| `ui_task_start` during the cold run | refused in 4 ms | 2 | 0 | 84 ms | `a checkpoint operation is running — wait for it to finish before starting a task` |
+| Create while a task is active | refused in 4 ms | 3 | 0 | 63 ms | existing refusal preserved |
+
+**UI state.** Clicking `+ Snapshot now` again during the cold run produced a `toast toast-error` reading "a checkpoint operation is already running" and started no second snapshot; the panel list refreshed to 1 item on completion and 2 after the warm run. **Restore integrity.** All three tracked fixture hashes match their pre-dirty bytes, `huge.txt` is still 67,108,864 bytes, the snapshot repo holds 3 commits (baseline, warm, pre-restore backup) and `git fsck` is clean: no duplicate snapshot and no repository corruption.
+
+**Cleanup.** Acceptance app stopped (0 `neelima` processes), acceptance `settings.json` restored from backup with a matching sha256, disposable workspace/profile deleted, and the shipping `com.neelima.app` settings byte-identical afterwards (same mtime `2026-11-09T14:31:54Z`, same sha256). The shipping app was never launched.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, 0 staged, existing modifications and `.tmp/` evidence preserved; no staging, commit, push, reset, clean, stash or branch switch.
+
+**Remaining limitations.** `ui_checkpoint_restore_preview` is still synchronous (out of scope) and dropped one 250 ms ping during its 603 ms run: the pre-existing P3 item, not addressed here. A cold checkpoint still takes about two minutes; the freeze is gone, the Git cost is not. Exclusions are untouched (separate checkpoint). Restore was driven through the command layer, so the sidebar's `window.confirm` dialog itself was not re-exercised (unchanged code, same command). No task was started during a real snapshot by clicking; the refusal was measured at the same command boundary the UI uses. macOS/Linux untested; 3Q-3b-3 not started.
+
+### 2026-11-11 — Checkpoint A follow-up: task-start / checkpoint reservation audit
+
+**Question.** Could a checkpoint begin in the interval between `ui_task_start`'s no-checkpoint check and its publishing of the task, or the other way round?
+
+**Answer: no, in both directions — no production correction was required.** The reservation binding `let _checkpoint_reservation = ...` is a named local in `ui_task_start`, so it survives to the end of the function: it is held across the agent check, the context/skill/provider work, `*active_guard = Some(shared.clone())` and `tauri::async_runtime::spawn(...)`, and is released only after the task is visible to the checkpoint side. Exchange is therefore hand-off, never gap: while the lease lives a checkpoint is refused as `a checkpoint operation is already running`; once it drops, the checkpoint side reads the published task through the same probe and refuses with `cannot create a manual checkpoint while a task is active`. In the other direction the checkpoint lease is owned by the blocking worker for its whole lifetime, so `gate.begin_task_start()` fails immediately instead of queueing.
+
+**Ordering documented in code.** `CheckpointGate::begin_task_start()` is now the single entry point for the task-start reservation (it just carries the refusal message), and `checkpoints::task_conflict_message(&agent.0, msg)` is the single task-active probe used by `ui_checkpoint_create`, `ui_checkpoint_restore` and `ui_checkpoint_restore_preview`. Lock order is unchanged and one-directional: gate → `ActiveAgent`; the gate mutex is held for a few instructions inside `begin`, and a lease never holds the mutex, so a refused attempt cannot construct a wait cycle with a task start in progress.
+
+**New tests (3, channel-driven, no sleeps).** `a_task_start_reservation_blocks_checkpoints_until_the_task_is_published` runs the command's exact order in a thread (reserve → signal → publish → release) and asserts the checkpoint attempt is `CHECKPOINT_BUSY` mid-transition and `TASK_MSG` afterwards, so the gap never becomes permission. `a_running_checkpoint_blocks_task_start_until_the_work_finishes` holds a real worker lease and asserts `TASK_START_BLOCKED`, that nothing is published, that the refused attempt did not disturb the worker's reservation, and that the gate frees when the work ends. `a_failed_task_start_releases_its_reservation` covers early return and drop. The source assertion also now requires `begin_task_start()`, a named `_checkpoint_reservation` binding, no early `drop(...)`, the task published after the reservation, and exactly three uses of the shared probe.
+
+**Verification.** Rust **379/379** (314 lib including the 14 checkpoint tests, plus 65 integration/doc), UI **297/297**, `tsc --noEmit` + Vite production build clean, Tauri debug build clean, `checkpoints.rs` rustfmt-clean (remaining `cargo fmt --check` output is the same pre-existing debt).
+
+**Native re-check** (isolated `com.neelima.cp10acceptance`, 6,000-file disposable workspace, 60 ms pings): cold create 25,922 ms with **0/353 hung pings**; `ui_task_start` during it refused with `a checkpoint operation is running — wait for it to finish before starting a task` and no task started; the same call then succeeded once the checkpoint ended; `ui_checkpoint_create` during the active task refused with `cannot create a manual checkpoint while a task is active`; after Stop and agent clearing, create succeeded (nothing sticky). 0/399 hung pings overall.
+
+**Cleanup.** Acceptance app stopped, acceptance settings restored (sha256 verified), smoke fixture/profile deleted, shipping `com.neelima.app` settings byte-identical and never launched, debug binary rebuilt with the shipping config.
+
+### 2026-11-11 — Checkpoint A correction: `ui_task_continue` was missing the reservation
+
+**Defect.** The reservation audit covered `ui_task_start`, but the crate has a **second** command that publishes an active task: `ui_task_continue`. It performed the same no-task check and the same `*active_guard = Some(...)` without taking `CheckpointGate`. Before Checkpoint A that was harmless, because checkpoint Git work also ran on the window thread and the two could not interleave; moving the Git work to a worker is what made the interleaving reachable. Net effect: a Continue click during a running snapshot or restore could start a task against the same workspace.
+
+**Fix (one reservation, no other change).** `ui_task_continue` now takes `gate: State<'_, Arc<CheckpointGate>>` and calls `gate.begin_task_start()?` immediately after request-ID validation, holding the lease to the end of the body exactly as `ui_task_start` does. The command name, argument names, return value and frontend caller are unchanged (Tauri injects `State` parameters); no checkpoint, lifecycle or provider semantics changed.
+
+**Guard against a third site.** The structural test now enumerates task activation rather than trusting one function: it counts `*active_guard = Some(shared.clone())` and `crate::agent::run(input)` occurrences in `ui.rs` (both must be exactly 2), requires `begin_task_start()` in **both** `ui_task_start` and `ui_task_continue`, requires the named `_checkpoint_reservation` binding with no early `drop(...)` and no `let _ =`, and requires the task to be published after the reservation is taken.
+
+**Native re-check** (isolated `com.neelima.cp10acceptance`, disposable fixture, 60 ms pings, 0/36 hung): during a running checkpoint both activation commands were refused with `a checkpoint operation is running — wait for it to finish before starting a task`; with no checkpoint running the identical Continue call failed with its real reason (`task has no prompt to continue`), which proves the earlier refusal came from the gate and not from an unrelated pre-check. Task start succeeded after the checkpoint; create was refused while the task was active; after Stop and the agent slot clearing, create succeeded.
+
+**Verification.** Rust **379/379** (314 lib including the 14 checkpoint tests, plus 65 integration/doc), UI 297/297 (frontend untouched), `tsc --noEmit` + Vite production build clean, Tauri debug build clean, `checkpoints.rs` rustfmt-clean.
+
+**Cleanup.** Acceptance app stopped (0 `neelima` processes), acceptance settings restored from backup, shipping `com.neelima.app` settings byte-identical and never launched, debug binary rebuilt with the shipping config. The smoke run snapshotted an empty leftover 3Q-2a temp fixture (outside the repo); the `.neelima` directory it created there was removed, leaving the fixture as found.
+
+### 2026-11-12 — Checkpoint B: Git checkpoint exclusions (policy first, then behaviour)
+
+**Problem.** A checkpoint captured everything Git had not been told to ignore, so a cold snapshot of a real project was dominated by `node_modules`, `target`, `.venv` and build output (the 107.8 s cold run measured in the audit). The freeze was Checkpoint A; the size and the *content* are this checkpoint.
+
+**Policy before code.** `docs/CHECKPOINT-EXCLUSIONS.md` is the authoritative statement, and the implementation follows it in order: (1) internal paths always excluded; (2) secret filenames excluded, templates kept; (3) the user's own `.gitignore`, `info/exclude` and global excludes are already in force because the snapshot repo uses the workspace as its work tree and are never reinterpreted; (4) generated directories are excluded **only when the manifest that produces them exists in the same directory** (`package.json` → `node_modules`, `.next`, `.nuxt`, `.svelte-kit`, `.turbo`, `.parcel-cache`, `.vite`; `Cargo.toml` → `target`; `pyproject.toml`/`setup.py`/`requirements.txt`/`Pipfile` → `.venv`, `venv`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `*.egg-info`; `__pycache__` at any depth); (5) `vendor`, `build`, `dist`, `out`, `bin`, `obj`, `coverage`, `docs`, `assets` are **never excluded by name** — they are routinely committed source; (6) `<workspace>/.checkpointignore` (Git-ignore syntax) adds excludes and can cancel a default with `!`, but a negation is consumed as a control signal and cannot un-exclude a secret; (7) nothing is silent: every snapshot records what it skipped; (8) restore only removes files tracked by the chosen snapshot's index, so excluded directories survive.
+
+**Implementation** (`src-tauri/src/checkpoints.rs`). `generated_defaults` walks manifests to depth 3 (root plus two levels, e.g. `packages/app`), skipping hidden/node_modules/target trees. `managed_excludes` merges those defaults with `.checkpointignore`, dropping a default a `!` pattern re-includes, and `write_managed_excludes` rewrites **only** the marked block in `<git-dir>/info/exclude`, preserving hand-added lines; the fixed secret/internal rules above it stay append-only for compatibility. `user_checkpoint_patterns` treats an unreadable `.checkpointignore` as a snapshot failure instead of silently capturing what the user asked to exclude. `uncaptured_entries` asks Git (`ls-files --others --ignored --exclude-standard --directory`), so the report includes user-ignored entries too, sorted, deduped and capped. The list is written into the commit body as `neelima-excluded:`, returned by `ui_checkpoint_create`, and re-read by `ui_checkpoint_restore_preview`, so both the create toast and the restore confirmation name what the snapshot does not contain. `tauri.ts` types the new field; `Sidebar` and `AutomationsPane` display it. Checkpoint contents, restore semantics, IDs, ordering and error text are otherwise unchanged.
+
+**One correction found by native acceptance.** The report cap was 12 entries. On the 70-entry fixture that produced `+4 more` and hid `target/`, `secrets.json`, `packages/app/node_modules/` and `pkg/__pycache__/` — the entries a user is most likely to care about — from both the toast and the restore confirmation. The cap is now 40 with the same `+N more` marker, and `the_exclusion_report_keeps_a_useful_prefix_and_counts_the_rest` pins both the marker and the "an ordinary project is reported in full" property.
+
+**Tests.** 25 checkpoint tests (11 added here): generated trees need their manifest, manifests are found two levels down, ambiguous directories are never excluded by name, secret files are skipped while templates are kept, `.checkpointignore` adds and cancels, it cannot un-exclude a secret, an unreadable one fails the snapshot, the managed block preserves hand-added lines and is stable across rewrites, the user's `.gitignore` applies at every depth, a snapshot reports its exclusions and the preview repeats them, restore preserves excluded directories, and the report cap behaves.
+
+**Verification.** Rust **390/390**; UI **297/297**; `tsc --noEmit` + Vite production build clean; Tauri debug build clean with both the acceptance and the shipping config; `checkpoints.rs` rustfmt-clean (the remaining `cargo fmt --check` output is the same pre-existing debt in untouched files).
+
+**Native acceptance** (isolated `com.neelima.cp10acceptance`, disposable 70-entry fixture outside the repo, 60 ms WM_NULL pings, **51/51 checks**, `.tmp/cp-b/`). A default snapshot captured **55 files**: `dist/`, `vendor/`, `build/`, `out/`, `coverage/`, `.env.example` and every manifest were kept; `node_modules/`, `target/`, `.venv/`, `.pytest_cache/`, `pkg/__pycache__/`, `packages/app/node_modules/`, `.env`, `id_rsa`, `secrets.json`, `credentials`, `certs/server.pem`, `deploy/deploy.key` were omitted and all sixteen skipped entries were reported. The restore preview repeated the identical list (`checkpoint_files` 55 = the tree's file count) and restore left the excluded directories on disk. `.checkpointignore` with `!node_modules` re-included only the root tree (the nested project stayed excluded), `large-fixtures/` was added, and `!.env` could **not** un-exclude the secret; the second snapshot captured 59 files including the re-included dependencies. The panel's `+ Snapshot now` toast read "Snapshot saved. Not captured: …" with the full list, and the restore confirmation carried "Not captured in this snapshot (generated or ignored): …". Window responsiveness: 153 pings, **3 non-responsive samples**, the 2 longest during the still-synchronous `ui_checkpoint_restore_preview` (626 ms, a known P3 item, unchanged here) and one isolated sample during restore; maximum ping gap 348 ms, no freeze, and create/restore (1.1–1.8 s each) hung 0 pings.
+
+**Cleanup.** Acceptance app stopped (0 `neelima` processes), acceptance settings restored from backup with a matching sha256, disposable workspace/profile deleted, and the shipping `com.neelima.app` settings byte-identical afterwards (mtime `2026-11-09T14:31:54Z`); the shipping app was never launched. Debug binary rebuilt with the shipping config.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, 0 staged, existing modifications and `.tmp/` evidence preserved; no staging, commit, push, reset, clean, stash or branch switch.
+
+**Limitations.** Manifests are searched to depth 3, and a generated-default pattern matches at every depth below its manifest, so a root `package.json` also excludes a non-package `tools/node_modules` — visible in the report rather than hidden. The report is capped at 40 entries. `ui_checkpoint_restore_preview` remains synchronous. macOS/Linux untested. 3Q-3b-3 not started.
+
+### 2026-11-12 — Checkpoint C: file preview offset scans
+
+**Defect (from the synchronous-command audit).** `ui_file_preview` read the file from byte zero on every page, one byte at a time, and then ran a second offset read at `offset + 300` only to decide `has_more`. On a 64 MB, ~1M-line file the audit measured **4,490 ms at offset 500,000** (13/16 native pings hung) and **12,357 ms at offset 1,000,000** (120/122 hung) — all on the Tauri window thread.
+
+**Fix.** New preview-only reader, `src-tauri/src/preview.rs`, used by `read_workspace_file_preview`; `tools::read_file` and its AI-facing output are untouched.
+
+- **Buffered scanning.** `BufRead::read_until` on a 64 KB `BufReader`, with `take(128 KB)` preserving the per-line cap, instead of one `read` per byte. Memory stays bounded by the line cap plus the 30 KB page.
+- **Offset-aware resume.** A small cursor cache (at most 8 files) records `(length, mtime, line, byte)` for where the last page of a file ended. A request at or after that line seeks there and reads only its own lines; a backwards jump or any metadata mismatch scans from the start, which is always correct. The cursor is a cache, never a source of truth.
+- **One pass for `has_more`.** A truncated line or the 30 KB cap marks the page incomplete; otherwise a single buffered `fill_buf` peek after the 300th line answers whether another line exists — the second offset read is gone.
+- **Contract preserved.** 300-line pages, 30 KB body cap with the same note text, the 128 KB per-line cut with `[line truncated at 131072 bytes]`, the lossy-decoding note, the binary NUL sniff (same message), `start_line`/`lines_read`/`size_bytes`, extension list, workspace confinement and the directory/missing-file errors are unchanged. Every existing preview and editor test passes without modification.
+
+**Tests.** Six new: a page is a line window with a true `has_more`; a later page resumes from the previous page's cursor position; a changed file invalidates the cursor; an offset past EOF returns an empty page; an oversized line is cut and marked; the cursor cache stays bounded.
+
+**Verification.** Rust **396/396**; UI **297/297**; `tsc --noEmit` + Vite production build clean (run by the Tauri build); Tauri debug build clean with both the acceptance and the shipping config; `preview.rs`, `ui.rs` and `lib.rs` rustfmt-clean.
+
+**Native acceptance** (isolated `com.neelima.cp10acceptance`, disposable 69,206,016-byte / 1,048,576-line workspace, 60 ms WM_NULL pings, **25/25 checks**, `.tmp/cp-c/`):
+
+| Call | Result | Before |
+| --- | --- | --- |
+| `huge.txt` offset 1,000,000, cold process | **103 ms**, 0/2 pings hung | 12,357 ms, 120/122 hung |
+| `huge.txt` offset 1,000,300 (next page) | **4 ms** | ~12,400 ms |
+| `huge.txt` offset 500,000 (backwards) | **44 ms** | 4,490 ms |
+| `huge.txt` offset 0 | **4 ms** | 18 ms |
+
+Each page was verified line-exactly against the fixture (first line `line 1000000`, last `line 1000299`, `lines_read` 300, `has_more` true, `start_line` offset+1), the backwards page matched offset 500,000, and `small.txt` proved the boundaries (page 0: 300 lines with `has_more`; page 300: 100 lines, `has_more` false, `start_line` 301). A missing file still fails with `Could not inspect file`. Ten pings in the measured window, **0 hung**, max gap 205 ms. No async conversion was needed: the slowest case is now under the 250 ms ping timeout, so the command stays synchronous.
+
+**Cleanup.** Acceptance app stopped (0 `neelima` processes), acceptance settings restored from backup with a matching sha256, disposable workspace/profile deleted, shipping `com.neelima.app` settings byte-identical and never launched; debug binary rebuilt with the shipping config.
+
+**Git.** Branch `fix/vite-security`, HEAD `06636e02`, 0 staged, existing modifications and `.tmp/` evidence preserved; no staging, commit, push, reset, clean, stash or branch switch.
+
+**Limitations.** A first jump far into a file with no cursor still scans the prefix once — now a buffered scan (103 ms for 66 MB in the debug build) rather than a per-byte walk. Cursor validity is length + modification time, not a content hash. The fast reader is preview-only; `tools::read_file` still scans from the start. `ui_checkpoint_restore_preview` and `ui_context_preview` remain synchronous P3 items pending release measurements. macOS/Linux untested. 3Q-3b-3 not started.
+
+
+---
+
+## 2026-11-12 — WebView2 creation failure (0x8007139F): diagnostic checkpoint
+
+**Scope:** inspection + controlled reproduction only. No source changes, no fix, no
+profile reset, no settings change outside the disposable acceptance environment.
+
+### Method
+Isolated acceptance build (com.neelima.cp10acceptance, debug, config
+.tmp/cp10-gui/tauri.acceptance.conf.json), disposable workspace, disposable provider
+profile IDs (wv2-*), a 450.3 MB copy of the authenticated ChatGPT profile, CDP command
+driver, and a 60 ms WM_NULL pinger. Shipping com.neelima.app profile never launched or
+modified; acceptance settings restored byte-for-byte (sha256 a7a20019…f925ce).
+
+### Findings
+
+1. **The exact HRESULT is reproducible, but only from the launch environment.**
+   With WEBVIEW2_USER_DATA_FOLDER set in the app process, every provider mount failed in
+   9–61 ms with:
+   add_child failed: … HRESULT(0x8007139F) "The group or resource is not in the correct
+   state to perform the requested operation."
+   66/66 attempts failed across demo, ChatGPT, generic and the copied authenticated
+   profile. No provider msedgewebview2 process started; profile folders stayed at 0 MB
+   (no EBWebView). The window remained responsive (0 hung pings), Close succeeded, and
+   recovery required relaunching without the variable.
+
+2. **Under the shipping launch configuration the failure did not reproduce.**
+   66/66 mounts succeeded: baseline, 12 no-delay remounts, 8 close-during-mount races,
+   9 replacement mounts without Close, 6 ChatGPT fast remounts, Clear+remount cycles,
+   18 concurrent mount calls, minimized and resized (900×560, maximized, restored)
+   windows, generic provider, and two mounts of the 450 MB authenticated profile.
+   A force-kill with a provider mounted left **no** orphaned provider processes and the
+   relaunched instance mounted the same profile in 369 ms.
+   Provider isolation is intact: the live browser process runs from
+   %APPDATA%\<id>\provider-profiles\<profile>\EBWebView and exits on Close.
+
+3. **Separate confirmed defect: Clear Session always fails while the profile is warm.**
+   8/8 failures with "could not clear provider session: Access is denied. (os error 5)"
+   or "…being used by another process. (os error 32)". The same call succeeds after ~3 s,
+   and also succeeds as a retry after failing once. Cause: clear_profile_session unmounts
+   and immediately remove_dir_all's the profile while the WebView2 browser process is
+   still shutting down and holds files in EBWebView.
+
+### Assessment
+The reported add_child failure is not a mount/close/replace/resize race in the current
+build. It is an environment-level conflict: with a process-wide WebView2 default
+user-data folder set, the provider's per-profile folder cannot be created. The user-side
+occurrence therefore most likely came from a launch environment that carried
+WEBVIEW2_USER_DATA_FOLDER (inherited shell/shortcut/script), not from provider lifecycle
+code. This is inference from the reproduction condition, not a capture of the failing
+process environment.
+
+### Proposed fixes (not implemented)
+- P1 (low risk): make Clear Session wait for WebView2 shutdown and retry the delete within
+  a bounded window (or delete on next start), off the window thread.
+- P2 (low risk): surface a specific, actionable error for 0x8007139F naming the profile
+  folder conflict and the relaunch remedy.
+- P3 (medium): detect WEBVIEW2_USER_DATA_FOLDER at startup and warn (or override it) so
+  provider mounts cannot fail invisibly.
+
+### Evidence
+.tmp/diag-wv2/: matrix-udf-set.jsonl, summary-udf-set.json, matrix.jsonl (normal config),
+summary.json, matrix-noudf.log, crash-relaunch.json, live-folder.json,
+window-state.json, clear-probe.json, cleanup.json, build logs, procs.ps1, profiles.ps1,
+envcheck.ps1.
+
+### Limits
+Windows only. The failing production process environment could not be captured. The
+450 MB profile was a copy, not the live profile. macOS/Linux untested.
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+no staging/commit/push/reset/clean/stash/branch switch. No source files changed.
+
+
+---
+
+## 2026-11-12 — Clear Session profile-deletion race: fixed
+
+**Checkpoint:** WebView2 Clear Session race (separate from the 0x8007139F diagnostic).
+
+### Root cause
+`Webview::close()` returns before the WebView2 browser process releases files under
+`EBWebView`. `clear_profile_session` then ran `remove_dir_all` immediately against a
+still-open directory: 8/8 failures with os error 5 (access denied) or 32 (file in use);
+the same delete succeeded after ~3 s, and a retry worked.
+
+### Fix
+- `WebviewState.clearing: Mutex<Option<String>>` is the deletion slot. Lock order stays
+  lifecycle -> clearing -> task_active (same direction as every other lifecycle path).
+- `clear_profile_session` is now `async`: it claims the slot and unmounts under
+  `lifecycle`, then deletes on `tokio::task::spawn_blocking` while holding no lock.
+  It releases the slot under `lifecycle` on every outcome, including a worker panic.
+- Deletion retries only lock/release errors (PermissionDenied, os 5/16/32/145) with
+  100 ms doubling to 750 ms, 12 attempts / 6 s. Any other error surfaces immediately.
+  Success is reported only when the directory is gone; a timeout returns an actionable
+  error that names the profile and states the remaining data was left in place.
+- `mount` refuses with "provider session data for '<id>' is being cleared" while the slot
+  is held, so no provider can be created against a half-deleted profile.
+- `ui_provider_clear_session` awaits the async helper; the existing structural tests
+  that keep lifecycle-taking commands off the window thread still pass.
+
+### Tests
+7 new Rust tests: transient vs permanent classification, retry-to-success, bounded
+failure message + attempt cap, permanent error not retried, already-missing profile,
+shared clearing-slot refusal across threads, and a real Windows `FileShare::None`
+sharing violation that preserves data then deletes after release (plus a repeated clear).
+
+Results: Rust **403/403**; UI **297/297**; `tsc --noEmit` clean; Vite production build
+clean; Tauri debug build clean; `rustfmt` clean for webprov.rs and ui.rs (pre-existing
+formatting debt in tests/agent_loop_e2e.rs untouched).
+
+### Native acceptance (com.neelima.cp10acceptance, disposable profile cf-demo)
+- 10/10 immediate clears with the provider browser process live: ok in **253–528 ms**,
+  profile directory gone, provider unmounted, clean remount after every cycle.
+- Deliberately locked profile file: bounded failure at **11 attempts / 6.07 s**, error
+  preserved the remaining data.
+- Mount during that clear: refused with the clearing message; releasing the lock let the
+  same pending clear finish (ok) and the directory was gone.
+- Post-lock mount/close recovery: ok.
+- Native responsiveness: **0 hung pings of 2,447**, max gap 169 ms; process responding.
+- Cleanup: acceptance settings restored byte-for-byte (sha256 a7a20019…f925ce), profile
+  and workspace deleted, 0 Neelima processes, shipping profile never used.
+- Debug binary rebuilt with the shipping config afterwards.
+
+### Limits
+Windows only; macOS clear remains unsupported by design. Retry classes are OS-code based.
+An in-flight clear cannot be cancelled, and a foreign lock can make the command take the
+full 6 s before failing. No 0x8007139F creation-architecture change was made.
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+no commit/push/reset/clean/stash/branch switch. Source edits: src-tauri/src/webprov.rs
+and one await in src-tauri/src/ui.rs.
+
+
+
+---
+
+## 2026-11-13 — Clear Session: partial-deletion safety (follow-up)
+
+**Checkpoint:** Clear Session — partial deletion safety. No other checkpoint touched.
+
+### Why this follow-up existed
+
+The accepted Clear Session fix released its clearing slot on every outcome. `remove_dir_all`
+deletes files until it meets a locked one, so a failed clear can leave a *partially* wiped
+profile while the next mount is allowed to open it. The previous log line "remaining profile
+data was left in place" was therefore not something the implementation could promise.
+
+### Correction
+
+- `WebviewState.clearing` is now `Mutex<ProfileClear>` with `active: Option<String>` (a
+  wipe is running) and `incomplete: BTreeSet<String>` (a wipe failed and may have deleted
+  files). Lock order is unchanged: lifecycle -> clearing -> task_active.
+- `mount` refuses only the affected profile: "being cleared" while active, "only partially
+  cleared and is blocked: run Clear session again" once incomplete. Other providers mount
+  normally, including during another profile's clear.
+- A `<profile>.clear-pending` marker sits beside the profile (not inside it, so the wipe
+  cannot delete it). The worker writes it before deleting and it is removed only after the
+  directory is confirmed absent. A crash or restart therefore cannot reopen a half-wiped
+  profile: the fresh process reads the marker and refuses the mount.
+- `settle_clear` is the single outcome resolver, called with `lifecycle` held. The
+  filesystem decides: success only when the target is confirmed absent (ok, or NotFound);
+  otherwise the profile is marked incomplete and the error says it may be partially deleted
+  and stays blocked. A worker panic is reported as an error, never as success, and an
+  already-absent directory still releases the block instead of leaving stale state.
+- A retry is the recovery path: it re-claims the slot, deletes, and clears both the verdict
+  and the marker once the directory is gone.
+- Retry message no longer claims the data is intact; it reports the real attempt count.
+
+### Defect found by the native harness during this checkpoint
+
+The first build never released `active` in `settle_clear`, so after the first successful
+clear the profile stayed "being cleared" forever and every later mount/clear was refused.
+The unit tests missed it because they never pre-set `active`. Fixed in `settle_clear`
+(released in every outcome) and the tests now assert the release explicitly.
+
+### Why 11 attempts and not 12
+
+12 is a hard cap; the 6 s deadline is checked after each failed attempt. Sleeps are
+100+200+400+750x7 = 5.95 s, so attempt 11 starts at ~5.95 s, its own delete cost pushes the
+elapsed time past 6.0 s, and the loop stops at 11 (observed 11 / 6.0 s, 6.07 s in the
+diagnostic). A test now pins both bounds: 12 attempts with a long deadline, 1 attempt with
+an expired budget.
+
+### Tests
+
+`webprov` now covers: partial deletion blocks the profile until a confirmed clear; an
+unrelated provider is unaffected (both while active and while incomplete); a worker failure
+with the directory gone does not leave a stale block; a "successful" clear that left the
+directory is refused; a confirmed clear removes the marker and releases the profile; a marker
+from an interrupted wipe blocks a mount; shared state is visible across threads; attempt cap
+and deadline bounds.
+
+Results: Rust **410/410** (345 lib + 65 integration/e2e); UI **297/297**; `tsc --noEmit` and
+Vite production build clean; Tauri debug build clean; `rustfmt --check` clean for
+webprov.rs and ui.rs. One `agent_loop_e2e` run failed once during a full-suite pass and
+passed on isolated rerun and on the next full run; not reproduced and unrelated to this
+change (no source change between those runs).
+
+### Native acceptance (com.neelima.cp10acceptance, disposable profiles cf-demo / cf-demo2)
+
+- 10/10 mount -> immediate Clear Session cycles with the provider browser live: clear ok in
+  **285–1,664 ms**, directory gone, provider unmounted, clean remount each time.
+- Deliberately locked file: bounded failure at **11 attempts / 6.0 s**; real partial
+  deletion (**179 files before, 12 after**); marker present; provider refused with
+  "only partially cleared and is blocked"; **cf-demo2 mounted normally**.
+- Retry while a lock still held: cf-demo refused as "being cleared", cf-demo2 still mounted;
+  after releasing the lock the pending clear finished ok, directory and marker gone.
+- Recovery: cf-demo mounted and closed normally afterwards.
+- Restart proof: after the failed clear the app was killed (0 Neelima processes, marker
+  survived); a **fresh process refused the mount**, spawned **0 provider browser
+  processes**, then cleared the leftover in **17 ms** once the lock was released and
+  remounted successfully.
+- Native responsiveness: **0 hung pings of 2,151**, max gap 158 ms, process responding.
+- Cleanup: acceptance settings restored byte-for-byte (sha256 086cb775…60f0b), both
+  disposable profiles and the marker removed, workspace removed, 0 Neelima processes,
+  shipping profile never launched or modified. Debug binary rebuilt with the shipping
+  config afterwards (identifier com.neelima.app; 0 occurrences of the acceptance id).
+
+### Limits
+
+Windows native evidence only; macOS session clearing remains unsupported by design. The
+incomplete verdict is per-process memory; the marker is what carries it across a restart. If
+the marker itself cannot be removed after a confirmed clear the command errors and a retry
+finishes the cleanup. A clear still cannot be cancelled, and a foreign lock costs the full
+6 s. No change was made to WebView2 creation, authentication, model selection or the
+unresolved 0x8007139F production cause.
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+0 staged, 28 pre-existing modified files, no commit/push/reset/clean/stash/branch switch.
+This checkpoint's source change is src-tauri/src/webprov.rs only.
+
+
+---
+
+## 2026-11-13 — WebView2 production diagnostics: scope document (design only)
+
+**Checkpoint:** diagnostics for 0x8007139F and other provider-WebView creation
+failures. Specification only — no source change.
+
+### What the inspection established
+
+- There is no logging framework in this project (no log/tracing/tauri-plugin-log crate)
+  and webprov.rs logs **nothing**: every creation failure exits as a returned string.
+- Two bespoke sinks exist, both flat files in app_data_dir():
+  app_log (neelima.log + .1, 1 MiB, "<unix_ms> [area] message", global
+  OnceLock<Mutex<File>>, rotation **only at startup**) and BridgeHub
+  (provider-bridge.log, 200-line ring, path and write error surfaced through
+  ui_provider_diagnose). No logs/ subdirectory exists; logs sit beside settings.json
+  under %APPDATA%/com.neelima.app.
+- app_log::init(&data_dir)? propagates with the question-mark operator, so a log-dir
+  failure currently aborts startup — unacceptable for a sink added to explain
+  startup-adjacent failures.
+- webprov::mount has nine exits (four refusals, missing window, bad URL, profile
+  create failure, add_child, success); only the add_child one reaches the user, and
+  only as a transient toast.
+- ProviderPane already has a provider-diagnostic card (Test connection, READY check)
+  that the failure state can reuse; there is no command to reveal or copy a log.
+
+### Deliverable
+
+docs/WEBVIEW2-DIAGNOSTICS-SCOPE.md — event schema (JSONL, correlation id, full
+context snapshot repeated on the result so a mid-attempt rotation cannot lose the
+diagnosis), field-by-field sensitivity classes with a single sanitisation choke point,
+storage/rotation recommendation (dedicated webview-create.log, 2 x 1 MiB, startup
+rotation plus an in-session brake), the nine failure branches and the record each must
+emit, a hypothesis-to-evidence discrimination matrix, the failure card with retry /
+copy / reveal, a deterministic test plan including the proven WEBVIEW2_USER_DATA_FOLDER
+lever for the "no process starts" case, the file list, and eight open questions.
+
+Recommendation recorded: the pre-attempt record is written at the top of mount, before
+the first refusal, so a failure that would prevent evidence from being written cannot
+also prevent the attempt from being recorded.
+
+### Verification
+
+Documentation inspection only: no build, test or native run was performed, because no
+code changed. Claims in the document are traced to source (app_log.rs, bridge.rs,
+webprov.rs, ui.rs, Cargo.toml, tauri.conf.json).
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+0 staged, 28 pre-existing modified files, 1 new untracked document, no
+commit/push/reset/clean/stash/branch switch.
+
+## Verde UI — native visual acceptance (captures only)
+
+### Scope
+
+The Verde emerald/porcelain styling pass was reported complete but had never been
+seen rendered. This checkpoint captured the real application and made no source
+changes.
+
+### Method
+
+Isolated acceptance build (`tauri build --debug --no-bundle --config
+.tmp/cp10-gui/tauri.acceptance.conf.json`, identifier com.neelima.cp10acceptance),
+disposable `%TEMP%` workspace ("nimbus" fixture) and WebView2 profile, CDP on
+port 9371. Window captured per handle with PrintWindow + PW_RENDERFULLCONTENT, so
+the images do not depend on z-order and no shipping window was brought forward.
+
+Twenty-eight captures: 7 states (home, conversation, conversation-code, workspace,
+approval, settings, provider) x {light, dark} x {1279x800, 900x560} CSS, at
+devicePixelRatio 1.2587 (Windows 125%).
+
+The approval card was produced by a real `tool.propose` sent over the app's own
+native-host named pipe, not by synthetic DOM.
+
+### Results
+
+- All three bundled faces load from `/fonts/*.woff2` (same-origin, 102 876 B) and
+  `document.fonts.check` is true for Space Grotesk, Inter and JetBrains Mono.
+- No horizontal overflow in any state; one intentional path ellipsis.
+- Light and dark chrome are consistent; semantic colours survive (amber PARTIAL,
+  red UNVERIFIED, green VERIFIED/Completed).
+
+### Defects found
+
+1. Dark theme stops at the editor and terminal: both child surfaces stay white
+   inside a dark window (workspace states).
+2. Primary buttons are white on #0ea968 — 3.05:1 (light) and 2.36:1 (dark), below
+   WCAG AA for normal text, on every primary action.
+3. Composer is 237 px tall — 42 % of a 900x560 viewport — cutting the welcome cards
+   above it.
+4. Light-theme rail active label 3.88:1 and small mono tool meta 3.17:1 also miss AA.
+5. Low: settings toast overlaps the footer at 900x560; copy chips are always
+   visible; Appearance tab is largely empty at 1280x800.
+
+### Feature status
+
+Implemented: emerald identity, three type roles, rail, chat thread with tool and
+verdict cards, composer, approval card, restyled settings/provider surfaces.
+Absent: the specification's live-preview region (Preview/Code toggle, Publish),
+a chat/preview splitter, and an in-tab model selector
+(`modelPickerInComposer: false`).
+
+### Anomaly recorded, not diagnosed
+
+Approve was clicked on a live bridge request (`approved: true`) but the pipe
+client got `read EPIPE` and no file was written. Four concurrent pending requests
+and one shared result file mean the harness and the native-host response path
+cannot be separated from this capture; approval behaviour itself was accepted in
+the Clear Session checkpoints.
+
+### Evidence
+
+.tmp/verde-visual/REPORT.md, shots/*.png (28), captures.json, drive.log,
+acceptance-build.log, manifest.json, harness scripts.
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f.
+No source change in this checkpoint; no commit/push/reset/clean/stash/branch switch.
+
+---
+
+## Verde visual polish (2026-11-15)
+
+Scope: the defects from the previous native visual acceptance — terminal
+appearance and integration, dark-theme surfaces, primary-action contrast,
+composer density at 560 px, toast/dialog overlap, plus the isolated approval
+EPIPE investigation. Design language unchanged; CodeMirror and xterm kept.
+
+### Correction to the previous finding
+
+The "white editor in dark theme" was the **terminal canvas only**. CodeMirror
+was already themed (`#1c2420` content, `#161d19` gutters). Cause: xterm's
+`theme` was built once at session construction and never re-applied, so a
+session created in Light kept `#fcfdfc` after switching to Dark. The drawer
+chrome was separately hardcoded to `#101413` / `#161a19`, which is what made it
+read as a console pasted into the window in both themes.
+
+### Implementation
+
+- `ui/src/terminalTheme.ts` (new): semantic tokens → full xterm palette, curated
+  16-slot ANSI ramp per scheme, ramp chosen by resolved background luminance for
+  user themes, WCAG helpers and diagnostics. Pure and unit-tested.
+- `TerminalPanel`: palette from live CSS tokens, re-applied via `MutationObserver`
+  on `data-theme` / `data-theme-variant` / inline `style`; JetBrains Mono
+  12.5 px / 1.32. PTY ownership, lazy loading, focus and resize logic untouched.
+- `verde.css`: `--v-accent-fill` / `-fill-hover` for filled actions with
+  `--v-accent-ink`, `--v-accent-deep` re-pointed to the readable emerald text
+  tone; 16 `--v-term-*` tokens for light, dark, pure-dark and custom; terminal
+  dock/header/status/scrollbar styling; hover-only message actions; toast
+  anchoring; content-sized settings dialog; compact composer under 700 px;
+  light `--v-faint` and dark `--v-faint` raised to clear 4.5:1.
+
+### Measured result (isolated acceptance build, 1279×800 and 900×560)
+
+- Terminal canvas after a live Light→Dark switch: `rgb(22,29,25)` = `--v-term-bg`
+  (was `#fcfdfc`); header `rgb(28,36,32)`; rows JetBrains Mono 12.5 px.
+- ANSI output typed into the real shell renders from `--v-term-bright-red` /
+  `--v-term-bright-green`; every observed glyph colour maps to a `--v-term-*`
+  slot or the cursor token.
+- Real interaction verified: typed commands echoed and rendered, scrollback
+  4211–6238 px with Shift+PageUp and wheel movement, refit to 1140 px / 765 px
+  line width across the two viewports.
+- Contrast: filled actions 4.74:1 light / 8.10:1 dark (was 3.05 / 2.36); active
+  rail label 5.43 / 7.92 (was 3.88); tool meta 5.12 / 5.45 (was 3.17);
+  tool status 4.83 / 5.04.
+- Composer at 900×560: 237 px → 150 px (42 % → 27 %) with attach, input,
+  provider, mode, skills and context retained.
+- Settings dialog: 760 px fixed → 551 px at 1280×800 and 414 px at 900×560.
+- Toasts: 0 px² overlap with the action row, the dialog and the composer/send
+  button across all four combos.
+- 123/123 scripted assertions; 24 captures; no horizontal overflow.
+
+### Approval EPIPE — reproduced, explained, not fixed
+
+One request at a time, one result file per case: Approve writes the file and
+clears the card, Reject writes nothing, and in both cases the native-host client
+receives **0 frames** and `read EPIPE` 2–4 ms after the decision. Same pattern in
+all four sweep combos, with every approved file written.
+
+`native_host.rs` writes the framed reply with `WriteFile` (result discarded) and
+immediately calls `DisconnectNamedPipe`, which discards unread buffered data;
+`FlushFileBuffers` is never called. The comment above the write shows the code
+was built for a `CallNamedPipeW` client, which reads inside the same call and
+usually wins the race. Proposed fix for review: check the write result, call
+`FlushFileBuffers` before disconnecting (or hold the handle until the client
+closes), and add a byte-stream native test. No approval code was changed.
+
+### Tests
+
+UI 306/306 (297 prior + 9 new terminal-palette tests), Rust 410/410, `tsc` and
+Vite build exit 0, `tauri build --debug --no-bundle` exit 0.
+
+### Evidence
+
+.tmp/verde-polish/REPORT.md, captures.json, checks.json, approval-isolated.json,
+approval-*.json, isolated-*.json, rust-tests.log, acceptance-build.log,
+drive.js, analyze.js, shots/ (24 + inspection copies).
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+0 staged. Files changed by this checkpoint: ui/src/verde.css (untracked Verde
+layer), ui/src/terminalTheme.ts (new), ui/src/components/TerminalPanel.tsx,
+ui/tests/terminalTheme.test.js (new), package.json. No commit/push/reset/clean/
+stash/branch switch; the disposable workspace and WebView2 profile were removed
+and the acceptance settings file was restored to its pre-run hash.
+
+## Chat capsule, capsule-first homepage and notifications
+
+The composer is one capsule now. Head row: project selector (workspace name,
+path in the tooltip) and compact chips for Task skills and Project context, both
+real popovers instead of inline details — an empty disclosure can no longer take
+composer height. Field: borderless, one row at rest, eight rows before it
+scrolls. Toolbar: attach, editor context, permission, Ideas, one provider chip,
+send — replaced in place by Stop while a task runs. Every prior control and
+callback survived; the three welcome cards' prompts moved into Ideas → Start
+here rather than being deleted with the cards.
+
+The homepage is a heading and the capsule. The path is a tooltip, not a line of
+text. Toasts lost the left stripe: neutral surface, full hairline, small
+semantic disc.
+
+Acceptance (isolated build, disposable workspace/profile): 23 native captures
+across light/dark/pure-dark at 1280x800 and 900x560; no horizontal overflow;
+one provider label; borderless field; 0px2 toast overlap with controls; Enter
+sends and Stop cancels a real task; 16 lines cap at 177px and scroll.
+
+A real UI defect was caught by the acceptance driver: `open={undefined}`
+caused Preact to open the skills details, so a metadata panel rendered over the
+home screen and appeared to move between captures. Fixed and now guarded by the
+driver's toggle log.
+
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+0 staged. Files changed: ui/src/App.tsx, ui/src/components/Composer.tsx,
+ui/src/components/ContextPicker.tsx, ui/src/verde.css (untracked Verde layer,
+appended). No commit/push/reset/clean/stash/branch switch; disposable workspace
+and WebView2 profile removed, acceptance settings restored to the pre-run
+snapshot hash 7d3933d3 (the manifest records 4fe5aafc, the file as setup wrote
+it before the app normalises it on first start).
+
+## Capsule final acceptance — verification
+
+Checked the shipped capsule against the acceptance list with a second isolated
+run rather than re-asserting the first one. What that run could not do before is
+now covered: a real attachment through the real file input, toast auto-dismiss
+timing, prefers-reduced-motion, multi-toast stacking, and Pure Dark/Custom theme
+notifications, plus the capsule with an attachment at 900x560.
+
+Attachments behave: one row inside the capsule (not a second card), inside the
+surface at both viewports, no overflow, Send enabled by the attachment alone,
+Remove clears and re-disables, and the extracted text reaches the transcript.
+Stacking is clean at both viewports without a dialog (3 and 2 visible, 8px gaps,
+zero control overlap). Reduced motion works app-wide, including the capsule.
+
+Two honest gaps: with a dialog open at 560px height only the newest notification
+is visible (73px of space, 86px needed for two), and the notification model has no
+separate success level, so info carries the emerald check. Neither was patched
+here — the first needs a queue or a compact variant, the second is notification
+logic.
+
+Closed the coverage hole that mattered: nothing tested the attachment row's place
+inside the capsule, which is precisely what the reskin moved. Three jsdom tests
+now do, driven through the real hidden input.
+
+**Checks:** UI 309/309, tsc 0, Vite 0, tauri debug build 0; 13 native captures.
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+0 staged. This checkpoint: new ui/tests/capsule-attachments-jsdom.test.js +
+package.json test:ui path. No commit/push/reset/clean/stash/branch switch;
+disposable workspace and profile removed, acceptance settings restored.
+
+## Notification levels and dialog-time stacking
+
+Two fixes, nothing else touched. Notifications gained a genuine `success` level:
+emerald check for an action that completed, a neutral info disc for a state note,
+amber for a refusal, red for a failure. The mapping is pure and tested, and an
+unknown level falls back to info so a bug cannot paint a confirmation. Twenty
+call sites were audited from info to success; the eight remaining info toasts are
+guidance or state notes.
+
+The dialog-time stack no longer drops the older message. In a short window with a
+dialog open, toasts go compact — one line, smaller disc, 6px gap — so two fit in
+the 73px below the dialog with zero overlap on the dialog, its buttons or the
+capsule. A third still yields to control clearance, and the normal window keeps
+the full-size stacked design.
+
+Verified natively with real paths: Settings save (success), file preview share
+(info), second Enter on a running task (warn), plus the error level through the
+event handler, and dark-theme separation between success and info.
+
+**Checks:** UI 312/312, tsc 0, Vite 0, tauri debug build 0; 8 native captures.
+**Git:** branch fix/vite-security, HEAD 06636e02f4515ca96c584b2fc56298e22122990f,
+0 staged. No commit/push/reset/clean/stash/branch switch; disposable workspace and
+profile removed, acceptance settings restored.
+# 3Q-3b-3 Checkpoint Report — Diff, Preview and Execution History Presentation
+
+## Summary
+
+This checkpoint implements the presentation layer for three review surfaces: the diff/change-review dialog, the file preview pane, and the execution-history panel. All three reuse existing backend contracts (transcript-ledger, paged preview, approval gate) and add Verde typography, semantic status colours, and proper containment.
+
+## Files Changed
+
+### Core Implementation
+- `ui/src/components/DiffModal.tsx` — rewritten with read-only merge view, persistent footer, side labels, line counts, consequence text, and Escape-to-close.
+- `ui/src/components/ExecutionHistory.tsx` — rows are now `<details>` disclosures leading with verb+target, status chip with glyph, and `BoundedPre` for arguments/output.
+- `ui/src/components/FileTree.tsx` — preview pane redesigned with line numbers (via `data-n` pseudo-element), paged footer showing line range, empty/error/loading states, and badges for read-only/dirty-draft.
+- `ui/src/diffSummary.ts` — new pure module for diff metadata (mode, title, chip label, consequence sentence, line counts, delta).
+
+### Styling
+- `ui/src/verde.css` — added 3Q-3b-3 section (~260 lines) covering diff modal, file preview, and execution history with Verde tokens.
+- `ui/src/styles.css` — minor adjustments for execution history disclosure rows.
+
+### Tests
+- `ui/tests/executionHistory-jsdom.test.js` — added two tests: disclosure row structure and bounded output with explicit reveal.
+
+## Key Improvements
+
+### Diff Modal
+- **Read-only merge view** — `EditorView.editable.of(false)` prevents accidental edits that would not be applied.
+- **Persistent footer** — always shows consequence text and actions (Close / Apply change).
+- **Side labels** — "Original" / "Proposed" with line counts and delta (e.g., "+3 lines").
+- **Mode chip** — "Writes on apply" (emerald) vs "Read-only" (neutral).
+- **Failure state** — shows "The recorded change could not be loaded" instead of empty frame.
+- **Keyboard accessibility** — Escape closes, dialog auto-focuses.
+
+### File Preview
+- **Line numbers** — painted via `::before` from `data-n`, never selectable.
+- **Paged footer** — shows "Lines 1–200 · more below · up to 200 lines per page · content capped at 30 KB" with Previous/Next buttons.
+- **Empty state** — "This file is empty (0 bytes)."
+- **Loading state** — animated progress bar.
+- **Error state** — alert icon + message, semantic red tint.
+- **Badges** — "Read-only preview" + "unsaved draft open in a tab" warning.
+
+### Execution History
+- **Disclosure rows** — `<details>`/`<summary>`; collapsed by default.
+- **Intent-first header** — verb + target (e.g., "Run command `npm test`") via `summarizeToolCall`.
+- **Status chip with glyph** — check/close/alert/clock + label; not colour-only.
+- **Bounded arguments/output** — `BoundedPre` with 1200/4000 char limits, explicit "Show all N characters" reveal.
+- **Summary chips** — total, succeeded (emerald), failed (red), timed out/cancelled/rejected/refused (amber).
+- **Meta details** — task, workspace, action_id, started timestamp in expandable section.
+
+## Test Results
+
+```
+UI tests:           314 pass
+TypeScript:         clean
+Vite build:         success
+Tauri build (dev):  success
+Rust tests:         all pass
+```
+
+## Acceptance Criteria Met
+
+| Requirement | Status |
+|-------------|--------|
+| Diff: original/proposed clearly labeled | ✅ Side labels + line counts |
+| Diff: added/removed/unchanged distinguishable | ✅ CodeMirror merge view gutter |
+| Diff: long lines readable, no horizontal overflow | ✅ `overflow: auto` on `.diff-host` |
+| Diff: approval/rejection actions clear | ✅ Persistent footer with consequence text |
+| Diff: consequences shown before approval | ✅ "Nothing is written until you apply" |
+| Diff: mandatory `expectedOriginal` baseline preserved | ✅ Unchanged — backend contract intact |
+| Preview: filename/path context | ✅ `fp-title` with name + full path tooltip |
+| Preview: line numbers, code formatting | ✅ `pv-line` with `data-n` pseudo gutter |
+| Preview: truncation clearly indicated | ✅ Footer shows line range + "more below" |
+| Preview: preview vs editable distinction | ✅ "Read-only preview" badge |
+| Preview: empty/loading/error states | ✅ All three implemented |
+| History: action/tool name, target, task | ✅ Intent-first header + meta section |
+| History: pending/approved/rejected/running/succeeded/failed | ✅ Six status chips with distinct glyphs |
+| History: exit codes only when observed | ✅ `formatExitCode` returns "" for null |
+| History: arguments/output expandable | ✅ `BoundedPre` with explicit reveal |
+| History: ledger/transcript attribution preserved | ✅ `collectExecutions` unchanged |
+| Visual consistency: Verde tokens, type roles | ✅ All new CSS uses `--v-*` variables |
+| Light/Dark/Pure Dark/Custom themes | ✅ Token-based, no hardcoded colours |
+| Accessible contrast, keyboard, focus | ✅ Focus-visible outlines, ARIA labels |
+
+## Known Limitations
+
+1. **Execution output double-bounded** — `collectExecutions` truncates to last 4000 chars + notice (~4050 total), then `BoundedPre` bounds display to first 4000 of that. The "full" text available via reveal is the already-truncated ~4050, not the original. This is a deliberate memory-safety trade-off in the backend.
+
+2. **Diff modal merge view** — uses CodeMirror 6 merge view; very large diffs may have performance implications (mitigated by 88vh max-height and 44vh at short viewports).
+
+3. **Preview paging** — still uses the existing 30 KB / 200 lines per page backend contract; no infinite scroll.
+
+4. **No syntax highlighting in plain preview** — the preview pane shows plain text with line numbers; syntax highlighting is only in the editor tabs.
+
+## Git Status
+
+- Branch: `fix/vite-security` (HEAD at 3Q-3b-3 changes)
+- Modified: 6 core files + 1 test file
+- New: `ui/src/diffSummary.ts`, `ui/src/verde.css` (plus fonts and other Verde assets)
+- All tests pass, builds clean
+
+## Next Steps
+
+Checkpoint 3Q-3b-3 is complete. The next checkpoint should be:
+- **In-tab provider model selection** (provider-by-provider design contract first, then implementation)
+- Or **Navigation icon/placement customization** if prioritized.
+
+The capsule/homepage/toast redesign (previous checkpoint) remains frozen per review decision.
+---
+
+
+## 2026-11-16 — 3Q-3c: Settings and dialogs
+
+Focused checkpoint on the existing Settings surface and the shared dialogs. No
+redesign, no new dependency, no agent/provider/permission logic touched. Full
+report: `docs/PHASE3Q-3C-SETTINGS-DIALOGS.md`.
+
+**Findings closed.** A-6 (reopen tab), F-3/T-1 (form rows), F-4 (danger actions),
+F-6 (dirty/discard), C-3/New C-5/G-1 (all native confirms gone), T-2 (theme
+previews), G-3 (toast verification), G-4 (empty states), G-5 (loading).
+
+**Root causes fixed.** Rows with three or more direct children auto-placed a
+control into the 180 px label column (model select at x=384, Test button 489 px
+wide); the Appearance reset ran in a passive effect, so it could revert a tab
+clicked immediately after open; a mount-time `setDraft(settings)` clobbered an
+edit made right after opening; `#app .ghost` outranked `.modal .ghost.danger`, so
+destructive actions rendered muted grey; the Settings nav clipped its last
+categories at 900×560 (About unreachable); `.confirm-body`/`.confirm-actions` had
+no CSS at all; `verde.css` still carried an overridden left-stripe declaration on
+`.toast`.
+
+**Files.** Modified `ui/src/components/{SettingsModal,FileTree,MarketplacePane,Sidebar,SkillsPanel}.tsx`,
+`ui/src/components/ui/ConfirmDialog.tsx`, `ui/src/components/ui/index.ts`,
+`ui/src/styles.css`, `ui/src/verde.css`, `ui/tests/fileTree-jsdom.test.js`,
+`package.json`. New: `ui/src/components/ui/Loading.tsx`,
+`ui/tests/settings-jsdom.test.js`, `docs/PHASE3Q-3C-SETTINGS-DIALOGS.md`.
+
+**Verification.** `npm run test:ui` 322/322; `npm --prefix ui run build` (tsc +
+vite) exit 0; isolated `tauri build --debug --no-bundle` exit 0; native acceptance
+43/43 checks in `.tmp/3q3c/` (Light/Dark/Pure Dark, 1280×800 and 900×560, discard
+and Full-Access confirms, focus entry/restore, toast perimeter and stacking,
+reduced-motion emulation). Rust tests were not run because no Rust file changed.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or
+branch-switched; pre-existing modifications and all `.tmp/` evidence preserved.
+
+**Limitations.** Home-screen vertical balance stays on the outstanding-defect list
+(not touched). The Settings dialog is not a full focus trap — that is 3Q-4. Toast
+error/info tones are unit-covered rather than natively captured. 3Q-4 and icon
+customization were not started.
+
+## 2026-11-16 — Top navigation bar: alignment and appearance repair (focused defect)
+
+**Scope.** Titlebar only. No homepage, composer, agent, provider, permission,
+settings-behaviour or dialog work; no new dependencies; nothing started on 3Q-4
+or the icon-customization proposal.
+
+**Root causes (measured on the isolated acceptance build at 1280×800 and
+900×560, `before-probe.json`).** `.main-panel` owns the shell gutter as
+`padding: 0 var(--panel-gutter)` (24 px), and `.titlebar` is its first child, so
+the header's background *and* its 1 px hairline were painted 96 → 1255 inside a
+72 → 1279 panel: a 24 px canvas notch on each side that detached the bar from the
+rail. The bar painted `--v-surface` while the rail paints `--v-rail` and the
+workspace `--v-canvas`, so three surfaces met at the top-left. The left identity
+was a Settings button whose mark was the Settings gear glyph (plus a chevron),
+next to the rail's `N` monogram — two different marks, one of them a control.
+The workspace title was a mono 10.5 px muted micro-caption centred in the panel
+(676) rather than between the control groups (660.5), and the right group had no
+seam between the terminal toggle and the window controls; the dark close hover
+still used the light `#f7e3e3` fill.
+
+**Fix.** Titlebar bleeds to the panel edge (`margin: 0 -24px` + the same padding
+so the controls keep their gutter), paints `--v-rail`, and uses
+`auto minmax(0,1fr) auto` so the title centres in the space the groups leave. The
+brand is a static `N` + `Neelima` lockup (no gear, no chevron, not a button);
+Settings keeps its rail trigger. Title typography is 12.5 px/550 in `--v-ink-2`,
+header glyphs are 15 px, a 1×18 px separator divides app chrome from window
+chrome, the terminal toggle has a pressed tint, and the dark close hover uses a
+dark destructive tone. `styles.css` lost its dead `.assistant-*` rules.
+
+**Files.** `ui/src/components/TitleBar.tsx`, `ui/src/verde.css`,
+`ui/src/styles.css`, `ui/tests/shell-jsdom.test.js`; new
+`docs/PHASE3Q-3C-TOPBAR-REPAIR.md`. New evidence in `.tmp/topnav/`.
+
+**Verification.** `npm run test:ui` 323/323 (was 322; +1 titlebar test);
+`npm --prefix ui run build` (tsc + vite) exit 0; isolated
+`tauri build --debug --no-bundle` exit 0; native acceptance 41/41 Dark, 40/40
+Light, 41/41 Pure Dark, plus 3/3 window-control checks. Header now spans
+72 → 1279 (1280×800) and 72 → 900 (900×560), surface identical to the rail, title
+centred between the groups (638 vs 638; 448 vs 448), all items centred at y=24,
+no horizontal overflow. Real OS drag, native maximize/restore, minimize and close
+all verified, and `Ctrl+N` still resets the task draft. Before/after captured in all three themes at both sizes from the
+true pre-change files (reverted by exact replacement, rebuilt, captured, restored
+byte-for-byte, rebuilt). Rust tests not run: no Rust file changed.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or
+branch-switched; pre-existing modifications and all `.tmp/` evidence preserved.
+
+**Limitations.** The app icon asset is still the blue `N` tile (header uses the
+in-app emerald monogram). Rail Home and header brand now show the same mark 48 px
+apart; removing the rail monogram would be a navigation change and was not made.
+The maximize glyph does not switch to "restore" while maximized (pre-existing).
+No conversation transcript was exercised in this checkpoint.
+
+## Phase 3Q-4A · Accessibility audit and keyboard navigation (2026-11-17)
+
+Audit-and-repair checkpoint only: no redesign, no motion work (3Q-4C), no change to
+agent execution, permissions, providers, file-operation security, or the accepted
+3Q-3 titlebar/Settings styling. Report: `docs/PHASE3Q-4A-ACCESSIBILITY.md`.
+
+**Root causes.** (1) Three modals declared `aria-modal="true"` without containing
+Tab — Settings, the diff review and the unsaved-close prompt — because the only Tab
+trap in the app lived inline inside `ConfirmDialog` (3Q-3c) and could not be
+reused. (2) The composer menus were pointer-only popovers that already carried
+`aria-haspopup`/`aria-expanded`, so they looked accessible while having no Escape,
+no arrow keys and no outside dismissal; focus never returned to the trigger.
+(3) The editor `Tabs` primitive shipped the WAI-ARIA roles in 3Q-2a but not the
+keyboard contract, so every tab was a Tab stop and arrows did nothing. (4) The
+sidebar folder-options popover had no menu semantics and no keyboard exit — and a
+document-level Escape fix would have lost to the rail panel's own document-level
+Escape, closing the whole overlay. (5) Settings checkboxes and execution-history
+`summary` rows suppressed the global focus ring.
+
+**Fix.** New `ui/src/focusTrap.ts` (`focusables`, `trapTab`) used by all four
+dialogs; Escape stays per-dialog because its meaning differs and dialogs nest.
+Composer menus: Escape refocuses the trigger, ArrowUp/ArrowDown/Home/End move,
+outside `pointerdown` dismisses. `Tabs`: roving tabindex + arrows/Home/End moving
+focus and selection. Folder options: `role="menu"`/`menuitem`, focus on first item,
+Escape with `stopPropagation` (rail panel survives) and refocus, outside dismissal,
+keys handled on the popover rather than on `document`. `verde.css`: visible rings
+for Settings checkboxes and exec-history rows. `package.json`: the two new test
+files registered in `test:ui`.
+
+**Verified already correct (no change):** rail labels/`aria-current` and panel
+Escape+focus return; approval card buttons, `aria-pressed` and the submit gate;
+toast `role="status"` plus semantic tones; heading levels; accessible names;
+contrast 8 pairs × 3 themes all pass (`.tmp/3q4a/contrast.json`, tightest: light
+focus ring 3.05, light primary button 4.74); app-wide reduced-motion handling.
+
+**Tests.** `npm run test:ui` **340/340** (was 323): +6 `focus-trap.test.js`,
++5 `composer-menu-keyboard-jsdom.test.js`, +2 Settings (`G-1` names, `G-2` Tab
+stays inside), +2 Tabs, +1 approval keyboard semantics, +1 folder-options menu.
+`tsc --noEmit` clean; `npm --prefix ui run build` exit 0; native
+`tauri build --debug --no-bundle` exit 0.
+
+**Native acceptance.** Isolated `com.neelima.ckptacceptance`, disposable WebView2
+profile and temp workspace; real `Input.dispatchKeyEvent` events, no programmatic
+clicks for navigation. Shell tab order 12 stops all with the accent ring, rail
+Search by keyboard, Settings cycle 10 Tab steps staying inside plus arrow-key
+category change and focus return to the rail trigger, composer permission menu
+(3 items, arrows/Home/End, Escape + refocus), ideas menu Escape, explorer
+ArrowDown→`README.md` opening its tab, and the new folder-options menu at both
+1280×800 and 900×560 (`keyboard-log.json`, `folder-menu-log.json` and thirteen
+`3q4a-*.png` in `.tmp/topnav/`). Rust tests not run: no Rust file changed.
+Extension tests not run: no extension file changed.
+
+**Deferred (documented).** Focus restoration for `DiffModal` and the unsaved-close
+prompt (3Q-4B); approval arrival has no live-region announcement (3Q-4B); rail
+scrim is pointer-only but Escape/Close exist (3Q-4B); terminal body focus ring
+left with 3Q-4C; installed-skill and update-diff native verification, and
+short-window toast stacking natively, still owed (3Q-4D); tight contrast margins
+recorded, not changed.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or
+branch-switched; pre-existing modifications and all `.tmp/` evidence preserved.
+The acceptance app was stopped and its PID verified gone.
+
+## Phase 3Q-4B · Focus restoration and approval announcements (2026-11-17)
+
+Bounded checkpoint: the two items 3Q-4A deferred. No motion work, no toast/skill verification,
+no palette or layout redesign, no change to approval execution, permissions, providers or Rust.
+Report: `docs/PHASE3Q-4B-FOCUS-ANNOUNCEMENTS.md`.
+
+**Root causes.** (1) `DiffModal` focused its own dialog on open and had no counterpart on
+close, so every close left focus on `body`. (2) The opener is often gone by then — a
+re-rendered history row, a `Preview diff` button inside a submitted approval card, a closed
+tab — and a naive `opener.focus()` is a silent no-op. (3) The unsaved-close prompt's primary
+path destroys the element that opened it, so "restore the opener" is not even the right rule
+there. (4) Nothing announced an arriving approval: the transcript is not a live region and the
+card cannot be one without re-announcing on every Approve/Reject press. (5) **Found by native
+testing:** Enter/Space on a tab's `×` did nothing — the 3Q-4A tab key handler lacked the
+composite-widget guard `event.target !== event.currentTarget`, so it preventDefaulted the key
+and activated the tab instead of letting the button's click fire. Keyboard users could not
+close a tab at all.
+
+**Fix.** New `ui/src/focusRestore.ts` (`isUsableFocusTarget`, `restoreFocus`, no layout gate
+because jsdom has no geometry); `DiffModal` captures its opener in a layout effect and restores
+through path → active tab → editor pane; `FileTree` records the close initiator, restores it on
+Cancel/Review, focuses the nearest surviving tab on Discard, and the new `.fw-empty-target` when
+the last tab goes (deterministic post-render focus request, no timers); `Tabs` ignores keys aimed
+at its nested close button. New `ui/src/approvalAnnouncements.ts` (action + 64-char target;
+commands announced by program with inline `VAR=value` stripped) and
+`ui/src/components/ApprovalAnnouncer.tsx`: two alternating hidden `role="status"`
+`aria-live="polite"` `aria-atomic="true"` regions, one announcement per newly pending id,
+written into the idle region so two identically worded batches are both spoken. Mounted once in
+`App.tsx`, never on the card. `verde.css`: `.sr-only` (clipped, not `display:none`) plus an inset
+focus ring for the editor pane/empty state. `package.json`: both new test files registered.
+
+**Tests.** `npm run test:ui` **357/357** (was 340): +6 `focus-restore-jsdom.test.js`, +10
+`approval-announcements.test.js`, +1 tabs close-key regression. `tsc --noEmit` clean;
+`npm --prefix ui run build` exit 0; `tauri build --debug --no-bundle` exit 0. Rust and
+extension suites not run: neither changed.
+
+**Native acceptance** (isolated `com.neelima.ckptacceptance`, disposable profile/workspace, real
+key events). Review from the keyboard → focus inside the dialog → Escape → focus back on
+"Review & save", at 1280×800 and 900×560. Dirty tab `×` + Enter → prompt focused on Cancel →
+Cancel → focus back on that same `×` with the draft intact → Discard → 0 tabs → focus on
+`div.fw-empty-target`, never `body`. Live regions in the real WebView: 2 × `role=status` /
+`polite` / `atomic`, 1×1 px, `clip-path: inset(50%)`, empty while idle, and exposed as
+non-ignored `status` nodes with `live: polite`, `atomic: true` in `Accessibility.getFullAXTree`.
+Evidence: `.tmp/3q4b/accept-log.json`, `probe.json`, four `3q4b-*.png`, `accept.js`, `probe.js`.
+The app was stopped and its PID verified gone.
+
+**Limitations.** No real screen reader (NVDA/JAWS/Narrator) was run: "announced once" is an
+ARIA-contract + jsdom + accessibility-tree result, not an observed spoken result. No native
+approval arrival is possible in the isolated profile (no provider), so native evidence covers the
+live regions' presence/clipping/exposure, not a spoken arrival. Multiple distinct batches are
+jsdom-only. Escape on the close prompt still does nothing (pre-existing semantics, preserved).
+When an opener is gone and no related control exists, focus is deliberately left unchanged rather
+than guessed.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched;
+pre-existing modifications and all `.tmp/` evidence preserved.
+
+### 3Q-4B follow-up · rail scrim carryover closed (2026-11-17)
+
+The scrim item deferred from 3Q-4A was inspected before any change: **nothing was broken**, so no
+keyboard control was added to the scrim. Escape closes the overlay through the single document
+handler; the Close control is a real `button` that takes focus on open and is operable with Enter;
+`togglePanel` records the exact trigger and `closePanel(true)` returns focus to it (`aria-expanded`
+back to `false`); the scrim is `aria-hidden`, has no role/tabindex, sits inside the `<aside>` as a
+sibling of `#rail-panel`, and dismisses on its own click. Eight real Tab steps through the panel
+never reached the scrim.
+
+One robustness change: focus restoration moved from `requestAnimationFrame` to `queueMicrotask` —
+the trigger is never unmounted with the panel, so no frame boundary is needed, and a backgrounded
+window throttles rAF, which could drop the restoration.
+
+Tests: `ui/tests/shell-jsdom.test.js` +3 (Close control restores focus; scrim is pointer-only and
+never a tab stop; a press inside the panel does not dismiss). `npm run test:ui` **360/360**,
+`tsc --noEmit` clean, Vite build exit 0, `tauri build --debug --no-bundle` exit 0. Native evidence
+at 900×560 and 1280×800 in `.tmp/3q4b-followup/` (`accept-log.json`, four screenshots, `accept.js`);
+the app was stopped and its PID verified gone. Limitation recorded: the rail panel is a popover, not
+a focus trap — tabbing past its last control leaves it open and moves focus into the page behind,
+from where Escape, Close or the scrim still dismiss it.
+
+## Phase 3Q-4C · Motion, reduced motion and terminal focus (2026-11-17)
+
+Bounded checkpoint. No redesign, no palette change, no provider/approval/file work, no dependency.
+Report: `docs/PHASE3Q-4C-MOTION-TERMINAL-FOCUS.md`.
+
+**Findings.** (1) The Verde layer had drifted to three durations (.12/.14/.16s) all on plain `ease`,
+while `styles.css` used ms values plus a prepared-but-unused `--ease-standard` — no scale was ever
+defined for the design layer. (2) The reduced-motion block shortened durations but left
+`transition-delay`/`animation-delay` intact, so a delayed transition could still fire late under
+`reduce`. (3) `.main-panel` declared a 400ms `panel-arrive` slide that `#app .main-panel
+{ animation: none }` in Verde already cancelled — two competing declarations and a dead keyframe set.
+(4) The terminal body had no focus indication at all: xterm focuses its helper textarea, so none of
+the existing button/tab/menu/dialog focus rules applied.
+
+**Fix.** `verde.css`: motion tokens `--v-dur-quick: .12s`, `--v-dur-base: .16s`,
+`--v-ease: cubic-bezier(.2,.6,.3,1)`; all nine Verde transitions moved onto them; new
+`.term-host::after` overlay (transparent, `pointer-events: none`) that takes an accent border plus
+inset glow only under `.term-host:focus-within` — a pseudo-element, not a border on the host, so it
+cannot resize the xterm viewport. `styles.css`: the single reduced-motion policy gained
+`animation-delay: 0s !important` / `transition-delay: 0s !important` and a comment stating that
+outlines, box-shadows and colours are deliberately untouched (focus feedback is not decoration); the
+dead `panel-arrive` animation and its keyframes were removed. No component code changed.
+
+**Tests.** `npm run test:ui` **373/373** (was 360): +8 `motion-css.test.js` (one catch-all reduce
+block with zeroed durations and delays; the block never touches outline/box-shadow/visibility;
+every Verde transition uses the tokens with no raw duration, keyword curve or delay; scale ≤200ms;
+durations declared once on `:root`, never per theme; the dead shell animation cannot return) and
++5 `terminal-focus-css.test.js` (unfocused terminal paints nothing; ring only under
+`:focus-within`; `pointer-events: none`; token colours only; xterm still the renderer).
+`tsc --noEmit` clean; Vite build exit 0; `tauri build --debug --no-bundle` exit 0. Rust and extension
+suites not run: neither changed.
+
+**Native acceptance** (isolated `com.neelima.ckptacceptance`, real input, CDP media emulation for the
+OS reduced-motion setting, themes switched through the real Settings dialog). Terminal: focus lands
+inside `.term-host` with the emerald ring (`rgb(34,192,125)`), the ring disappears
+(`rgba(0,0,0,0)`, no shadow) when the composer takes focus and returns on click; `echo 3q4c-terminal`
+reached `.xterm-rows`; the same `.xterm` node and its 7 rows survived rail/view switches; host
+780×180 at 900×560 with output intact. Reduced motion: `.composer-box`/`.rail-button`/terminal ring
+`0.16s`/`0.12s` → `1e-06s`, `stream-pulse` `1.4s infinite` → `1e-06s`/1, focus outline still solid
+accent; restored to normal afterwards. Themes: light ring `rgb(14,169,104)`, dark and pure dark
+(`data-theme="dark"`, `data-theme-variant="pure-dark"`) `rgb(34,192,125)`. Dialogs have no entrance
+animation at all, so reduced motion has nothing to remove there. Evidence: `.tmp/3q4c/accept-log.json`,
+`accept.js`, five screenshots. App stopped, PID verified gone.
+
+**Limitations.** Reduced motion was emulated through CDP rather than toggled in Windows itself; motion
+evidence is computed style at both settings, not a recorded mid-flight transition; legacy `styles.css`
+timings that Verde overrides were left in place (superseded, not migrated); a user-authored custom
+theme palette was not re-checked for ring contrast; the 1px ring was verified at default display
+scaling only.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched; pre-existing
+modifications and all `.tmp/` evidence preserved.
+
+## 2026-11-17 — Phase 3Q-4D: final native acceptance sweep (installed skills, update diff, toasts)
+
+**Scope.** Verification-first final checkpoint: the three items deferred from 3Q-3c — installed-skill
+workflow, update-diff workflow, short-window toast stacking — driven through an isolated acceptance
+build (`com.neelima.ckptacceptance`, `.tmp/3q4d/tauri.3q4d.conf.json`, disposable WebView2 profile and
+`%TEMP%` workspace, CDP 9376). Shipping profile and real workspace untouched.
+
+**Defects found and corrected.**
+
+1. *Settings → Skills hid the locally edited state.* `installed()` reports `modified_files`; Marketplace
+   rendered it, `SkillsPanel` never did — the one list that also offers **Check update**, while that
+   review says "locally edited; will be preserved". Measured on the same skill: Settings
+   `modifiedWarnings: 0`, Marketplace `1`. Fix: one line in `ui/src/components/SkillsPanel.tsx` renders
+   the same `.modified-warning` text the Marketplace uses.
+2. *The third compact toast was dropped with `display:none`.* A `display:none` node leaves the
+   accessibility tree, so in a 900×560 dialog the oldest of three notifications was announced to nobody.
+   Fix in `ui/src/verde.css`: the overflow toast is clipped (`position:absolute`, 1px, `clip-path:
+   inset(50%)`) — out of the visible stack, still in the polite live region. Native measurement: 2 in
+   flow (27px one-liners), 1 clipped, no overlap with the dialog (bottom 489) or its action row.
+
+**Native results.** Installed skills 14/14 (`skills-log.json`): fixtures with and without the local-edit
+marker, keyboard Inspect and Enable, Uninstall Escape/Cancel/Confirm, invalid-repo error toast with no
+fake success, real install of `anthropics/skills → skills/discernment-nudge` (10 492-char SKILL.md),
+update review showing installed vs remote columns, approval, and rejection writing nothing. Update diff
+10/10 (`diff-log.json`, `extra-log.json`): 242→243 lines, 1 changed line, read-only panes, Apply writes
+exactly the reviewed draft (6 287 bytes) and nothing on Escape/Cancel; `.cm-mergeView` scrolls 4 621 px
+of content in a 480 px viewport and reaches `row240` at both sizes with no page horizontal overflow.
+Toasts 12/12 (`toasts-log.json`): 3 stacked at 56/103/149 with 8px gaps and no overlap, stack never
+covers titlebar, rail or composer, four distinct semantic tones with full-perimeter borders, auto-dismiss
+at ~6.8s, pure dark and light, reduced motion keeps them visible at `1e-06s`.
+
+**Tests/builds.** `test:ui` 379/379 (+6: 1 Settings skill state, 5 toast CSS), `tsc --noEmit` clean,
+Vite build exit 0, Tauri debug `--no-bundle` (isolated config) exit 0, adapter suites 60/60,
+`cargo test --lib skills` 7/7 across four runs. `ui/tests/uiPrimitives.test.js` now asserts clipped-not-
+dropped, which is stricter than the old `display:none` assertion.
+
+**Limitations.** Update approval was exercised on an unmodified skill (the "applies only the reviewed
+update" proof comes from the file-save diff); the edited-skill path was verified for rejection only.
+Licence detection reports `unknown` for a repo shipping `LICENSE.txt`. Four semantic levels were not
+captured in one frame because toasts expire after 6s. Reduced motion was CDP-emulated, and no real
+screen reader was run. One `cargo test skills` run failed once on the edited-update assertion and did not
+reproduce in four later runs; `skills.rs` is unmodified, so it is recorded as an unexplained one-off.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched; pre-existing
+modifications and `.tmp/` evidence preserved.
+
+## 2026-11-17 — 3Q-4D follow-up: edited-skill update approval & Rust test flake
+
+**Objective A — approving an update to a locally edited skill: verified (10/10 steps).** Isolated build
+(`com.neelima.ckptacceptance`, own config, CDP 9378, sentinel skill), real GitHub content
+(`anthropics/skills → skills/discernment-nudge`, SKILL.md + LICENSE.txt). After a local edit to
+`SKILL.md`, *Confirm update* succeeded, the local edit was preserved (`SKILL.md` hash unchanged, marker
+still present, list still reports "Locally edited files preserved during updates"), the untouched
+`LICENSE.txt` was byte-identical to the fetched remote, and the manifest re-hashed both files to the new
+upstream. A second approval preserved the edit again (marker count 1). Rejection via Escape left both
+file and manifest hashes unchanged. Failure injection (open handle on SKILL.md) produced a visible error,
+left file, licence and manifest byte-identical, no `.install-*`/`.backup-*` leftovers, and the same
+approval succeeded after the handle was released. Workspace digests unchanged; one page target.
+
+**Preservation policy confirmed, not changed:** an update overwrites only files whose bytes still match
+the recorded upstream hash; a locally edited file is kept and the manifest records the new upstream hash
+so it stays recognisable. Finding (not fixed, needs approval): the failure toast is the bare OS string
+`Access is denied. (os error 5)` with no "existing copy left unchanged" context.
+
+**Objective B — one-off Rust failure: not reproduced, mechanism identified.** 52 runs, 0 failures
+(40 × the single test single-threaded, 8 × `--lib skills`, 4 × `cargo test skills`). The installer's
+only environment-sensitive step is `fs::rename(target→backup)` / `fs::rename(stage→target)`, which on
+Windows returns `ERROR_ACCESS_DENIED (os error 5)` while any process holds a handle inside the
+directory (AV/indexer) and has no retry. Demonstrated deterministically in the same code path natively
+(Objective A failure injection) — the exact same error, aborting before the installed copy is touched.
+The original occurrence remains unresolved rather than fixed; proposed follow-ups are a bounded rename
+retry (production change, needs review) and having the test print the error instead of asserting bare
+`is_ok()`.
+
+**Incident (reported in full).** The Objective B `cargo test` run rebuilt `target/debug/neelima.exe`
+without the tauri `--config` override, i.e. with the shipping identifier, so the next launch read and
+wrote `%APPDATA%\com.neelima.app`. One skill folder (`skills/discernment-nudge`, created 13:15) and its
+empty parent were created and have been removed. The shipping `settings.json` was rewritten by the app
+at startup (13:14); its content was inspected — user's own theme, permission mode, six original
+workspaces, no acceptance path or token. Prevention: `guard-binary.js` refuses to launch a binary that
+lacks `com.neelima.ckptacceptance` or still contains `com.neelima.app`, the setup seeds a sentinel skill,
+and the first native step fails if the sentinel is missing or the shipping skill library exists.
+
+**Files.** No production or test source changed in this follow-up: new files are the harness under
+`.tmp/3q4d-followup/` and `docs/PHASE3Q-4D-FOLLOWUP-EDITED-UPDATE.md`. `NEELIMA_WORK_DONE_LOG.md` and
+`NEELIMA_ROADMAP.md` do not exist in this repository, so this entry was appended to the canonical
+project log instead and the roadmap status is unchanged (3Q-4D not marked accepted here).
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched; existing
+uncommitted changes and `.tmp/` evidence preserved.
+
+---
+
+## 2026-11-17 — 3Q-4D final verification: upstream-changed mixed skill update
+
+**Why.** The follow-up established preservation of a locally edited file, but compared the other
+managed file against "the remote" without showing the remote had changed since install. The mixed
+case — upstream changes both the edited file and an unedited one in the same update — was untested.
+
+**Method (deviation stated).** `skills.rs` hard-codes `api.github.com` / `raw.githubusercontent.com`
+and accepts only `github.com/OWNER/REPO` roots, so a local git fixture is impossible without a
+production seam, which this checkpoint forbids. Instead: version A is an immutable commit SHA used
+as the tree ref (`obra/superpowers` → `skills/brainstorming` at `711d895c…`, not the real
+`anthropics/skills`), version B is `main`, and B's bytes are fetched, stored under
+`.tmp/3q4d-final-verification/upstream/B/` and hashed before any assertion. After installing A the
+manifest's recorded `branch` was advanced to `main` (state only, edited as text so the u64
+`managed_hashes` were not rounded) — the state a user is in when upstream publishes a commit.
+
+**Result — 11/11 native steps, zero failures.** Edited `SKILL.md` stayed byte-identical
+(`813c16be…`) and differs from both A (`e1491460…`) and B (`2c9ca71f…`). Upstream-changed but
+unedited files became B: `visual-companion.md` `6ffcb038…`, `scripts/server.cjs` `763abf96…`,
+`scripts/start-server.sh` `314dd68d…`. `builder-check-prompt.md` added; `spec-document-reviewer-prompt.md`
+removed (unmodified locally). Manifest re-hashed to exactly B's eight paths and `branch = main`; a
+fresh check-update afterwards still reports only `SKILL.md` as locally edited, proving upstream hashes
+were stored rather than local bytes. Rejection (Escape) changed neither file nor manifest. Workspace
+files untouched. 1280×800 and 900×560: no overflow.
+
+**Isolation.** Rebuilt with `--config .tmp/3q4d-final-verification/tauri.conf.json`; guard printed
+`GUARD OK`; sentinel present, shipping skill library absent. Pre-run **and** post-run snapshots of
+`%APPDATA%\com.neelima.app` are identical across all 8,640 entries (0 added/removed/changed);
+`settings.json` unchanged including mtime. That is byte-level integrity for **this run** only — it
+does not retroactively establish the state of the file rewritten during the earlier incident, for
+which no pre-incident hash exists (recorded as not establishable).
+
+**Harness defects (kept as evidence).** Attempt 1 advanced the ref via JSON parse/stringify, rounding
+u64 hashes above 2^53 so every file looked edited — the product correctly preserved all of them; the
+harness was at fault. Attempt 2 compared a removed file against `undefined` instead of the filesystem.
+Both fixed; clean run is attempt 3.
+
+**No source changes.** No file under `ui/src`, `ui/tests`, `src-tauri/src`, `src-tauri/tests` was
+modified during the run (`find -newermt '-40 minutes'` empty); the 86 pre-existing uncommitted
+entries there are from earlier phases. Build: `cargo tauri build --debug --no-bundle`
+exit 0 (includes `tsc --noEmit && vite build`). No suite re-run because nothing in the product changed;
+379/379 UI remains the last measured suite. Rust historical flake remains unresolved; no rename retry
+or error-message change was made, per instruction.
+
+**Files.** Harness under `.tmp/3q4d-final-verification/`, report
+`docs/PHASE3Q-4D-FINAL-VERIFICATION-MIXED-UPDATE.md`. `NEELIMA_WORK_DONE_LOG.md` and
+`NEELIMA_ROADMAP.md` still do not exist, so this entry went to the canonical log and the roadmap status
+is unchanged: **3Q-4D not declared accepted here.**
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched; existing
+uncommitted changes and prior `.tmp/` evidence preserved.
+
+---
+
+## 2026-11-17 — 3R-1 startup audit (read-only, no source changes)
+
+**Scope.** Audit the startup/initialization lifecycle ahead of Phase 3R-1. Read
+`lib.rs::run` setup, `settings.rs` (load/patch/save), `ui.rs::ui_workspace_use`,
+`ui/src/main.tsx`, `ui/index.html`, `App.tsx` mount + theme effects, `verde.css` tokens.
+No file under `ui/src`, `ui/tests`, `src-tauri/src` or `src-tauri/tests` was modified.
+
+**Findings.** F1 every launch rewrites `settings.json`: the UI calls `workspaceUse(active.id)`
+on every start and `ui_workspace_use` unconditionally `patch`es `active_workspace_id`, which
+saves. Measured on the isolated profile across two launches: identical bytes/sha
+(`1251 B`, `95a3ceb8…`), mtime advanced `08:30:46.443Z` → `08:31:21.555Z`. This also names
+the mechanism behind the earlier incident's startup rewrite (same value written back), while
+leaving byte-identity of the pre-incident file unestablished. F2 first paint uses the light
+`:root` palette because `data-theme` is only set after `settingsGet` resolves and the window
+is visible from creation — exposure window not measured (an injected pre-document observer
+did not run). F3 `listen("evt")` is subscribed only after four startup RPCs, so events
+emitted earlier (e.g. the hotkey-failure notify from Rust setup) are dropped rather than
+queued. F4 settings load, adapter scan and the native-host server run synchronously before
+the window is built — no window, no progress surface on a slow disk. F5 no first-run or
+no-workspace surface, no window-geometry persistence. F6 no test asserts startup ordering.
+
+**Proposed smallest scope.** Subscribe before initializing (buffer events) → one `ui_boot`
+command → drop the unconditional settings write → theme before first paint (seed or gate) →
+splash / ready gate with a bounded timeout → ordering regression tests.
+
+**Evidence.** `docs/PHASE3R-1-STARTUP-AUDIT.md`, `docs/PHASE3Q-4D-FINAL-VERIFICATION-MIXED-UPDATE.md`
+(incident mechanism note added), `.tmp/3q4d-final-verification/boot-measure.json` (first paint
+only), `setup-boot.log`.
+
+**Isolation check.** Two extra isolated launches for the measurement (guard `GUARD OK`, sentinel
+present): the shipping profile remains byte-identical to the earliest pre-run snapshot —
+8,640 entries, 0 added/removed/changed, `settings.json` sha and mtime unchanged. App stopped.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched.
+
+---
+
+## 2026-11-17 — 3R-2 boot lifecycle hardening (implemented, native acceptance passed)
+
+**Scope.** Startup ordering, one boot read, no settings write on launch, theme before first
+paint. No splash screen, no workspace-selection UI (3R-3 / 3R-4). Implements 3R-1 findings
+F1, F2, F3, F6; F4/F5 stay out of scope.
+
+**Root causes.** F1: `App` called `settingsGet → workspaceList → workspaceUse(active.id)` on
+every mount and `ui_workspace_use` always `patch`ed, so each launch rewrote `settings.json`.
+F3: `listen("evt")` was registered after four startup RPCs. F2 had a second cause found here:
+the theme effect defaulted to `"dark"` while settings were `null`, so a saved light profile
+was repainted dark for the pre-boot frames even after a seed would have painted it light.
+
+**Changes.** `ui_boot` returns settings, workspaces, the workspace actually opened (or null +
+warning), adapters, providers, tasks and warnings; `boot_open_active` never persists and only
+kills PTYs when the root changed. `persist_active_workspace` makes re-selecting the active
+workspace a no-op while keeping validation, opening and root-change PTY handling. New
+`ui/src/boot.ts` (`createBootGate` + `runBoot`) subscribes before the read, queues in-flight
+frames (bounded 128, newest kept), replays them once after apply, discards them on failure and
+keeps the channel live; `runBoot` returns the unsubscribe for early unmounts. `App` performs
+one `cmd.boot()`. Rust reads the saved theme in setup and injects
+`theme_bootstrap_script` as the UI webview's `initialization_script` (document-start), and the
+App theme effect now yields to that seed until settings exist. `ui_boot` added to
+`permissions/app.toml` — the first acceptance run failed with an ACL denial, which is how that
+gap surfaced (there is no automated registered ⊆ granted test).
+
+**Tests/builds.** `npm run test:ui` 388/388 (379 → 388, +9 in `boot-gate.test.js`); `tsc
+--noEmit` clean; Vite build clean; `cargo tauri build --debug --no-bundle` clean;
+`cargo test --lib boot` 4/4 (`boot_lifecycle_tests`, 350 lib tests total).
+
+**Native acceptance** (isolated identifier `com.neelima.ckptacceptance`, disposable profile,
+alpha/beta workspaces, sentinel skill; evidence `.tmp/3r2/`). Dark run 8/8: isolation;
+boot state (`theme=dark`, seed `dark`, context `alpha`, shell/composer/rail, no error toasts);
+launch left settings at 933 B, sha `94600b6b…`, **mtime unchanged**; adapters event listed a new
+adapter 158 ms after the file write and dropped it 155 ms after deletion (observed through
+Marketplace → Provider adapters, not IPC instrumentation — `__TAURI_INTERNALS__.invoke` is
+non-writable, an earlier wrapper attempt was a false negative); alpha → beta → alpha each
+persisted; file explorer read the workspace; 900×560 kept shell/rail/explorer with 0 px
+horizontal overflow and no settings write. Theme probes: light → `light`/seed `light`/canvas
+`rgb(252,253,252)`; pure_dark → `dark` + `pure-dark` variant + canvas `rgb(0,0,0)`; both left
+sha and mtime unchanged.
+
+**Limitations recorded.** First paint is not captured (CDP attaches after load): the seed is
+proven by its document-start marker and the final palette, not by a recorded frame. Custom
+theme seeds dark then applies tokens after boot. No splash/progress surface yet (F4).
+Bounded buffer drops the oldest frame on overflow. ACL coverage is runtime-only. WebView2 only;
+the `<html>`-not-yet-existing fallback (`MutationObserver`) is implemented but not exercised on
+another engine.
+
+**Docs.** `docs/PHASE3R-2-BOOT-LIFECYCLE-HARDENING.md`.
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched;
+existing uncommitted changes and all prior `.tmp/` evidence preserved.
+
+---
+
+## 2026-11-17 — 3R-2 follow-up verification (not accepted yet)
+
+**Scope.** The five gaps raised after the 3R-2 report: custom-theme pre-seed, automated ACL
+coverage, event-buffer overflow, boot failure/retry, first-paint evidence. No splash, no
+workspace selector, no skill work.
+
+**Custom theme.** Investigated, not fixed: the `--theme-*` map is validated only by
+`ui/src/theme.ts` (`parseCustomTheme`: token allow-list + CSS color validation), so a
+document-start application in Rust would duplicate the security boundary for custom colors.
+Measured cost with default tokens: seed dark 10.5 ms → first paint 44 ms dark →
+`data-theme="custom"` at 64.5 ms. ~20 ms dark repaint for custom profiles; recorded as a
+limitation. No cache, no override of the saved setting.
+
+**ACL coverage.** New `src-tauri/tests/ui_command_acl.rs` (2 tests): parses
+`tauri::generate_handler!` from `lib.rs`, all `permissions/**/*.toml` into identifier →
+commands, all `capabilities/*.json` into webview → granted commands. Asserts every registered
+command is granted by some capability, every `invoke(...)` in `ui/src/tauri.ts` is callable by
+the `ui` webview, every `ui_*` command is granted to `ui`, and `ui_boot` is granted. One named
+exclusion, `native_host_pipe_path` (extension stdio host, no webview caller); a stale exclusion
+fails the test. Verified negative: temporarily removing the `ui_boot` grant made it fail
+(reported the missing command); the grant was restored immediately.
+
+**Event buffer.** Classified the kinds that can arrive before boot: critical =
+`approval-request`, `agent-state`, `transcript`; coalescable display traffic =
+`assistant-stream`/`assistant-partial`/`command-output`/`relay-outbound`/`term-data`; recoverable
+notices = `adapters-reloaded`, provider `*`, `notify`, `file-changed`, `bridge-approval-request`
+(handlers re-read or the notice is informational). `createBootGate` now evicts the oldest
+non-critical frame and only sheds a critical frame when the whole queue is critical (counted via
+`dropped()`). Tests include 200 stream frames + one approval + one agent-state in a 4-frame
+buffer: the approval survives, keeps its position, replay stays ordered.
+
+**Boot failure and retry.** `createBootController` replaces `runBoot`: one subscription across
+attempts, a fresh gate per attempt, failed reads clear their queue and ignore frames until
+retry (the retry read is authoritative), `dispose()` unsubscribes once. New
+`BootFailure` (`role="alert"`, message + Retry startup) rendered by `App`; composer/welcome are
+suppressed while boot is failed. `ui/tests/boot-failure-jsdom.test.js` mounts the real App with
+a stubbed boundary: first boot rejects after a notify frame, second resolves — asserts one
+listener, error surface, no stale toast, workspace after retry, live channel after (fresh notify
+appears). Native injection of a `ui_boot` failure would need a production fault switch, so that
+half stays DOM-level; a missing saved folder still boots with a warning, not a failure.
+
+**First paint (measured).** Added `__NEELIMA_THEME_SEED_AT__` to the seed and a CDP recorder
+(`Page.addScriptToEvaluateOnNewDocument` + reload) that timestamps `data-theme` mutations and
+`paint` entries. Results: dark seed 8.5 ms / paint 40 ms / `dark`; light 9.5 / 40 / `light`;
+pure_dark 10 / 68 / `dark`+`pure-dark`; custom 10.5 / 44 / `dark` then `custom` at 64.5 ms. No
+theme mutation between seed and first paint for dark/light/pure dark; settings sha and mtime
+unchanged in all four runs. Evidence `.tmp/3r2-followup/first-paint-*.json` and screenshots.
+
+**Verification.** `npm run test:ui` 393/393 (388 → 393: +4 gate/controller, +1 App retry);
+`cargo test --lib` 350/350; `cargo test --lib boot` 4/4; `cargo test --test ui_command_acl` 2/2;
+`tsc --noEmit` clean; Vite build clean; `cargo tauri build --debug --no-bundle` clean; native
+acceptance re-run on the controller implementation 8/8 (isolation, boot state, no settings write,
+adapter event in 158 ms, alpha↔beta persistence, file explorer, 900×560, state restored).
+
+**Limitations.** First paint measured on a reload (CDP can only instrument a document that has
+not started yet), not the cold launch — same mechanism, but not the same frame. Custom theme
+still repaints ~20 ms after first paint. Native `ui_boot` failure not injected. ACL test is
+source-text based.
+
+**Docs.** `docs/PHASE3R-2-BOOT-LIFECYCLE-HARDENING.md` (follow-up section).
+
+**Git.** Nothing staged, committed, pushed, reset, cleaned, stashed or branch-switched; all
+prior uncommitted work and `.tmp/` evidence preserved.
+
+## Phase 3R-3 — Complete startup experience and splash screen (2026-11-17)
+
+Implemented an early native splash lifecycle with a hidden main window, sequence-numbered
+startup status, persisted theme, safe UI readiness handoff, and failure/retry integration.
+The splash is indeterminate and reports a long-startup message after 45 seconds rather
+than presenting synthetic percentage progress. It includes a close action, reduced-motion
+support, and native setup error guidance. Splash status reporting is label-checked and
+Tauri command access is explicitly scoped. See `docs/PHASE3R-3-SPLASH-SCREEN.md` for the
+implementation map, verification and limitations.
+
+**Verification.** `npm run test:ui` 397/397; `npm run test:rust -- --workspace` 429/429;
+`npm --prefix ui run build` passed; isolated `cargo tauri build --debug --no-bundle --config
+.tmp/3r3-splash/tauri.conf.json` and identifier guard passed. Native isolated run verified
+visible splash/hidden main at first inspection, rendered main shell, no horizontal overflow,
+and unchanged settings bytes/hash/mtime. Evidence and disposable acceptance profile are
+retained under `.tmp/3r3-splash/` and the isolated app-data directory.
+
+**Git.** Existing dirty worktree and `.tmp/` evidence preserved. Nothing staged, committed,
+pushed, reset, cleaned, stashed or branch-switched. Stopping at 3R-3, awaiting review.
+
+### Addendum — mode-selection startup requirements (2026-11-17)
+
+Planned for the upcoming mode-selection checkpoint; explicitly not part of 3R-3: after
+splash/startup, present Coding Mode and Study Mode choices with one shared daily quote.
+Quote retrieval must be dynamic through a replaceable source/feed, not a code-bundled
+collection; refresh at most once per local calendar day, cache locally, deduplicate
+requests across rerenders/navigation, and never block startup/selection. On refresh
+failure use cached content; if no cache exists, hide the quote area. Preserve available
+author/source attribution and never fabricate either. Keep the presentation minimal,
+distinct from the choices, Verde-consistent, and compatible with dark/light/pure-dark/
+custom themes. Do not add dependencies or API credentials without approval.
+
+Also planned: check internet connectivity for startup/mode selection and, if unavailable,
+tell the user to connect first or use a local model, without blocking the local-model
+path. Quote and connectivity features are intentionally deferred from the 3R-3 splash
+implementation. The visible splash eyebrow now says “AI WORKSPACE” instead of
+“LOCAL-FIRST AI WORKSPACE”. Details are in `docs/PHASE3R-3-SPLASH-SCREEN.md` under
+follow-on requirements.
+
+### Shutdown verification follow-up (2026-11-17; not an acceptance decision)
+
+Review follow-up found overlapping shutdown paths needed a shared atomic terminal
+transition. Added idempotent `StartupLifecycle::begin_shutdown`, which invalidates
+late handoff; close/destroy paths now perform terminal cleanup and only the first
+handler requests process exit. Isolated native clicks of splash close during main
+window preparation and during `ui_boot` both exited the process with no CDP targets
+left and unchanged settings. The main Close button after handoff and a single
+main-window `WM_CLOSE` also exited; a close/handoff race left the visible main UI
+available until its own close.
+
+The prior WM_CLOSE helper broadcast to every visible process HWND, including WebView2
+child/helper windows, and could leave the process hidden. A single HWND-targeted test
+exited cleanly; the broadcast is not equivalent to an application close control. There
+is no tray/background-running mode. Synchronous native setup prevents interacting with
+splash HTML until the WebView event loop runs; the earliest rendered, clickable stage
+verified is “Opening Neelima”. Evidence and the isolated profile are in
+`.tmp/3r3-clean-shutdown/`. See `docs/PHASE3R-3-SPLASH-SCREEN.md` for the test matrix
+and limitations. This follow-up does not accept 3R-3.
+
+**Focused verification.** Startup unit tests 4/4; UI ACL integration tests 2/2; focused
+UI boot/splash regression tests 18/18; isolated debug Tauri build and identifier guard
+passed. The prior full UI and Rust suites remain recorded in the 3R-3 section.
+
+## Final review disposition — Phase 3R-3 accepted (2026-11-17)
+
+The final review accepts 3R-3. Shutdown was verified at the earliest rendered splash
+stage, during `ui_boot`, after handoff, and with a single main-window `WM_CLOSE`;
+recorded processes exited, no CDP targets remained, and isolated settings were
+unchanged. The documented limitation is that splash HTML controls cannot respond while
+synchronous native setup blocks the WebView event loop; “Opening Neelima” is the
+earliest clickable stage. This supersedes the earlier interim “not an acceptance
+decision” status in the shutdown follow-up. Phase 3R is ready for 3R-4. No 3R-4 work has
+been started.
+
+### Planned next checkpoint — 3R-4 Mode Selection
+
+Build the full startup/mode-selection experience: Coding Mode and Study Mode choices;
+remember the previous mode and make switching easy; defer either mode’s heavy services
+until the user selects it. Show one shared daily quote with author/source attribution
+when available, retrieved dynamically through a replaceable external source/feed (no
+hardcoded quote collection or fabricated attribution), cached locally, refreshed at
+most once per local calendar day, deduplicated across rerenders/navigation, and never
+blocking startup or selection. Use cached content on refresh failure and hide the quote
+section if no cache exists. Keep the quote distinct but minimal in Verde, compatible
+with light/dark/pure-dark/custom themes, and do not add dependencies or API credentials
+without approval. Check internet availability and, when offline, explain that the user
+can connect first or choose a local model; do not block local-model selection.
+
+Establish coordinated, restrained selection transitions and the broader motion system
+here, then apply that system across Neelima in a later refinement pass. No 3R-4
+implementation has started. Local skill authoring, the skill manager, and `/` one-off
+skill activation remain reserved for Phase 3S.
+
+### Phase 3R-4A accepted; Phase 3R-4B — Mode Selection UI and State Ownership (2026-11-17)
+
+The 3R-4A architecture audit is accepted. It confirmed that Coding and Study can
+share Neelima's provider/model infrastructure while keeping their state and
+capabilities separate. Phase 3R-4B adds a post-boot mode-selection surface,
+remembers the last explicit choice without auto-entering it, and provides a
+separate Study surface that clearly states its capabilities are not implemented.
+The existing splash, single `ui_boot`, native handoff, failure/retry and shutdown
+paths were left unchanged.
+
+Coding's component tree is mounted on first entry and retained hidden when
+switching modes, preserving task/event ownership, editor state and terminal
+sessions. Active Coding work and pending approvals remain in the Coding state;
+Study/selection show a return-to-Coding status, and provider overlays are
+deferred until Coding is visible. Study receives only a minimal, separate
+session-local namespace; it does not receive Coding tools or use Coding history.
+`last_mode` is optional and safely ignores unknown/malformed JSON values; the
+Rust preference command writes only on an actual explicit change. This is
+navigation state, not authorization. Per-mode Rust capability enforcement is
+still required before Study actions are introduced.
+
+**Verification actually run:** focused UI tests `ui/tests/mode-state.test.js` +
+`motion-css.test.js` — 14/14; `ui/node_modules/.bin/tsc --noEmit -p
+ui/tsconfig.json` — passed; prebuilt `ui_command_acl` integration-test binary
+against current source/permissions — 2/2. Rust settings tests, full suites,
+build, and native/WebView2 acceptance were not run because the dirty worktree's
+Tauri build may rewrite generated schema/build artifacts; those checks remain
+required before formal acceptance. The existing `.tmp/` evidence inventory was
+2,548 files before and after; no build/test outputs were written there. Nothing
+was staged, committed, or pushed. See `docs/PHASE3R-4B-MODE-SELECTION.md` for
+implementation details and limitations.
+
+**Review status update (2026-11-17):** Implementation verified; formal acceptance
+pending native transition evidence. Focused Rust settings tests passed 12/12 in
+an isolated disposable copy; focused frontend tests passed 14/14; TypeScript
+passed; the prebuilt command ACL binary had previously passed 2/2. No blocking
+implementation defect was found. Mounted/native Coding ↔ Study transitions,
+background approval behavior, terminal retention, provider overlay visibility,
+window controls, and shutdown remain assigned to 3R-4E. The two low-severity
+settings-test omissions remain documented in
+`docs/PHASE3R-4B-VERIFICATION.md`. 3R-4B is not formally accepted. 3R-4C stays
+gated on quote-feed privacy, licensing, attribution, and external-network
+approvals; no later checkpoint was started.
+
+**3R-4E native acceptance run (2026-11-17):** A disposable Windows Tauri build
+with a unique test application identifier demonstrated first-run selection,
+remembered-mode prompts without auto-entry, invalid preference tolerance,
+Coding → Study → Coding retention of the Coding DOM/state and an unsent draft,
+loopback PTY retention across switching, window controls on selection/Study,
+and normal shutdown including PTY cleanup. Evidence and limitations are in
+`docs/PHASE3R-4E-NATIVE-ACCEPTANCE.md`. Background provider task/events, both
+approval paths, and provider WebView visibility were not tested because the
+isolated profile had no provider credentials or service. One boot-failure jsdom
+regression failed waiting for a null `textContent` element; it is recorded for
+follow-up. The isolated Rust settings test compiled but its Windows test process
+exited with `0xc0000139` before producing harness results. An initial launch briefly used the production identifier before
+profile isolation was verified; it was closed before interaction, but a normal
+application log write cannot be ruled out. No production implementation was
+changed. 3R-4B remains implementation verified, native acceptance pending,
+and not formally accepted.
+
+**3R-4E targeted completion pass (2026-11-17):** Kept the original acceptance
+evidence intact and added a separate completion evidence directory. Diagnosed
+the boot-failure regression as a stale test assertion: successful retry now
+lands on mode selection, not the Coding titlebar. Updated the test to assert
+boot-applied workspace state and selector presence; the focused 32-test UI
+startup/mode/motion group now passes 32/32. Rebuilt the isolated test-ID native
+app with the selector header adjustment: screenshot confirms top-edge brand and
+top-right controls, physical pointer drag moved the window 70x55 pixels, and
+normal close exited cleanly. Provider task/events, approvals, and provider
+visibility remain untested because no provider session or safe credentials are
+configured. The full Tauri-linked Rust test process still fails with
+`0xc0000139` after direct System32 import checks and a static-CRT attempt. A
+minimal isolated harness compiling the repository's actual `settings.rs` with
+supporting shims passed all 12 settings module tests. This verifies the
+settings behavior but does not resolve the full app-linked test executable
+failure. 3R-4E is still partial and 3R-4B remains unaccepted. Details and
+artifacts are in `docs/PHASE3R-4E-NATIVE-ACCEPTANCE.md` and
+`.tmp/phase3r4e-completion-20261117-203338/`.
+
+**3R-4E provider-backed pass (2026-11-17):** Preserved all prior evidence and
+captured the starting worktree and `.tmp/` inventory in a fresh directory.
+No real provider could be used safely: the isolated app profile had no
+configured providers, Ollama was unavailable, and LM Studio reported no valid
+running installation. Accordingly, real background task/event delivery,
+normal approval, browser-bridge approval, and authenticated Provider WebView
+visibility are each **Not tested**; no mock or simulated event was presented
+as provider acceptance. The frontend regression command was rerun with 32/32
+passing and TypeScript passed. The existing 12/12 settings-harness evidence was
+preserved without rerunning it. A test-only output-directory override was
+added so this suite writes its generated bundle into fresh evidence instead of
+overwriting the prior `.tmp/3r2-followup` output. Recommendation remains
+partial acceptance; 3R-4B is not accepted. No 3R-4C/4D/Phase 4 work began.
+
+**3R-4E normal-profile provider-backed completion pass (2026-11-17):** With
+explicit user authorization, ran a real ChatGPT-backed task in a disposable
+workspace using the normal profile, without copying credentials or changing
+provider, permission, or approval settings. The task stayed visible as
+background Coding work while Mode Selection was shown, completed, and its
+single requested file was verified on disk. Native child-window inspection
+confirmed the provider WebView is visible in Coding, hidden (not destroyed)
+in Mode Selection, and visible again on return. The provider diagnostic was
+ready/connected/logged-in. Pending approvals remain untested because the
+normal profile uses `full_access`; neither normal nor browser-bridge approval
+was forced by changing settings or using a risky action. One UI execution
+check still reported `Unverified` despite the exact test file being present,
+so this pass does not claim the audit panel passed. The profile settings were
+restored byte-for-byte (matching original SHA-256); one test task remains in
+normal history. Temp cleanup was blocked by shell safety policy. Focused UI
+tests passed 32/32 and TypeScript passed; the 12/12 isolated settings harness
+remains prior evidence, and the linked Rust test runner's `0xc0000139` is still
+unresolved. 3R-4E remains partial and 3R-4B unaccepted. No 3R-4C/4D work began.
+
+**3R-4E normal approval follow-up (2026-11-17):** Per the user's constraint,
+used only the already-authenticated ChatGPT test profile; Gemini was not
+selected or contacted. In a fresh empty temp workspace, temporarily changed
+the in-app permission mode from `full_access` to `ask_all`. A ChatGPT task
+requested one `write_file`; the exact path/content and preview were inspected
+before approval. While awaiting approval, Mode Selection displayed the
+background approval notice; returning to Coding showed the same actionable
+card. Approved only the single disposable file write, and verified its exact
+34-byte content on disk. The execution-check panel still reported
+`UNVERIFIED` for a different claimed `probe.txt` path; not counted as a pass.
+Browser-bridge approval remains untested: the extension/native host is not
+installed/registered, and repository docs say that integration is not yet
+included; no mock was substituted. Restored settings from the exact backup and
+confirmed original SHA-256 `74C379F4CA097B2BE7B6F7803D4191E95673029650CD598AD7B2BCBAF8D9D110`.
+The app closed with no process/CDP listener remaining. The test task remains in
+history, and the disposable workspace is retained. Evidence:
+`.tmp/phase3r4e-normal-approval-20261117-221846/`. 3R-4E remains partial and
+3R-4B unaccepted pending browser-bridge acceptance/waiver and the existing
+full Rust runner limitation.
+
+**3R-4E execution-check investigation (follow-up):** The `UNVERIFIED` row from the normal-approval pass was traced to a real product defect, not a model false claim. The stored task transcript (`6424cdacc6ff425d9cc66e6b60fc0086`) shows the summary and ledger both naming `approval-probe.txt`, while the emitted row named `probe.txt`. Root cause: in the claim tokenizer's character class, `.-/` parsed as the range `.`-`/`, so `-` was not a member and `approval-probe.txt` matched only from `probe.txt` onward. The hyphen is now the last class member; `recorded_matches_claim` needed no change. Two regression tests were added (the exact acceptance transcript verifying, and `other-probe.txt` still unverified against an `approval-probe.txt` write). `cargo test --lib agent::tests` passed 39/39 and full `cargo test --lib` passed 358/358. No UI file changed; `verdict.ts` already handles the corrected "verified against recorded file operations" shape. The native panel was not re-run, per instruction not to repeat successful native tests, so corrected native output is not claimed. Browser-bridge approval is formally deferred until a registered Native Messaging host and backend transport exist (repository docs state the integration is absent; the machine had no extension/host registration); it is not counted as a mode-selection failure and no mock was substituted. 3R-4E stays partial and 3R-4B stays implementation-verified/native-pending. The `0xc0000139` linked Rust runner and the historical skills rename flake remain unresolved. Evidence: `docs/PHASE3R-4E-EXECUTION-CHECK-INVESTIGATION.md` and `.tmp/phase3r4e-normal-approval-20261117-221846/`. No commit, push, reset, clean, stash or branch switch.
+
+**3R-4E Rust runner `0xC0000139` investigation (follow-up):** Root-caused, no source change. The lib unit-test exe (`neelima_lib-<hash>.exe`) imports `TaskDialogIndirect` from comctl32 v6 through wry/tauri but has no embedded manifest (`objdump -p` shows the `comctl32.dll` import; no UTF-16 Common-Controls string). Cargo cannot embed a manifest into that target, so without the external `<exe>.manifest` the Windows loader binds comctl32 v5 and aborts with `STATUS_ENTRYPOINT_NOT_FOUND` before `main`. The repository already ships the fix: `scripts/test-rust.mjs` (npm `test:rust`) runs `cargo test --no-run`, writes `src-tauri/tests/app.manifest` beside every test exe, then runs the suite; `README.md` documents this. The 3R-4E isolated copy invoked a bare `cargo test` with its own target dir, so the freshly built exe had no sibling manifest; compilation succeeded and zero tests ran. A/B evidence: removing the sibling produced exit `-1073741511` (`0xC0000139`) with empty output; the sanctioned runner passed `--lib` 358/358 and `--lib agent::tests` 39/39. A bare `cargo test` in a fresh target directory still aborts; that requirement is unchanged, and no `.cargo/config.toml` runner or build-system change was added (tooling decision left open). The earlier "unresolved runner failure" classification is corrected: it was an invocation error, not a product defect. 3R-4E remains partial (browser-bridge deferred, corrected panel not re-verified natively) and 3R-4B remains implementation-verified/native-pending. The historical skills rename flake is unaffected. Evidence: `docs/PHASE3R-4E-RUST-RUNNER-0XC0000139.md`, `.tmp/3r4e-runner/runner-lib.log`. No commit, push, reset, clean, stash or branch switch.
+
+**3R-4E targeted native panel re-check (follow-up): Blocked by provider state; no native pass claimed.** Built the current source (`cargo build`, debug `neelima.exe` 31,378,752 B) and launched it on the normal profile with CDP on 9223 (no `WEBVIEW2_USER_DATA_FOLDER`; no permission change). A disposable workspace was made active via a settings backup/injection that touched only `workspaces` and `active_workspace_id`; the pre-test SHA-256 was `74C379F4CA097B2BE7B6F7803D4191E95673029650CD598AD7B2BCBAF8D9D110` and the restored file matched exactly. Mode selection → Coding, composer input and `Send task` all worked. The provider accepted the request (`Request: submitted · chatgpt`) but produced no assistant turn after five minutes (`capture-miss … assistant turns: 0, user turns: 2; dom={"blocks":[]…}`); the provider window was on an unrelated ChatGPT Search conversation. Neelima correctly reported no complete reply and performed no file operation or approval; the task was cancelled and the workspace contains only `.neelima/` metadata. Two user turns were added to the provider page and are disclosed in `.tmp/3r4e-panel-check/RESULT.md`; no mock or seeded transcription was used. App closed, CDP gone, Vite server stopped, port 1420 free. **Decision recorded:** browser-bridge approval is outside the 3R-4E acceptance boundary (no shipped transport), deferred to a future integration checkpoint rather than an indefinite blocker; 3R-4E approval acceptance covers the verified in-app surface. 3R-4E stays partial because the corrected execution panel was not observed natively; 3R-4B status is unchanged for review. Evidence: `.tmp/3r4e-panel-check/` and `docs/PHASE3R-4E-NATIVE-ACCEPTANCE.md`. No source change in this attempt and no commit, push, reset, clean, stash or branch switch.
+
+**3R-4B formal acceptance (2026-11-18):** 3R-4B — Mode Selection UI and State Ownership — is **accepted**. The acceptance rests on the implementation review plus the native mode-switch coverage recorded in 3R-4E: selection after boot with neither mode auto-entered, Coding ↔ Study/selection switching with the Coding subtree mounted, task events and a pending approval retained across the switch, provider WebView visible in Coding / hidden but not destroyed in selection / visible on return, restored Coding route, and native window controls. Browser-bridge approval is outside the 3R-4B boundary: no Native Messaging host or backend transport ships, so it moves to its own future integration checkpoint rather than blocking mode selection, and no mock was accepted in its place. The per-mode authorization prerequisite remains: Study must not gain an action without Rust-side capability/session validation. 3R-4E stays **partial** with one remaining item — native confirmation of the corrected execution-check panel — which is blocked on a responding provider conversation, not on a product defect; its tokenizer fix is unit-tested against the exact acceptance transcript. Status lines updated in `docs/PHASE3R-4B-MODE-SELECTION.md`, `docs/PHASE3R-4B-VERIFICATION.md` and `docs/PHASE3R-4E-NATIVE-ACCEPTANCE.md`. The ChatGPT Library roadmap/work-done logs are not present in this repository, so no duplicate repository copies were created; acceptance text was supplied to the user for those logs. No commit, push, reset, clean, stash or branch switch.
+
+**3R-4E closeout preparation (follow-up):** Reviewed the current 3R-4E records for accuracy. The tokenizer fix and both regressions are documented correctly (character-class range, exact acceptance transcript, distinct-file case, `cargo test --lib` 358/358 and `agent::tests` 39/39), and the panel remains the only outstanding 3R-4E item. Two stale statements that said the native panel "was not re-run" were corrected: one targeted attempt was made and was inconclusive because the provider produced no assistant turn, so no native pass is claimed. Prepared a minimal, isolated retest without running it: `docs/PHASE3R-4E-PANEL-RETEST-PROCEDURE.md` plus `.tmp/3r4e-panel-check/retest.js`, reusing the existing CDP harness and disposable-workspace setup. The runner refuses a non-empty workspace, a non-active workspace, a non-`full_access` mode, an already-running task or a missing UI; sends exactly one prompt; waits for the panel; and classifies PASS (row `verified against recorded file operations — hyphen-panel-check.txt`, no `unverified`, exact file bytes), FAIL (unverified/truncated name or wrong bytes), INCONCLUSIVE (no assistant turn/row), or REFUSED (nothing sent). The truncation assertion is hyphen-aware, so `hyphen-panel-check.txt` cannot be mistaken for a truncated token. `setup.js` now refuses to overwrite a previous settings baseline without `--force`; syntax checks passed and the guard was exercised without changing settings (SHA-256 still `74C379F4CA097B2BE7B6F7803D4191E95673029650CD598AD7B2BCBAF8D9D110`). No provider turns were added, no retest was run, no approval/mode/terminal tests were repeated, and no source changed. 3R-4B remains accepted and was not revisited; 3R-4E remains partial with only the native panel confirmation outstanding. No commit, push, reset, clean, stash or branch switch.
+
+**Phase 3S Skills Experience architecture audit (read-only):** Completed `docs/PHASE3S-SKILLS-ARCHITECTURE-AUDIT.md` without changing source, settings, dependencies, skills or evidence. Findings: the current skill system is GitHub-import-only (`skills.rs` preview/install/atomic update with upstream-hash preservation), has no origin/version field, and stores app skills under the per-user config dir plus optional workspace `.neelima/skills` (excluded from checkpoints). Skills are injected only into the first message of a new task through `task_context` (max 8, 64–12000 tokens, 48 KiB, untrusted wrapper); `ui_task_continue` hard-codes an empty skill context, so the composer's Skills picker is silently inert on continuations. The composer loads the skill list once on mount, does not refresh on workspace change or after install, and swallows list errors as an empty library; Settings and Marketplace duplicate the manager logic. No local create/save/edit path, no AI authoring, no `/` picker and no per-prompt selection exist. The audit proposes a backward-compatible manifest v2 with server-set `origin`, atomic local create/save using the existing path/symlink/size guards, a shared origin-aware manager, a chip-based `/` composer picker whose tokens are ephemeral and never alter persistent selections, and addition of skill parameters to `ui_task_continue`. AI authoring is recommended as a Rust-enforced no-tools task mode (tool blocks rejected before execution) rather than a prompt-only request; a single-shot provider command is the alternative. It defines five implementation phases (manifest origin → local create/edit → slash/continuation → AI draft → detach/docs → native acceptance) with dependencies and ten open decisions. No implementation began; 3R-4B remains accepted and 3R-4E remains partial with its single native panel item. No commit, push, reset, clean, stash or branch switch.
+
+**Phase 3S-1 Skill manifest origin and shared manager (2026-11-18):** Implemented only 3S-1 after the approved baseline and clarifications A–E were folded into the audit. Manifest v2 adds `schema`, server-set `origin`, `installed_at` and `updated_at` with serde defaults, so existing v1 files still load; legacy provenance is inferred as GitHub only when `source_repo` passes the existing `OWNER/REPO` allow-list, and empty/malformed provenance becomes `unknown` (never local, never updatable, clarification B). Install/update writes schema 2 with `origin: github` and timestamps while preserving `enabled`, `installed_at` and every existing staging/backup/upstream-hash preservation rule; loading never writes (lazy migration, decision 10). Rows expose `can_update`/`update_blocked_reason`, and `ui_skill_update_preview` now calls `ensure_updatable` before any GitHub request, so local/unknown skills are refused server-side rather than merely hiding a button. The duplicated row markup and `Skill` type were replaced by `ui/src/skills.ts` and a shared `SkillRow` used by Settings → Skills and Marketplace; non-GitHub rows show an origin badge and no update control, and an unknown row cannot become updatable from a stale flag. Tests: focused `skills::tests` 9/9; sanctioned full Rust runner exit 0 with library 360/360 (+2) and workspace 436 passed/0 failed; UI suite 402/402 exit 0; `tsc --noEmit` and the Vite production build both exit 0. No local writer exists yet (3S-2), no `/` picker or continuation fix (3S-3), no AI authoring or detach, and no native acceptance (3S-6); unknown-origin skills have no repair flow, legacy manifests stay schema 1 until explicitly rewritten, and `installed_at` is not backfilled. Composer stale-list and continuation defects remain untouched. 3R-4B stays accepted and 3R-4E stays partial with its single native panel item. No dependency, capability, permission, settings, installer or confinement change; no commit, push, reset, clean, stash or branch switch, and all pre-existing uncommitted work and `.tmp/` evidence were preserved. Evidence: `docs/PHASE3S-1-MANIFEST-AND-SHARED-MANAGER.md`, `.tmp/3s1/`.
+
+**Phase 3S-2 local skill library and editor (2026-11-18):** Implemented only 3S-2 under the approved decisions: app-level store, Settings-only authoring, `SKILL.md` 48 KiB / other files 256 KiB / 512 KiB total / 50 files, create-name-description-then-edit, supporting-file deletion with confirmation and no SKILL.md deletion, non-empty frontmatter `name:`. Rust now owns absolute precedence: a shared validator rejects traversal, empty segments, backslashes, `:` ADS paths, trailing dot/space, reserved Windows device names (including with extensions), case-only duplicates, non-text extensions, the reserved manifest name and every size cap; `ui_skill_local_create`, `ui_skill_local_save`, `ui_skill_local_files` and `ui_skill_file_read` resolve the app root themselves (no location or filesystem path from the frontend), the read path reuses canonical containment/symlink checks and is local-origin-only. Writes stage into `.local-stage-*`, back up to `.backup-*`, rename into place and remove the backup; revisions are monotonic (`updated_at = max(now, previous+1)`) so a stale editor is refused before staging, and a `#[cfg(test)]` injected commit failure proves byte-identical rollback with no leftover writer directories; `installed()` now skips dot-prefixed writer state. The Settings dialog creates then edits files, shows byte counters, refuses deletion of SKILL.md, confirms discards, restores focus and displays Rust refusals verbatim; the row gains Edit only for `local`. Verification: focused `skills::tests` 13/13, `ui_command_acl` 2/2, UI 407/407 exit 0, tsc and Vite build exit 0; the first full Rust run failed `agent_loop_e2e::stop_command_cancels_a_running_task` once (terminal Cancelled but the "stopped by user" event missing from the snapshot), then passed 5/5 focused repetitions and a full rerun exit 0 with library 364/364 and agent e2e 31/31 — classified as an unresolved intermittent test race unrelated to skills, with no code changed for it. Native acceptance used the isolated `com.neelima.3s2acceptance` identifier, guard-verified binary, isolated profile and app library: create, edit, add `notes.md`, save, reopen and save again all passed; disk hashes matched the reviewed bytes, manifest was `origin=local`/`schema=2` with hashes, revision advanced, no stage/backup remained, and the row showed Local/Edit/Inspect/Uninstall with no update control. The shipping profile was not read or written. Limitations retained: rollback and stale revisions are unit-only, a hard kill mid-swap can leave a skipped `.backup-*`, revision is a timestamp rather than a content hash, the editor loads all files at open, and rename/export/import/AI authoring/detach/workspace creation remain out of scope. 3R-4B stays accepted and 3R-4E stays partial. No commit, push, reset, clean, stash or branch switch; pre-existing work and `.tmp/` evidence preserved. Evidence: `docs/PHASE3S-2-LOCAL-SKILL-LIBRARY.md`, `.tmp/3s2/`.
+
+**Phase 3S-2 recovery follow-up (2026-11-18):** Closed the review blocker without touching GitHub install/update behavior. Root cause: `save_local` renamed the installed skill to `.backup-*` before renaming the staged copy into place, so a crash between those renames hid the skill with no recovery. New `recover_local_library(root)` runs from `ui_boot` before the shell lists anything, restricted to local-origin writer state: a single complete, link-free backup is restored when the installed path is empty and reported/logged ("Recovered local skill '<id>' from an interrupted save."); any existing installed directory always wins and leaves backups untouched and un-warned; multiple backups for a missing skill are left for manual recovery and reported; incomplete `.local-stage-*` saves are reported but never applied; unreadable/symlinked directories are skipped; non-local (GitHub) backups are ignored. Every effect is a single rename, so a second boot is silent and idempotent. Tests: four new Rust cases (restore + idempotency, installed-wins, ambiguous backups + stage, GitHub untouched) take focused `skills::tests` to 17/17; full sanctioned Rust rerun exit 0 with library 368/368, agent e2e 31/31 and 444 total; UI 407/407 exit 0; tsc/Vite exit 0. Native: with the app stopped, the real acceptance skill was renamed to `.backup-*` (the exact post-backup crash state), the isolated guard-verified build booted, recovery restored the skill before Settings listed it, both SHA-256 hashes and the revision matched the pre-crash state, the row rendered, no backup or stage remained, the app log recorded the recovery, and a reload changed nothing. Remaining limitation: a leftover backup after a completed swap is preserved silently rather than collected, and a never-committed stage is reported but not auto-applied; there is no cleanup UI. 3R-4B remains accepted and 3R-4E partial; no commit, push, reset, clean, stash or branch switch. Evidence: `docs/PHASE3S-2-LOCAL-SKILL-LIBRARY.md`, `.tmp/3s2/recovery-native.json`, `.tmp/3s2/recovery-restored-1280x800.png`.
+
+**Phase 3S-3 composer skill experience (2026-11-18):** Implemented only 3S-3 under the approved behaviours: the outgoing skill selection is the ordered, deduplicated union of persistent checkboxes (first) and prompt-only chips (second), with a shared 8-skill cap that blocks the send instead of trimming; chips are consumed only after the backend accepts a task or continuation and survive failures with the user's draft; `/` opens the picker only at draft start or after whitespace and never for paths or URLs, and selecting an item removes exactly the token while restoring focus and the caret. `ui/src/composerSkills.ts` holds the pure ordering/token/filter rules; the composer reloads the library on workspace change and on a new `skillsRevision` bumped by Settings and Marketplace writes, shows list failures as retryable instead of an empty library, and reports the union size rather than double-counting a checked skill that also has a chip. On the Rust side, `skill_context_for` is the single authority for both commands and runs `skills::validate_root_under` plus `skills::task_context`; `ui_task_continue` gained `skill_ids`/`skill_budget` and resolves them only after the source transcript, task metadata and workspace match are proven, before any active task is published. Verification: focused composer suite 20/20, full UI 415/415 exit 0 after one unrelated `shell-jsdom` "Fix parser" wait passed on rerun, sanctioned Rust library 369/369 exit 0, agent e2e 33/33 exit 0 (including the new selected-skill prompt-boundary test), tsc and Vite build exit 0. Native acceptance used the isolated `com.neelima.3s3acceptance` identifier, guard-verified binary, isolated profile and app library, and CDP 9392: the real Rust listing showed the seeded `Review` skill, `/` offered it, selection produced a chip and emptied the token with the checkbox unchanged, chip removal left the checked box intact, `prefix /rev` kept `prefix ` and added a chip, and the shipping `settings.json` SHA-256 `74C379F4CA097B2BE7B6F7803D4191E95673029650CD598AD7B2BCBAF8D9D110` and mtime were unchanged; the isolated process was stopped afterward. The interaction pass did not itself send a task (native new-task/continuation execution was added in the follow-up below); chips are session-only and cleared on workspace switch; the picker matches name/id only; a checked skill with a chip still shows the chip until send; arrow-key navigation is covered by jsdom but not native. 3R-4B remains accepted and 3R-4E remains partial with its single native execution-panel item. No dependency, permission, capability, workspace-confinement or GitHub installer change; no AI authoring, detach or export/import; no commit, push, reset, clean, stash or branch switch, and all pre-existing uncommitted work and `.tmp/` evidence were preserved. Evidence: `docs/PHASE3S-3-COMPOSER-SKILLS.md`, `.tmp/3s3/`.
+
+**Phase 3S-3 native execution follow-up (2026-11-18):** Added the missing native new-task and continuation evidence without changing source. No local model server was available, so the isolated `com.neelima.3s3acceptance` build used the manual relay provider, whose `relay-outbound` event exposes the exact prompt handed to the provider. A disposable workspace was made active; the shipping `settings.json` remained byte-identical (`74C379F4CA097B2BE7B6F7803D4191E95673029650CD598AD7B2BCBAF8D9D110`, same mtime). Round 1 selected the seeded `Review` skill through `/rev` and sent `What is this?`; the native relay prompt contained `[UNTRUSTED SKILL: Review | app:review]`, the skill body, and `TASK: What is this?` with no `/rev`. After a `DONE:` reply, round 2 sent `Follow up` with `/rev`; its relay prompt again contained the full skill block plus the prior `What is this?` context and `TASK: Follow up`. Both tasks finished `status: done` with one iteration and the same conversation ID, and each transcript contains the skill note and user prompt. Two harness corrections were needed (the token remover intentionally leaves the preceding space; manual tasks must receive a `DONE:` reply) and neither was a product defect. No implementation file changed. Evidence: `.tmp/3s3/new-task-prompt.txt`, `.tmp/3s3/continuation-prompt.txt`, `.tmp/3s3/execution-acceptance.json`, `.tmp/3s3/execution-new-task-1280x800.png`, `.tmp/3s3/execution-continuation-1280x800.png`. 3S-3 remains awaiting review; 3R-4B accepted, 3R-4E partial and untouched. No commit, push, reset, clean, stash or branch switch.
+
+**3S-3 formal acceptance (2026-11-18):** 3S-3 — Composer Skill Experience — is **accepted** and closed. The review confirmed the implementation and the native new-task/continuation evidence: both provider-bound prompts contained the selected `Review` skill block and body, omitted the `/rev` token, and the continuation carried prior context; both tasks completed and shared one conversation; the isolated run left shipping settings unchanged. The manual relay is accepted as evidence of Neelima's prompt construction and handoff, not of external-model execution quality. Accepted scope covers the `/` picker, prompt-only chips, ordered deduplicated union, 8-skill cap, continuation skill parameters, refresh/retry behavior and the Rust-side selection authority. AI authoring, detach, export/import and workspace-level local skills remain future work. 3S-1, 3S-2, 3S-3 and 3R-4B are accepted; 3R-4E remains partial with its native execution-panel item. No source change in this acceptance step and no commit, push, reset, clean, stash or branch switch. Records: `docs/PHASE3S-3-COMPOSER-SKILLS.md`, `NEELIMA_PROJECT_LOG_2026-10-20.md`.
+
+**Phase 3S-4 AI-authoring isolation design (2026-11-18, read-only):** Completed `docs/PHASE3S-4-AI-AUTHORING-ISOLATION-DESIGN.md` without starting implementation. Audit finding: the normal agent task path cannot satisfy “no workspace writes / no tool execution / no ledger entry” by adding a no-tools flag, because `agent::run` unconditionally snapshots a workspace checkpoint (`agent.rs:475` → `checkpoints.rs:554`), builds workspace context (`context::select_for`), publishes a history task, and creates an action-ledger record before approval/refusal (`record_action_begin`, `agent.rs:240`/`978`). The proposed design is a dedicated authoring operation that reuses only `build_provider`, settings, cancellation and the existing local-skill validator/writer: no `AgentInput`, `Workspace`, task, checkpoint, context, protocol parser, approval channel or action ledger. Commands `ui_skill_author_start/cancel/reply`, a single-flight authoring slot, strict bounded JSON (`files` map), explicit rejection of ```tool replies, and draft-only output were specified; the user must click Create skill, which calls the existing atomic `ui_skill_local_create`. The design covers local/manual providers first, optional web consent later, path/device/ADS/case/size enforcement via `validate_local_bundle`, no-side-effect tests, native manual-relay acceptance, and eight open decisions for approval (dedicated operation vs flagged agent mode, provider scope, contract, persistence, concurrency, limits, relay UI, tool-fence policy). No source, settings, dependency, permission or `.tmp/` evidence changed. 3S-3 remains accepted; 3R-4B accepted; 3R-4E partial and untouched. No commit, push, reset, clean, stash or branch switch.
+
+**Phase 3S-4 isolation design revision (2026-11-18):** Revised `docs/PHASE3S-4-AI-AUTHORING-ISOLATION-DESIGN.md` after approval of all eight architecture decisions. The document now fixes the dedicated operation (no `AgentInput`/`agent::run`), local+manual providers only for 3S-4a with Rust-side rejection of `web:` IDs, strict bounded JSON (`files` map), memory-only drafts, serialization against ordinary tasks, dedicated authoring relay UI, and hard refusal of protocol-shaped tool messages. It also specifies the five additional requirements: Rust-owned state/command boundary with no mode or workspace parameter; complete output validation (raw-size before JSON allocation, unknown fields, exact and case duplicate paths, `SKILL.md`/`name:`, existing bundle validator re-run at save); no implicit saving or persisted draft; tool refusal that rejects tool-shaped replies but allows ordinary skill documentation that discusses tools; and provider-neutral parsing with explicit contract errors instead of provider-specific structured-output assumptions. Added no-side-effect verification for workspace, Git state, action ledger, history, approvals, timeout/cancel, traversal and explicit-save paths. No implementation or source change; awaiting review of the revised design before 3S-4a begins. 3S-3 accepted; 3R-4B accepted; 3R-4E partial and untouched. No commit, push, reset, clean, stash or branch switch.
+
+**Phase 3S-4a AI skill authoring with strict isolation (2026-11-18/19):** Implemented only 3S-4a under the approved design. Authoring is a dedicated Rust operation (`skill_author.rs`), not an `AgentInput` mode: it never constructs a workspace, checkpoint, project context, history task, active task, approval channel, protocol parser or action-ledger entry. `AuthoringSlot` owns single-flight state (`Preparing`/`AwaitingReply`), request-ID matching and cancel/stale-completion rejection; `ui_skill_author_start`, `ui_skill_author_cancel` and `ui_skill_author_reply` accept only a description/provider/request ID or reply, with no mode, tool flag, workspace, output path or save parameter. A dedicated `build_authoring_provider` accepts `manual`, `ollama` and `lmstudio` only and refuses every `web:` ID in Rust; local authoring providers use a private request registry and the manual provider is silent, so authoring never appears in `ui_request_log` or the Chat relay. The reply contract is strict bounded JSON (128 KiB checked before parsing, one optional outer `json` fence, `files` only, exact duplicate keys rejected by a custom visitor, case-only duplicate paths and all path/size/extension rules enforced by the shared `validate_local_bundle`, required `SKILL.md` with non-empty `name:`). Whole-reply fenced `tool` blocks and tool-shaped top-level objects are refused as tool calls; valid skill documentation that discusses tools is accepted. Generated drafts stay in the dedicated dialog's memory; only an explicit **Create skill** calls the existing `ui_skill_local_create`, which revalidates the reviewed map and uses the existing atomic writer. Task start/continue refuse while authoring is active and authoring refuses while a task runs, using shared `check_task_start`/`check_authoring_start` helpers called under the active-task lock. Verification on final source: focused `skill_author` 18/18; sanctioned full Rust runner 464 passed/0 failed exit 0 (lib 387, `acl_coverage` 2, `action_bridge_e2e` 13, `agent_loop_e2e` 32, `browser_bridge_test` 13, `emit_probe` 1, `full_access_trace` 5, `full_access_ui_smoke` 1, `native_host_contract_doc` 8, `ui_command_acl` 2); full UI 420/420 exit 0; `tsc --noEmit` and Vite build exit 0. The agent E2E count is 32 because a duplicated `#[test]` attribute on the 3S-3 skill-context test had registered it twice; the duplicate was removed and the test still passes. Native acceptance used the isolated `com.neelima.3s4aacceptance` identifier, guard-verified 30 MiB build, disposable profile/library/Git workspace and the real dialog/commands over CDP 9393: authoring opened from Settings; the 905-character manual prompt contained no workspace/profile path or tool names; a fenced tool reply was refused with no create and no task; a valid draft showed `SKILL.md`, `references/checklist.md` and `data.json` with the library still empty; an edited explicit Create wrote exactly one `native-review` skill with the reviewed bytes and managed manifest; a cancel left the library unchanged; and workspace tree/Git HEAD/status, isolated settings, task count and request log were unchanged. The shipping `settings.json` stayed byte-identical (`74C379F4CA097B2BE7B6F7803D4191E95673029650CD598AD7B2BCBAF8D9D110`, same mtime/size), the shipping `skills/` directory stayed absent, 113 shipping task-metadata hashes were unchanged, and the repository status hash was unchanged (`isolation-result.json`: unchanged, no differences); the isolated app closed cleanly on a window-close signal. The first acceptance attempt hit a harness race (Generate is disabled for a tick after reopening while the event listener attaches) and was rerun from a clean profile; no product change was made for it. Limitations: local/manual providers only (web authoring deferred to 3S-4b); native acceptance used manual relay, not a live local model; manual relay shares the 600 s timeout; drafts are memory-only and lost on close/restart; tool refusal is protocol-shape based; no export/import, detach, AI editing or workspace authoring. 3S-4a is awaiting review and is not self-accepted. 3R-4B remains accepted and 3R-4E remains partial with its native execution-panel item untouched. Design notes updated in `docs/PHASE3S-4-AI-AUTHORING-ISOLATION-DESIGN.md`; full report in `docs/PHASE3S-4A-AI-SKILL-AUTHORING.md`; evidence in `.tmp/3s4a/`. No commit, push, reset, clean, stash or branch switch; all pre-existing work and `.tmp/` evidence preserved.
+
+**3S-4a formal acceptance and 3S-4b design review (2026-11-19):** 3S-4a — AI Skill Authoring with Strict Isolation — is **accepted** on the implementation report and supplied evidence. The reviewer confirmed the dedicated Rust authoring operation (not a tool-disabled agent task), the Rust-enforced local/manual allow-list with `web:` refusal, task/authoring mutual exclusion, strict JSON and duplicate-key rejection, protocol-shaped tool refusal without keyword false positives, memory-only drafts, explicit creation through the existing validated writer, the before/after isolation evidence, and the regression results. The duplicated E2E `#[test]` removal was accepted because it removes duplicate execution, not coverage. The documented limitations (live local models not exercised, 600 s manual-relay timeout, no draft recovery, protocol-shape-based refusal, web authoring deferred) are accepted and unchanged. 3S-4a is closed; no 3S-4b implementation is authorized by this acceptance. Prepared the read-only design review `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` for web-provider authoring: it keeps the 3S-4a parser/tool refusal/memory-only draft/explicit-save boundary and proposes a two-phase `start(web)` → consent → `confirm(request_id)` contract where `start` performs no provider construction, mount or network request and the prompt shown is the server-generated one; it covers what leaves and stays (description + fixed prompt only; no workspace, task history, skills or context), provider retention/training/history and provider-side-feature disclosure, per-request non-persistent consent, user-driven sign-in with no automatic credential capture, new-chat vs current-conversation behavior for adapters without a new-chat control, a silent `WebProvider::new_authoring` so authoring creates no normal request-log entry, exclusive webview ownership with task/READY-probe/close guards, one adapter timeout with honest unconfirmed/timeout no-resend semantics, cancellation before/after submission, and a deterministic bundled `app://` authoring fixture so automated and native acceptance need no external network. It lists ten open decisions for approval (consent lifetime, no-new-chat adapters, provider availability, mode availability, timeout, prompt visibility, fixture choice, logging, credential warning, live external acceptance) and explicitly excludes normal Chat web-provider changes, automatic fallback, persistent consent, new dependencies and any implementation before approval. No production source, settings, permissions, dependencies or `.tmp/` evidence changed in this step. 3S-4b remains unauthorized; 3R-4B remains accepted and 3R-4E remains partial with its native execution-panel item. No commit, push, reset, clean, stash or branch switch.
+
+**3S-4b design decisions recorded (2026-11-19):** Revised `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` with the reviewer's ten defaults: per-request non-persistent consent; exact prompt and description shown before sending; prefer a new chat and require explicit current-conversation acknowledgement when only that is available; user-initiated login only; never automatically resend after timeout or uncertain submission; offer only providers that are actually available; Coding mode only initially; keep the 600 s timeout and make it visible; add a deterministic valid-draft `app://` fixture for isolated native acceptance; keep live external-provider verification as a separate, explicitly authorized test. The document now records an exact phase/cancellation transition table (`AwaitingConsent` → `Preparing` → `AwaitingReply`, with confirm/cancel/timeout/error terminal rules), provider-bound consent (confirm cannot target a different or changed profile), best-effort cancellation copy (data already sent may remain with the provider), refusal without an explicit current-conversation acknowledgement, availability rechecked in Rust, a single visible 600 s bound with no automatic resend, and the fixture's limitation that it proves the application workflow but not real external transmission. Remaining presentation defaults (account identity display, fixture visibility, metadata-only cancellation logging, static credential warning) are listed as non-blocking. The design is awaiting formal approval of the full document; no 3S-4b implementation, source, settings, permission or dependency change was made. 3S-4a remains accepted; 3R-4B accepted; 3R-4E partial. No commit, push, reset, clean, stash or branch switch.
+
+**3S-4b design revision 2 (2026-11-19):** Documentation-only revision for the six review corrections; no source, settings, permission, dependency or `.tmp/` change. `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` now (1) snapshots profile ID, adapter ID/name, effective URL, allowed/auth domains, adapter-config fingerprint, new-chat capability and prompt at `start`, and re-compares current settings/adapters at `confirm`, invalidating consent on any difference; (2) defines `ui_skill_author_acknowledge(request_id)` as a separate one-shot, slot-bound acknowledgement, required when no new chat exists or a new-chat attempt fails, never persisted or defaulted true, with a `new_chat_failed` path that returns to `AwaitingConsent` without sending; (3) adds a minimal Rust `SessionMode` (`ui_mode_session_set`, `None`/`Coding`/`Study`) prerequisite because `ui_mode_set_last`/`settings.last_mode` are presentation-only and not authorization, with `start`/`confirm` refusing Study/None, pending consent invalidated on leaving Coding, and direct-invocation tests; (4) adds a 300 s server-side consent TTL with lazy checks, a single timer, `expired` without transmission, task-start cleanup and no persistence; (5) makes request IDs server-generated 32-hex values returned by `start`, with acknowledge/confirm/cancel/reply rejecting unknown/reused/expired/terminal IDs and removing the 3S-4a client-supplied ID; and (6) defines one 600 s deadline starting at `confirm` (before mount) covering mount, login/composer checks, submission and reply capture, with the adapter timeout overridden and no stacked timer. The document records these in §4.1–§4.3, §5, §9, §10, §11 and §14; 3S-4b remains unauthorized pending formal approval. 3S-4a remains accepted; 3R-4B accepted; 3R-4E partial. No commit, push, reset, clean, stash or branch switch.
+
+**3S-4b design pre-approval correction (2026-11-19):** Applied the reviewer's final wording fix in `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md`: the §4.2 transition row now reads `confirm(current)` **without the required acknowledgement** instead of "with no required acknowledgement". Also made the `SessionMode` startup rule explicit in §4.3, §10, §12 and §14: it initializes to `None` on every startup, is never seeded from the persisted `last_mode` preference, and only changes through the actual mode-transition path, so a stale presentation preference can never establish an active Coding session. The reviewer found no new architectural blocker and reported the design ready for approval after that correction. Still design-only: no 3S-4b implementation, source, settings, permission, dependency or `.tmp/` change; no commit, push, reset, clean, stash or branch switch. 3S-4a remains accepted; 3R-4B accepted; 3R-4E partial.
+
+**3S-4b-0 SessionMode authority, acceptance and trust-boundary clarification (2026-11-19):** Implemented only 3S-4b-0 and then recorded the review's documentation clarification. `src-tauri/src/session_mode.rs` adds `SessionMode` (`None`/`Coding`/`Study`), a strict lowercase-only parser, and a mutex-backed `SessionModeState` whose default is `None`; the type has no settings input, so a persisted `last_mode` cannot seed it. `ui_mode_session_set` is label-guarded to the `ui` webview, rejects invalid values before touching state, and is registered/granted through `lib.rs` and `permissions/app.toml`; `ui_mode_set_last` remains untouched and presentation-only. The frontend adds `commitModeSession`, which sends to Rust before committing the visible transition; `chooseMode`, `returnToSelection` and `returnToCoding` all use it, a single-flight ref blocks overlapping transitions, and a failed `last_mode` save still permits the already-authorized runtime mode while a failed Rust transition leaves the current surface unchanged. Verification: focused `session_mode` 5/5, focused mode-state 8/8, full Rust 469 passed/0 failed, full UI 428 passed/0 failed, `tsc --noEmit` and Vite build exit 0. The only change outside the approved eight-file list was adding the existing `ui/tests/mode-state.test.js` to the sanctioned `test:ui` command; the reviewer accepted it as test wiring. The reviewer accepted 3S-4b-0 on review and required one documentation clarification before 3S-4b-1: `SessionMode` is a runtime coordination signal, not proof of user intent or an unforgeable capability; the frontend can invoke `ui_mode_session_set` directly, and future authorization checks must not treat this state alone as evidence that the user genuinely entered a mode. That clarification is now recorded in `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` §4.3, and the document status records 3S-4b-0 acceptance. Generated schema inspection found only the `ui_mode_session_set` token in `acl-manifests.json` attributable to this checkpoint; the `capabilities.json`/`desktop-schema.json`/`windows-schema.json` diffs are the pre-existing startup-splash work. No native acceptance was required or performed for 3S-4b-0. 3S-4b-1 and later phases remain unauthorized; 3R-4B remains accepted and 3R-4E partial. This clarification step changed documentation and review artifacts only, with no source, settings, permission or dependency change since the accepted implementation; no commit, push, reset, clean, stash or branch switch.
+**3S-4b-1 consent preparation, authorization seam and mode-policy split (2026-11-19):** Implemented only 3S-4b-1 under the approved design and decisions 1A/2A. `skill_author.rs` now issues server-generated 32-hex request IDs (`Uuid::new_v4().simple()`), adds `AuthoringPhase::AwaitingConsent`, and owns a slot-bound `ConsentState` with the provider configuration snapshot, exact `authoring_prompt(description)` string, 300 s `CONSENT_TTL`, acknowledged flag and `new_chat_failed` hook. `prepare_web_consent` is a pure function over settings/adapters with no `AppHandle`, webview, relay or provider capability; it records profile/provider and adapter identities, effective URL, allowed/auth domains, an FNV-1a 64 fingerprint over the canonical adapter JSON, declared new-chat availability, prompt and description. `validate_consent` re-reads current settings/adapters and refuses any changed/removed field with `provider_configuration_changed`. Slot operations (`begin_consent`, `consent`, `acknowledge`, `finish_consent`, `reenter_consent`, `expire_if_due`, `expire_at`, `invalidate_consent`) are synchronous and never hold the mutex across `.await`; only `AwaitingConsent` expires or is invalidated by a mode change, while `Preparing`/`AwaitingReply` are untouched. `ui.rs` routes `web:` starts to consent preparation only (no provider builder, mount or send), returns the server ID and exact prompt, arms one ID-guarded 300 s timer, adds `ui_skill_author_acknowledge` and `ui_skill_author_confirm`, reaps expired consent in every authoring command and in task start/continue, and invalidates pending consent from `ui_mode_session_set` when the applied mode is not Coding. Web authoring requires Coding at start and confirm; manual/Ollama/LM Studio authoring is deliberately not mode-gated (decision 2A). `confirm` is authorization-only: it checks mode, configuration and acknowledgement, atomically consumes the consent, emits `authorized`, and returns `{status:"authorized", transmitted:false, provider, prompt}` without constructing a `WebProvider`, mounting a webview, sending a prompt or creating a task/Chat request; the slot is gone and cannot be reused. 3S-4b-2 will replace only this terminal seam. The dialog no longer generates IDs: `ui/src/tauri.ts` calls `ui_skill_author_start(description, providerId)` and uses the returned ID, buffering early `skill-authoring` events and replaying only exact ID matches once. Commands are registered in `lib.rs` and granted through `allow-app-commands`; generated `acl-manifests.json` includes the two new commands. Verification: focused `cargo test --lib consent_tests` 16/16; `cargo test --test ui_command_acl` 3/3; sanctioned `npm run test:rust` 486 passed/0 failed (lib 408 + 2 + 13 + 32 + 13 + 1 + 5 + 1 + 8 + 3); `node --test ui/tests/skill-author-jsdom.test.js` 7/7; `npm run test:ui` 430/430; `tsc --noEmit` and Vite build exit 0. Added `docs/PHASE3S-4B1-CONSENT-PREPARATION.md`, updated the design status/phase note and this log. The browser research/automation distinction is documented only; no browser permission system, consent UI, fixture, native acceptance or web transmission was added. Limitations: the no-transmission guarantee is structural and awaits native 3S-4b-4 evidence; the new-chat selector is declared, not verified; `new_chat_failed` has no production caller until 3S-4b-2; `SessionMode` remains a frontend-callable coordination signal, not an unforgeable capability. No commit, push, reset, clean, stash or branch switch; pre-existing work and `.tmp/` evidence preserved. 3S-4b-2 remains unauthorized.
+
+**3S-4b-1 post-review concurrency correction (2026-11-20):** Closed the reviewer's mode/consent race and did not start 3S-4b-2. The race was real: `ui_skill_author_start` evaluated `session.get()` as the argument to `begin_consent` before the authoring-slot mutex was taken, while `ui_mode_session_set` wrote the mode and then called `invalidate_consent` in a separate critical section. A transition to Study could therefore observe the still-empty slot, after which start inserted an `AwaitingConsent` slot under its stale Coding reading. Confirmation still refused it (it re-reads the mode), but the invalidation invariant was violated and task start stayed blocked until expiry. Fix: `SessionModeState::locked` exposes the mode mutex; `skill_author::reserve_web_consent` holds it across `require_coding_mode` + `AuthoringSlot::begin_consent`; `skill_author::apply_session_mode` holds it across the mode write + `AuthoringSlot::invalidate_consent` and returns the invalidated ID so the event is emitted after both locks release; `ui_skill_author_start` and `ui_mode_session_set` now call those helpers. A transition therefore lands entirely before the reservation (which reads the new mode and refuses) or entirely after it (which invalidates the consent). Lock order is `active-task -> session-mode -> authoring-slot`; nothing takes the active-task lock while holding the other two, so the new nesting is deadlock-free, and no guard is held across `.await`. Confirmation still checks the current mode independently. Local/manual authoring remains available in `None`, `Study` and `Coding`; only a pending `AwaitingConsent` web slot is invalidated, never a running `Preparing`/`AwaitingReply` exchange. Regression tests added: mode-change-before-reservation refused with no slot; reservation-before-transition invalidated and released; entering/staying in Coding keeps consent; running local exchange survives a transition; unavailable-mode and provider checks; and an ACL source-shape test pinning the shared critical section and forbidding a direct `begin_consent` or separate `session.set`/`invalidate_pending_consent` in the two commands. Actual results: `cargo test --lib consent_tests` 21/21; `cargo test --lib session_mode` 5/5; `cargo test --test ui_command_acl` 4/4; sanctioned `npm run test:rust` 492 passed / 0 failed, exit 0. `docs/PHASE3S-4B1-CONSENT-PREPARATION.md` records the issue, fix, lock order and new counts. No UI, parser, save-flow, provider-execution or 3S-4b-2 change; no stage, commit, push, reset, clean, stash or branch switch, and pre-existing work and `.tmp/` evidence were preserved. 3S-4b-1 remains pending review; 3S-4b-2 remains unauthorized.
+**3S-4b-1 formal acceptance (2026-11-20):** 3S-4b-1 — Consent Preparation and Authorization Seam — is **accepted and closed** on the implementation report, the 2026-11-20 concurrency correction and its reported verification. The reviewer confirmed the key improvement: the Coding check + consent reservation and the mode transition + consent invalidation now share one session-mode critical section, so a transition either precedes the reservation (refused) or follows it (invalidated), and no pending web consent can exist outside Coding. The accepted scope is server-generated request IDs, provider-snapshot consent prepared at `start`, configuration comparison at `confirm`, the one-shot current-conversation acknowledgement, the 300 s server-side consent expiry, the authorization-only `confirm` seam (decision 1A) and the Coding-only web policy with local/manual authoring retained in every mode (decision 2A). Confirmation still re-reads the current mode; local/manual providers remain available in `None`, `Study` and `Coding`; `SessionMode` remains a frontend-callable runtime coordination signal, not an unforgeable capability. Reported evidence: focused consent 21/21, session-mode 5/5, ACL 4/4, sanctioned full Rust 492 passed/0 failed exit 0, `cargo check --lib` exit 0; UI tests and TypeScript were not rerun because no frontend file changed, and the two pre-existing `ui.rs` formatting diffs were correctly left untouched. Acceptance is based on the implementation and test report plus the source-shape ACL test; the reviewer did not independently execute the suite or inspect the full diff. 3S-4b-2 remains unauthorized and should receive its own design review first, focusing on WebView ownership, silent submission, provider login handling and the unknown-submission-outcome path. This acceptance step changed documentation only: `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` status/phase table and `docs/PHASE3S-4B1-CONSENT-PREPARATION.md`. No source, settings, permission, dependency or `.tmp/` change; no stage, commit, push, reset, clean, stash or branch switch. 3S-4b-1 is closed; 3S-4b-2 remains unauthorized. 3R-4B remains accepted and 3R-4E remains partial.
+**3S-4b-1 post-audit hardening (2026-11-20):** Closed the three ordering findings from the independent read-only audit without adding any web transmission or starting 3S-4b-2. (1) Mode check + consent consumption are now one decision: `ui_skill_author_confirm` takes the session-mode lock first and calls `skill_author::authorize_web_consent_locked`, which runs inside it and calls the new private `AuthoringSlot::authorize_with`; that method holds the slot lock across configuration/acknowledgement validation, the `deadline <= now` check and the one-time consume. `authorize_web_consent` remains the mode-locking wrapper for tests. Confirm no longer calls `session.get()` or `finish_consent` separately. (2) Configuration validation is atomic with consumption: `SettingsStore::with_locked` keeps the settings mutex and the adapter-list lock held for the whole authorization, so `validate_consent` reads the configuration in force at consumption; no settings refactor was needed and no reusable token is returned. (3) Deadline enforcement moved into the slot operation: `authorize_with` returns `ConsentAuthorization::Expired`, clears the slot once, and the command emits one `expired` event after releasing locks; `consent`/`consent_at` never return an expired consent, and the timer/confirmation race can produce only one terminal outcome. Confirmation lock order is `mode -> settings -> adapters -> authoring-slot`; start remains `active -> mode -> slot`; no reverse path, no guard across `.await`, and events are emitted after locks are released. The authorization receipt, `transmitted:false`, the 300 s TTL, server IDs, local/manual behavior in all modes and the ACL surface are unchanged. New deterministic tests cover confirmation at 299/300/301 s, timer-versus-confirmation at the deadline, both mode orderings, a stale mode write that bypassed the transition helper, duplicate confirmation, settings and adapter changes detected before consumption, a missing acknowledgement that does not consume, and inspection hiding an expired consent. Actual results: focused `cargo test --lib consent_tests` 32/32; `cargo test --lib session_mode` 5/5; `cargo test --test ui_command_acl` 4/4; `cargo check --lib` exit 0; sanctioned `npm run test:rust` 503 passed / 0 failed exit 0 (lib 424 plus integration targets) after one first-run `agent_loop_e2e` failure at 31/32 whose name was not captured; that target then reran 32/32 and the full rerun was clean, recorded as an unresolved intermittent unrelated to the authoring files. UI suite 430/430 exit 0; `tsc --noEmit` and Vite build exit 0. Updated `docs/PHASE3S-4B1-CONSENT-PREPARATION.md` (new dated post-acceptance hardening section, counts and limitations), `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` (3S-4b-1 status and the explicit 3S-4b-2 send-boundary revalidation invariant), and this log; the original 3S-4b-1 acceptance record is intact. Remaining for 3S-4b-2: revalidate profile/adapter/URL/domains/selectors/config, exact approved prompt, current mode, request identity and consent state immediately before the first possible submission; re-arm the consent timer when `reenter_consent` is wired; the consent UI must handle `expired`/`invalidated`. No `WebProvider::new_authoring`, webview navigation, prompt submission, login, 600 s deadline, consent UI or native acceptance was added. No commit, push, reset, clean, stash or branch switch; no pre-existing work or `.tmp/` evidence was discarded. 3S-4b-2 remains unauthorized.
+**3S-4b-2 web-provider execution (2026-11-20):** Implemented the authorized submission path under the user's explicit 3S-4b-2 direction; 3S-4b-3 remains unauthorized. `ui_skill_author_confirm` still performs the atomic mode -> settings -> adapters -> slot authorization, then hands the slot to `Preparing` (one-shot: a second confirm is refused) and builds `WebProvider::new_authoring` from the approved snapshot plus the adapter captured inside the same critical section, overriding `adapter.url` with the snapshot's effective URL. `skill_author::gate_web_execution` revalidates Coding mode, the full snapshot through `validate_consent` (profile, adapter, URL, allowed/auth domains, fingerprint/selectors, new-chat capability) and the acknowledgement before any page interaction and again immediately before `provider.send`; `run_web` submits only the snapshotted prompt and never accepts a caller prompt. `WebProvider::start_new_chat` mounts the approved page, checks login and calls the adapter's `new_chat` RPC; a declared control that the page does not have returns the slot to `AwaitingConsent` with `new_chat_failed`, a fresh 300 s window, a re-armed timer and `consent_required`, without sending. The silent provider creates no request-registry, task, checkpoint, approval or ledger entry (`emit_state` no-op and the backstop transition gated); `task_active` is the busy owner for the run and terminal cleanup clears it, stops the page-side watch with `webprov::abort_active_reply` and hides the pane. One `EXECUTION_TIMEOUT` of 600 s starts at confirm; unconfirmed submissions and timeouts are reported as unknown and never resent. Events: authorized, preparing, submitting, submitted{confirmed}, consent_required, login_required, invalidated{reason}, done, error/timed_out, plus the command-level cancelled/expired. Tests: `cargo test --lib consent_tests` 40/40 (8 new: slot handoff, gate mode/config, missing new-chat, new_chat_failed re-entry with prompt identity, current-conversation ack gate, mode change preserving an authorized run, cancel suppressing a late publish, 600 s contract); `cargo test --test ui_command_acl` 5/5 (new source-shape test: authorize < build < run in confirm, gate < start_new_chat < gate < send in run_web, snapshot prompt, silent provider, normal provider silent:false); full sanctioned `npm run test:rust` 512 passed / 0 failed across 14 targets; `npm run test:ui` 430/430; `tsc --noEmit` and Vite build exit 0; rustfmt clean on skill_author.rs, webprov.rs and ui_command_acl.rs (ui.rs keeps its 3 pre-existing diffs). Limitations recorded: cancellation is best-effort once the send RPC starts (no retraction, no retry); login handoff, prompt preview and consent UI remain 3S-4b-3; generic page push notifications still reach the normal event bus (no registry/task entry); no live provider was used and the gate/ordering are verified structurally, not at syscall level; normal Chat web execution unchanged. Updated `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` (status, roadmap row, implementation note) and `docs/PHASE3S-4B1-CONSENT-PREPARATION.md` (superseded receipt note); acceptance history intact. No commit, push, reset, clean, stash or branch switch.
+**3S-4b-2 post-audit correctness corrections (2026-11-20):** Closed the two Medium findings from the independent 3S-4b-2 source audit plus its two contract/documentation defects; 3S-4b-3 was not started. (1) *Request-owned webview cleanup:* shared cleanup was unconditional, so a runner that had been cancelled could clear a newer request's `task_active`, abort its reply watch and hide its pane. `webprov::ExecutionLease` now records which execution owns the shared provider webview: `claim_webview` takes it (a newer request displaces the previous owner), `release_webview` performs the entire cleanup — clearing `task_active`, `abort_active_reply` and `hide_if_any` — inside the lease critical section and only for the current owner, and `ui_skill_author_cancel` revokes the lease synchronously. A stale runner therefore finds itself without the lease and performs no shared cleanup; its terminal event is still suppressed by the existing slot check. (2) *Submission-start linearization point:* the second gate ran before `provider.send`, but `send_inner` then did `wait_ready`, `page_info`, login waits (up to 180 s), a composer re-check and a 3 s reply-baseline capture before the page click, so a transition to Study during that window did not stop the submission. `WebProvider` now carries an optional `SubmitGuard`; `commit_submission` is called inside `send_inner` immediately before the `send_message` RPC, and the authoring guard is `skill_author::begin_submission`, which under the session-mode lock requires Coding mode, the same request still holding the webview lease and slot phase `Preparing`, then moves the request to the new `AuthoringPhase::Submitting` exactly once (a duplicate start is refused). Lock order stays `mode -> lease -> slot`, no guard is held across `.await`, and `ProviderError::NotAuthorized` maps to `invalidated {reason: mode_changed|submission_refused}` with no page call evaluated. Cancellation now reports `committed: true` when the submission-start had already passed (phase `Submitting`/`AwaitingReply`), so a cancel after that point is presented as best-effort and never as proof that nothing was sent. (3) The stale `ui_skill_author_confirm` documentation now describes the actual behaviour (atomic authorization, one-shot consumption, `Preparing` handoff, silent provider construction, execution start, `status: "started"`). (4) `AuthoringConfirmResult` in `ui/src/tauri.ts` now matches the real response (`{request_id, status: "started", provider, prompt}`); the obsolete `authorized`/`transmitted` receipt is gone, with a UI source-contract test and an ACL assertion to stop drift. Event leakage was assessed and documented rather than refactored: `provider-login-required`, `provider-login-unverified`, `provider-bridge-unreachable`, `provider-page-ready`, `provider-unmounted` and `assistant-captured` still reach the normal `evt` bus during silent authoring, but none carries the prompt, draft, file content or credentials; the recommended 3S-4b-3 change is to route them through the authoring event stream (or map login/bridge notifications onto `login_required`) while keeping login handoff working. Tests added (15): stale runner cannot clean up a newer execution, old timeout cannot clear a newer execution, the owner's cleanup is unchanged and idempotent, claim displaces the previous owner, submission-start commits once and only for the lease owner, refuses after leaving Coding without committing, refuses after cancel and for a superseded request, cancel after commit is reported as best-effort, plus the page-boundary shape tests (a refused decision never evaluates the submit call, an accepted one reaches it once, normal Chat has no guard). Actual results: `cargo test --lib consent_tests` 48/48; `cargo test --lib webprov::tests` 50/50; `cargo test --lib session_mode` 5/5; `cargo test --test ui_command_acl` 5/5; sanctioned `npm run test:rust` 524 passed / 0 failed across 14 targets exit 0; `npm run test:ui` 431/431 exit 0; `tsc --noEmit` and Vite build exit 0; rustfmt clean on `skill_author.rs` and `webprov.rs`, `ui.rs` keeps its 3 pre-existing formatting diffs. One intermediate run failed `skill_author::tests::slot_is_single_flight_and_rejects_stale_completion` because a new assertion assumed a local `Preparing` cancel; the assertion was corrected to the real semantics (that test cancels an `AwaitingReply` exchange) and the suite passed. Limitations unchanged and explicit: the residual window after the `send_message` eval is the committed case (best-effort from there, never retracted, never resent); no test drives a real page, so guard placement rests on unit and source-ordering evidence; no native or live-provider acceptance; normal Chat web execution unchanged (`silent:false`, no guard); generic notifications may still reach Chat provider surfaces. Because the frontend type contract changed, 3S-4b-3 must be written against `{status:"started"}` and the `committed` cancel field. Updated `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` (ownership, submission-start semantics, event-leakage assessment, contract correction) and this log; the 3S-4b-2 entry and all earlier acceptance records remain intact. No commit, push, reset, clean, stash or branch switch; all pre-existing work and `.tmp/` evidence preserved. 3S-4b-3 remains unauthorized.
+**3S-4b-2 formal acceptance (2026-11-20):** 3S-4b-2 — Authorized Web-Provider Execution — is **accepted and closed** on the implementation report, the independent source audit, the post-audit correctness corrections and the follow-up read-only verification of those corrections. The reviewer confirmed the corrections closed both Medium findings: webview cleanup is protected by an explicit execution lease that covers the actual shared resources (`task_active`, the page-side reply watch and pane visibility) and is revoked synchronously on cancel; the Coding-mode, request-identity and lease decision is taken inside `send_inner` immediately before the page submit RPC, with no asynchronous provider work between the decision and the request that acts on it; lock ordering stays `mode -> lease -> slot` with no guard held across `.await`; `cancelled {committed:true}` distinguishes a potentially transmitted request from a clean pre-submission cancel; and `AuthoringConfirmResult` matches the serialized Rust response. Verified in that review: focused `consent_tests` 48/48, `webprov::tests` 50/50, `session_mode` 5/5 and `ui_command_acl` 5/5, all exit 0, with the worktree unchanged before and after (167 entries, 0 staged, hash `9db24313…`). Five observations are recorded with the phase and none reopens the architecture: (A) two unconditional `hide_if_any` calls remain in `run_web` — hide-only, they cannot clear `task_active` or abort a reply watch; (B) a cancel landing inside `start_new_chat` does not abort that attempt (nothing is submitted and cleanup stays ownership-safe); (C) generic provider notifications still reach the normal event bus with content-free payloads; (D) no test drives a real page, so the submission boundary rests on unit control-flow and source-ordering evidence; (E) `start_new_chat` cannot distinguish a missing control from an ambiguous click. A and B are deferred to a separate micro-cleanup follow-up rather than a new implementation cycle; C and E are 3S-4b-3 obligations (isolate/re-route the notifications, present the fallback conservatively and never assume the conversation is unchanged); D is 3S-4b-4 fixture and native acceptance. The 3S-4b-3 acceptance criteria were recorded in the design document so the UI is written against the execution contract: available-provider-only selection, exact server-generated prompt preview and explicit consent, user-driven login handoff, new-chat failure with current-conversation acknowledgement, `cancelled {committed:true}` as possibly transmitted, `submitted {confirmed:false}` as unknown, `timed_out`/`consent_required`/`expired`/`invalidated` as distinct states, and notification isolation. This step changed documentation only: status header, phase table row, a formal-acceptance section in `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md`, and this log; all earlier acceptance records remain intact. No source, test, settings, permission or dependency change; no stage, commit, push, reset, clean, stash or branch switch, and pre-existing work and `.tmp/` evidence were preserved. 3S-4b-3 awaits its own authorization brief; 3S-4b-4 and later remain unauthorized. 3R-4B remains accepted and 3R-4E remains partial.
+**3S-4b-2 micro-cleanup A + B (2026-11-20):** Applied the two corrections the 3S-4b-2 acceptance deferred, inside `skill_author.rs` only, without changing the execution architecture. (A) The two redundant `hide_if_any` calls in `run_web` are removed — the cancelled-before-execution return no longer touches the shared webview (the cancel command already revoked the lease and hid the pane), and the new-chat-failure branch relies solely on `release_webview`, which hides and clears `task_active` while the request still owns the lease. `hide_if_any` now appears exactly once in the file, in the local/manual terminal helper `finish_with`, which is unchanged. (B) A new `may_attempt_new_chat(slot, webview, request_id)` predicate re-checks the existing ownership primitives — `AuthoringSlot::is_current` and the webview lease — and `run_web` calls it immediately before `provider.start_new_chat`, returning without mounting or clicking when either was lost. This closes the cancel-between-gate-and-attempt window. Nothing else changed: `ExecutionLease`, `SubmitGuard`/`commit_submission`, `begin_submission`, snapshot validation, consent lifecycle, acknowledgement rules, session-mode lock order, ACLs, normal Chat behavior, TypeScript contracts, deadlines and TTLs are untouched; no new phase or state was introduced. Tests: three new in `consent_tests` (a current owner may attempt; a cancelled request may not; a request that lost the window to a newer one may not) and one new ACL source-shape test asserting `run_web` contains no `hide_if_any`, still releases through `release_webview`, calls `may_attempt_new_chat` before `start_new_chat`, and that exactly one `hide_if_any` remains in the file (the local helper). Actual results: `cargo test --lib consent_tests` 51/51; `cargo test --lib webprov::tests` 50/50; `cargo test --lib session_mode` 5/5; `cargo test --test ui_command_acl` 6/6; `cargo check --lib` exit 0, all with `set -o pipefail`; rustfmt clean on `src/skill_author.rs` and `tests/ui_command_acl.rs`. No frontend file changed, so the UI suite and Vite build were not run. The full sanctioned Rust runner was not rerun for this two-line cleanup; the focused targets that own the changed code are the verification surface. Limitations retained: the new-chat attempt check is ownership-only (it does not re-run the full gate), `start_new_chat` still cannot distinguish a missing control from an ambiguous click (3S-4b-3), and no test drives a real page (3S-4b-4). Documentation: the observations table in `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` now records A and B as applied on 2026-11-20; earlier acceptance records are intact. No stage, commit, push, reset, clean, stash or branch switch; pre-existing work and `.tmp/` evidence preserved. 3S-4b-3 remains unauthorized.
+**3S-4b-3 web authoring consent and provider UI (2026-11-21):** Implemented the user-facing web authoring workflow against the accepted 3S-4b-1/3S-4b-2 contract; no execution, authorization, consent or provider semantic changed and no backend gate was weakened. `ui/src/authoring.ts` holds every decision that can be tested without a DOM: `webAuthoringPolicy` (Coding-only, with a reason for Study/None/unknown), `webProviderOptions` (profile + adapter present, HTTPS, no credentials/port, host equal to or under the adapter's allowed domain — the same rule Rust applies, with unavailable profiles explained rather than offered), `effectiveProviderUrl`, `authoringEventDisposition` (apply only to the current unsettled server-issued request, buffer before the start response, ignore stale/settled frames), `isSilentAuthoringNotification`, and `describeAuthoringOutcome`, the single wording source for every terminal state. `SkillAuthorDialog` gained `mode`/`settings`/`adapters` props from `SkillsPanel`; the mode is the one Rust accepted (`store.sessionMode`, written only after `ui_mode_session_set` resolves, never derived from `last_mode`), and the dialog offers local/manual providers in every mode while web profiles appear only in Coding with an explanation otherwise. `Generate draft` for a web profile receives `awaiting_consent` and shows the server's `prompt` read-only in a panel naming the profile, adapter and effective URL; `Approve and send` is the only path to `ui_skill_author_confirm`, and `requires_acknowledgement` forces a one-shot checkbox that calls `ui_skill_author_acknowledge` before confirm. `consent_required {reason:new_chat_failed}` returns to the same request and prompt with the acknowledgement reset and approval disabled; `login_required` terms the request and offers `Open provider sign-in` for the consented profile id. Outcome honesty: `cancelled {committed:true}` reads as possibly transmitted and never "nothing was sent", `submitted {confirmed:false}` as delivery-unconfirmed (not success), `timed_out` as unknown and not resent, `expired`/`invalidated` as nothing sent, and a post-send `error` as possibly received; the consent panel states the 5-minute window and that approving sends the exact prompt once. Closing or cancelling during execution asks for confirmation, states that a sent prompt cannot be retracted, then calls `ui_skill_author_cancel`; `confirming`/`cancelling` guards plus backend one-shot consent prevent a duplicate approval. Notification isolation (observation C): `webprov::provider_notice` now carries `silent`, the generic notices emitted while a silent authoring page owns the provider window (`provider-login-required`, `provider-login-unverified`, `provider-bridge-unreachable`, `provider-page-ready`, `provider-mounted`, `provider-unmounted`, `assistant-captured`) set it, and `App.tsx` drops those frames from the Chat surface while the dialog keeps reading the same `evt` bus, so login and bridge information still reach the request that produced it and no prompt, draft, credential or provider secret is involved. Tests: new `ui/tests/authoring-web.test.js` 6/6 (Coding-only policy, provider availability incl. http/foreign-domain/missing-adapter, URL override, frame correlation, silent-notice classification, all outcome wordings) and `ui/tests/skill-author-web-jsdom.test.js` 14/14 (web hidden outside Coding with reason, local/manual present in all modes, exact prompt shown, confirmation only after approval, mandatory current-conversation acknowledgement ordering acknowledge→confirm, re-entry resetting the acknowledgement, expired consent and a late `done` ignored, committed cancellation as possibly transmitted, unconfirmed submission not success, login handoff calling `providersLogin` with the consented profile, duplicate approve issuing one confirm, close-while-running warning then cancel, unmount by the parent Settings surface releasing the request, a backend frame arriving during confirm not overwritten by the command response, post-send error not presented as unsent). Actual results: `node --test ui/tests/skill-author-jsdom.test.js` 8/8 (existing suite unchanged); full `npm run test:ui` 451 passed / 0 failed exit 0; `npx tsc --noEmit` and `npx vite build` exit 0; `cargo test --lib consent_tests` 51/51; `cargo test --lib webprov::tests` 51/51; `cargo test --lib session_mode` 5/5; `cargo test --test ui_command_acl` 6/6; `cargo check --lib` exit 0; sanctioned `npm run test:rust` 448 lib plus 2/13/32/13/1/5/1/8/6 integration targets, 0 failed, exit 0. One full-suite run failed `skills::tests::local_create_and_save_write_atomically_and_reject_stale_revisions` with a Windows "Access is denied (os error 5)" staging a temp skill; the test passed alone immediately afterwards and the full rerun was clean, recorded as a transient filesystem-sharing condition unrelated to this phase. `webprov.rs` was reformatted with rustfmt (the only diff was argument layout in the new `provider_notice` call) and `rustfmt --check` is clean; `ui.rs` keeps its pre-existing formatting diffs. Limitations: no test drives a real page, so the dialog is exercised against mocked commands and emitted frames (3S-4b-4); an ambiguous `start_new_chat` is handled conservatively only by demanding fresh acknowledgement; the consent panel states the window but does not tick a live countdown (backend expiry and the `expired` frame are authoritative); a terminal frame arriving after Settings closes is owned by the backend slot, not the dialog. Documentation: `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md` gained a dated 3S-4b-3 implementation record and marks observation C applied; all earlier acceptance records remain intact. No dependency, permission, capability or settings change; no stage, commit, push, reset, clean, stash or branch switch, and all pre-existing work and `.tmp/` evidence were preserved. 3S-4b-3 awaits review; 3S-4b-4 remains unauthorized.
+**3S-4b-3 review follow-up (2026-11-21):** Completed the reviewer's requested authorization-versus-transmission trace and closed one leak it exposed; no execution or consent semantic changed. Trace: `Approve and send` calls only `ui_skill_author_confirm` (ui.rs:3059); that command consumes the one-shot consent under mode→settings→adapters→slot (ui.rs:3084), hands the slot to `Preparing`, builds `WebProvider::new_authoring` from the approved snapshot (ui.rs:3155), spawns `run_web` (ui.rs:3167) and returns `{status:"started"}` (ui.rs:3181). The dialog treats `started` only as "authorized and spawned": it renders a neutral "Starting the approved request" state, and only backend `submitting`/`submitted{confirmed}`/terminal frames change it (the previous placeholder text implied nothing had been sent; it now says sending is reported below and cancellation is best-effort). Transmission happens asynchronously in `run_web` → `provider.send` → `send_inner`, after both configuration gates and at the single `commit_submission` immediately before the page submit RPC (webprov.rs:904); a refused guard returns before the page call is evaluated. Review finding (observation A, not previously listed): the page-push handlers still reported to Chat during a silent authoring run — `on_assistant_partial` emitted `assistant-partial` **with the reply text** plus a `REQUEST_STREAMING` registry transition, and `on_assistant_message` emitted `assistant-stream-complete`, a `REQUEST_COMPLETED` transition and `provider-login-state`. Both now keep every state update the authoring waiter depends on (`stream`, `last_message`, `message_notify`, login posture) and gate only the bus/registry emissions on `!authoring_page_active(&st)`, so the reply still reaches the authoring run and its text no longer enters Chat. The same review pass gated the `provider-login-state` push in `on_login_state` (state and `login_changed.notify_waiters()` kept, so the authoring login wait still wakes) and fixed a dialog ordering defect: a frame that arrived while `ui_skill_author_confirm` was in flight could be overwritten by the command-response placeholder; the placeholder is now written only if no newer frame arrived. `provider-waiting` was already `silent`-gated; `provider-page-ready`/`provider-mounted`/`provider-unmounted` carry `silent`; the `*-rejected` diagnostics stay (metadata only, no prompt/reply text). New Rust test `webprov::tests::silent_authoring_page_pushes_stay_off_the_chat_bus` asserts the guard placement (a live webview/app handle is needed to exercise the emissions themselves, so it is labelled a source-shape assertion). Results: `cargo test --lib webprov::tests` 52/52; `cargo test --lib consent_tests` 51/51; `cargo test --lib session_mode` 5/5; `cargo test --test ui_command_acl` 6/6; `cargo check --lib` exit 0; `rustfmt --check src/webprov.rs` clean; `npx tsc --noEmit` and the two authoring test files 20/20; full `npm run test:ui` and `npm run test:rust` rerun on the final source. The `SC-4b-3` form in the previous chat summary was a transcription error only; the project log and design record contain no `SC-4b-3`. Login handoff was re-checked: it opens the consented profile id via `ui_providers_login` and cannot change the stored snapshot, URL or authorization context, and it never resumes the finished request. The ambiguous `start_new_chat` result remains conservatively handled (fresh acknowledgement) and explicitly does not establish whether anything was transmitted. No stage, commit, push, reset, clean, stash or branch switch; pre-existing work and `.tmp/` evidence preserved.
+**3S-4b-4 controlled real-page and native acceptance (2026-11-21):** Completed the verification phase only; no source, test, settings, permission, capability or dependency changed. Branch `fix/vite-security`. The run used the isolated `com.neelima.3s4b4acceptance` build (own profile, settings, adapters, skills root and a disposable workspace), a controlled HTTPS WebView2 fixture at `https://localhost/?scenario=...`, and a normal profile/adapter with `allowed_domain: "localhost"` and no auth domains, so the shipping allowed-domain, origin, navigation and ACL path was exercised; the self-signed certificate was trusted only through a test-only browser flag and no application validation was bypassed. The fixture reported its own boots, new-chat clicks and submissions, because WebView2 does not expose the provider child webview as a CDP target. All 15 scenarios passed in one launch, with every step closing the pane (0 cleanup errors). Exact prompt: `start` returned `awaiting_consent` with a 998-byte prompt and a 300 s window; `confirm` returned `started`; the page received exactly that prompt once after one new-chat click; a second `confirm` was refused `unknown_or_expired_authoring_request`; one `done` carried the real draft; request log 0→0. Zero page submissions for consent rejection, Study-mode transition (`invalidated{mode_changed}`), adapter change (`provider_configuration_changed`), login-required (explicit handoff, still zero after 2 s) and pre-submission cancel (`committed:false`). Cancel during a slow submission produced `committed:true` with exactly one click and one terminal frame. Provider stop, adapter response timeout and an ambiguous click each produced one attempt, honest terminal wording and no retry (the ambiguous case explicitly said the outcome was unknown, that Neelima did not resend, and still had one click 1.2 s later). A missing new-chat control returned `consent_required{new_chat_failed, requires_acknowledgement:true}` with a fresh 300 s window and zero clicks; confirm without acknowledgement was refused; acknowledge + confirm then produced exactly one submission and `done`. A stale assistant frame was ignored and the real draft preserved. Isolation was runtime evidence: while the lease owned the page, the fixture pushed an `assistant_partial` with the literal text `PARTIAL SECRET` and a login-state push; the all-event window for that scenario contained only five `skill-authoring` frames plus `provider-mounted` (`silent:true`) and two `provider-page-ready` frames, with no `assistant-partial`, `assistant-stream-complete`, `provider-login-state` or fixture `provider-request-state` and neither secret/stale text anywhere; a normal `ui_providers_login` remount worked after release. A harness defect was found and fixed before the final run: the first leak check filtered events by the authoring request id, but leaked page frames carry the page-send correlation id (`<authoring-id>.<nonce>`), so it could not have detected a leak; `assertNoLeak` now inspects every event since the scenario start and the full suite was rerun from a fresh launch. Observation for 3S-4b-5: a second request with a different profile while the finished authoring pane is still mounted is refused safely (`cannot change provider profile while an agent task is active`) with zero submissions, but the wording and the requirement to close the pane first need review. Unverified natively: the 600 s application deadline (the adapter response timeout was exercised instead), the 300 s consent expiry (five-minute wait), a frame arriving during `confirm` (jsdom only), duplicate page pushes, and any external provider service; `start_new_chat` still cannot distinguish a missing control from an ambiguous click. Regression: `npm run test:ui` 451/451 exit 0; sanctioned `npm run test:rust` 449 library plus 81 integration (2/13/32/13/1/5/1/8/6), 0 failed, exit 0; `npx tsc --noEmit` and `npx vite build` exit 0. A first Rust runner attempt failed because the running acceptance app locked `target/debug/neelima.exe`; the app was stopped and the runner passed, so that was an environment lock, not a test failure. The historical intermittent `skills::tests` Windows "Access is denied" did not recur and remains unresolved/unrelated. The acceptance-identifier binary was rebuilt as the shipping build afterwards (`com.neelima.app`, and the acceptance identifier is absent) so `target/debug/neelima.exe` is no longer the test build; no tests were run after that rebuild. Worktree: 171 status entries (60 tracked modifications, 111 untracked entries, 0 staged), the new phase record accounting for one untracked entry and the evidence files living inside the already-untracked `.tmp/3s4b4/`; the app and fixture listener were stopped, ports 443/8443 are free, and the shipping profile was untouched. Documentation: new `docs/PHASE3S-4B4-NATIVE-ACCEPTANCE.md`, a 3S-4b-4 section in `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md`, and evidence including `.tmp/3s4b4/REPORT.md`, `evidence.json`, `runtime-reports.ndjson` and the suite logs. No reset, clean, stash, revert, branch switch, stage, commit or push; all pre-existing work and `.tmp/` evidence preserved. 3S-4b-4 is PASS WITH OBSERVATIONS; 3S-4b-5 was not started.
+**3S-4b-5 closure and final verification (2026-11-22):** Closed the web skill-authoring phase as documentation and verification, with one contained diagnostic correction; no execution, consent, authorization, ACL, deadline or provider semantic changed and no further phase was started. *Records consolidated:* new `docs/PHASE3S-4B5-CLOSURE.md` (milestone checklist, the seven completion criteria with their evidence, the profile-switch decision, shipping isolation, regression, open items and verdict), a §10 follow-up appended to `docs/PHASE3S-4B4-NATIVE-ACCEPTANCE.md` without rewriting its 15 scenarios, a §16 delta section in `docs/PHASE3S-4B-WEB-AUTHORING-DESIGN.md`, and a current-status line above that document's historical header; earlier acceptance records are intact. *Profile-switch observation resolved with a corrected root cause:* the 3S-4b-4 report assumed a finished authoring pane was holding the lease. It is not — `finish_web` → `release_webview` clears `task_active` and revokes the lease, and the native evidence shows the first request reached `done`. The refusal is created by the *new* request: `run_web` calls `webprov::claim_webview` (setting `task_active = true`) before provider setup, and `webprov::mount` then refuses to re-point the shared window at a different profile while `task_active` is true. Decision: keep the refusal (no silent profile substitution mid-authoring) and require explicit closure of the provider window; no automatic lease release is added because no lease is held. Fix: a new `ProviderError::ProfileNeedsClose` is used only when a silent authoring mount meets a pane from another profile; it keeps the `busy` category and reports "the provider window is open for a different profile. Nothing was sent. Close the provider window in Settings → Providers, then start the authoring request again." Normal Chat keeps `ProfileLocked` and its wording; unrelated mount errors remain `PageChanged`. The failure occurs before any new-chat click or submission, so nothing can be transmitted on this path. *Tests added (2):* `authoring_profile_switch_refusal_points_at_the_open_pane` and `normal_chat_keeps_its_profile_locked_wording`; `webprov::tests` moved 52 → 54. *Shipping isolation verified:* `target/debug/neelima.exe` contains `com.neelima.app` and zero occurrences of `3s4b4acceptance`; `--ignore-certificate-errors` and the host-resolver rule exist only in `.tmp/3s4b4/launch.ps1` via `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (0 matches in `src-tauri/src`, `ui/src`, `tauri.conf.json`, capabilities, permissions, tests or package manifests); the shipping `%APPDATA%\com.neelima.app` settings and adapters contain 0 fixture references, while the fixture settings (24 references) and eight `fixture-*.json` adapters live only under `com.neelima.3s4b4acceptance`; the disposable workspace was under `%LOCALAPPDATA%\Temp\neelima-3s4b4-20261121`; no `neelima` process and no listener on 443, 8443 or 9414 remained. *Final regression (exact):* `npm run test:ui` 451 passed / 0 failed exit 0; sanctioned `npm run test:rust` 451 library plus 81 integration tests (2/13/32/13/1/5/1/8/6), 0 failed exit 0; `npx tsc --noEmit` exit 0; `npx vite build` exit 0 (8.83 s); `cargo check --lib` exit 0; focused `webprov::tests` 54/54, `consent_tests` 51/51, `session_mode` 5/5, `ui_command_acl` 6/6; `rustfmt --edition 2021 --check src/webprov.rs` clean. No first-run failures this phase; the 3S-4b-4 binary-lock failure and the historical intermittent `skills::tests` Windows "Access is denied" did not recur (the latter remains unresolved/unrelated). *Still open, recorded not passed:* native 600 s deadline, native 300 s consent expiry, native frame-during-confirm, `start_new_chat` ambiguity (fresh acknowledgement remains the mitigation), hidden-pane latency, the explicit-close profile-switch UX (a one-click close from the dialog is not implemented), and external-provider acceptance, which is a separate decision requiring its own authorization and a provider-policy check. *Worktree:* branch `fix/vite-security`; 172 `git status --short` entries (60 tracked modifications, 112 untracked of which one is the new closure record, 0 staged), hash `e2155d6c…`; baseline was 171 (60/111, 0 staged, hash `fa7df1f0…`). No reset, clean, stash, revert, branch switch, stage, commit or push; `.tmp/3s4b4/` was preserved and `.tmp/3s4b5/` added for this phase's Rust log. 3S-4b-5 is PASS WITH OBSERVATIONS; no further phase is authorized.

@@ -123,15 +123,44 @@ test("clicking a tab activates it; clicking × closes without activating", async
   });
 });
 
-test("Enter and Space activate, and other keys do not", async () => {
+test("Enter and Space activate, and unrelated keys do not", async () => {
   await withDom(async ({ doc, calls }) => {
     const second = doc.querySelectorAll(".editor-tab")[1];
     const key = (k) => second.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: k, bubbles: true }));
-    key("ArrowRight");
-    assert.deepEqual(calls, [], "arrow keys are a 3Q-4 concern, not activated here");
+    key("a");
+    assert.deepEqual(calls, []);
     key("Enter");
     key(" ");
     assert.deepEqual(calls, [["activate", "src/beta.ts"], ["activate", "src/beta.ts"]]);
+  });
+});
+// 3Q-4A: the tablist keyboard contract the 3Q-2a extraction deliberately left
+// out. Only the selected tab is a Tab stop; arrows move selection and focus.
+test("the selected tab is the only Tab stop", async () => {
+  await withDom(async ({ doc }) => {
+    const tabs = [...doc.querySelectorAll('[role="tab"]')];
+    assert.equal(tabs[0].getAttribute("tabindex"), "0");
+    assert.equal(tabs[1].getAttribute("tabindex"), "-1");
+  });
+});
+
+test("ArrowRight, ArrowLeft, Home and End move focus and selection", async () => {
+  await withDom(async ({ doc, calls }) => {
+    const keyOn = (el, k) => el.dispatchEvent(new doc.defaultView.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+    let tabs = [...doc.querySelectorAll('[role="tab"]')];
+    tabs[0].focus();
+    keyOn(tabs[0], "ArrowRight");
+    assert.equal(doc.activeElement, tabs[1]);
+    assert.deepEqual(calls, [["activate", "src/beta.ts"]]);
+    calls.length = 0;
+    keyOn(tabs[1], "ArrowLeft");
+    assert.equal(doc.activeElement, tabs[0]);
+    assert.deepEqual(calls, [["activate", "src/app.ts"]]);
+    calls.length = 0;
+    keyOn(tabs[0], "End");
+    assert.equal(doc.activeElement, tabs[1]);
+    keyOn(tabs[1], "Home");
+    assert.equal(doc.activeElement, tabs[0]);
   });
 });
 
@@ -149,4 +178,20 @@ test("without onClose no close control is rendered", async () => {
     render(null, root);
     for (const key of GLOBALS) { if (previous[key] === undefined) delete globalThis[key]; else globalThis[key] = previous[key]; }
   }
+});
+
+// 3Q-4B regression: the tab's own Enter/Space handler must not swallow keys that
+// were pressed on the nested close button. Before the guard, Enter on "×"
+// activated the tab and prevented the button's click, so a keyboard user could
+// not close a tab at all.
+test("keys pressed on the close control are not intercepted by the tab", async () => {
+  await withDom(async ({ doc, calls }) => {
+    const closeButton = doc.querySelector('[role="tab"] .editor-tab-close');
+    assert.ok(closeButton, "close control rendered");
+    const event = new doc.defaultView.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    closeButton.dispatchEvent(event);
+
+    assert.equal(event.defaultPrevented, false, "the tab must not preventDefault a key aimed at the close control");
+    assert.deepEqual(calls, [], "neither activation nor a close is invented by the tab handler");
+  });
 });

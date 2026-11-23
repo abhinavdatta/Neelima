@@ -29,8 +29,11 @@ import {
 } from "../editorTabs";
 import { Icon } from "./Icon";
 import { Tabs } from "./ui/Tabs";
+import { trapTab } from "../focusTrap";
+import { isUsableFocusTarget, restoreFocus } from "../focusRestore";
 import { SplitPane } from "./ui/SplitPane";
 import { EmptyState } from "./ui/EmptyState";
+import { Loading } from "./ui/Loading";
 import { addEditorContext, buildEditorContext } from "../editorContext";
 import { captureEditorSelection, findEditorRoot } from "../editorContextCapture";
 import { createPreviewController } from "../previewCache";
@@ -65,6 +68,10 @@ export function FileTree() {
   const [openingEditor, setOpeningEditor] = useState(false);
   // Unsaved-close confirmation: the document awaiting the user's decision.
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  // 3Q-4B: the control that asked to close a tab, and the next focus move to
+  // make once the render it belongs to has committed.
+  const closeOpener = useRef<Element | null>(null);
+  const pendingFocus = useRef<(() => Element | null) | null>(null);
   const [explorerWidth, setExplorerWidth] = useState(SPLIT_DEFAULT_WIDTH);
   const [containerWidth, setContainerWidth] = useState(0);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -359,6 +366,31 @@ export function FileTree() {
     })();
   }, [s.agentChangeTick, s.activeWorkspacePath]);
 
+  /** The editor tab that is selected right now, if any (the post-close target). */
+  const activeTabElement = () =>
+    document.querySelector<HTMLElement>(`[role="tab"][aria-selected="true"]`);
+
+  // Runs after every commit and only when a close asked for a focus move, so it
+  // cannot steal focus during unrelated background updates.
+  useEffect(() => {
+    const ask = pendingFocus.current;
+    if (!ask) return;
+    pendingFocus.current = null;
+    const target = ask();
+    if (isUsableFocusTarget(target)) target.focus();
+  });
+
+  /**
+   * After a confirmed close the originating tab is gone, so focus goes to the
+   * tab that is now active; when the last tab closed there is no tab left and
+   * the editor's empty state takes it.
+   */
+  const focusAfterTabClose = () => {
+    pendingFocus.current = () => activeTabElement()
+      ?? document.querySelector<HTMLElement>(".fw-empty-target")
+      ?? document.querySelector<HTMLElement>(".fw-editor");
+  };
+
   const requestCloseDocument = (path: string) => {
     const doc = docs.find((d) => d.path === path);
     if (!doc) return;
@@ -367,8 +399,10 @@ export function FileTree() {
       const nextActive = closeDocument(docs, path);
       setDocs(left, nextActive);
       setConfirmClose(null);
+      focusAfterTabClose();
       return;
     }
+    closeOpener.current = document.activeElement;
     setConfirmClose(path);
   };
 
@@ -441,7 +475,7 @@ export function FileTree() {
     const text = absolute ? absoluteWorkspacePath(workspace ?? "", path) : path;
     try {
       await navigator.clipboard.writeText(text);
-      toast("info", `Copied ${absolute ? "absolute" : "relative"} path: ${text}`);
+      toast("success", `Copied ${absolute ? "absolute" : "relative"} path: ${text}`);
     } catch (error) {
       toast("warn", `Could not copy the path: ${String(error)}`);
     }
@@ -554,7 +588,7 @@ export function FileTree() {
       // The saved bytes are now the truth: drop the cached preview for this
       // path (and refresh it if it is the file on screen).
       previewCtl.invalidate(getState().activeWorkspacePath ?? "", path);
-      toast("info", `Saved ${path}`);
+      toast("success", `Saved ${path}`);
     };
     // The diff is the approval gate: ui_file_save runs only from Apply below.
     // The closure keeps (path, captured draft) together, so the result is
@@ -727,12 +761,13 @@ export function FileTree() {
         </div>
         {show ? (
           <div class="ft-body" role="tree" aria-label="Workspace files" aria-busy={treeStatus === "loading" || undefined}
-            onKeyDown={onTreeKeyDown}>
-            {!workspace ? <div class="ft-empty">No workspace open</div> : null}
+            onKeyDown={onTreeKeyDown}>            {!workspace ? <EmptyState class="ft-empty ft-empty-state" title="No workspace open" /> : null}
             {workspace && treeStatus === "loading" && roots.length === 0
-              ? <div class="ft-empty" role="status" aria-busy="true">Loading workspace…</div> : null}
+              ? <Loading class="ft-loading" label="Loading workspace…" />
+              : null}
             {workspace && treeStatus === "ready" && roots.length === 0
-              ? <div class="ft-empty">This workspace is empty</div> : null}
+              ? <EmptyState class="ft-empty ft-empty-state" title="This workspace is empty" />
+              : null}
             {treeStatus === "error" && treeError ? (
               <div class="ft-error" role="alert">
                 <span>{treeError}</span>
@@ -764,7 +799,7 @@ export function FileTree() {
           defaultWidth={clampSplitWidth(SPLIT_DEFAULT_WIDTH, bounds)}
           onWidth={setExplorerWidth} onCommit={persistWidth} />
       ) : null}
-      <section class="fw-editor" aria-label="File workspace">
+      <section class="fw-editor" aria-label="File workspace" tabIndex={-1}>
         <div class="fw-editor-bar">
           <div class="fw-editor-title">
             {previewShown
@@ -781,7 +816,7 @@ export function FileTree() {
                   title={`Close all ${docs.length} document${docs.length > 1 ? "s" : ""}${docs.some(docDirty) ? " — unsaved changes will be confirmed" : ""}`}
                   onClick={() => {
                     const firstDirty = docs.find(docDirty);
-                    if (firstDirty) { setConfirmClose(firstDirty.path); return; }
+                    if (firstDirty) { closeOpener.current = document.activeElement; setConfirmClose(firstDirty.path); return; }
                     // Clean close-all: unmounting disposes every view.
                     setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null });
                     clearPreview();
@@ -806,10 +841,14 @@ export function FileTree() {
           </div>
         ) : null}
         {!editorOpen && !previewShown ? (
-          <EmptyState title="No file open">
-            <p>Select a file to preview it · double-click or press Enter to open it in the editor.</p>
-            <p class="fw-empty-hint">↑ ↓ move · → expand a folder · Space previews · Shift+F10 opens the file menu</p>
-          </EmptyState>
+          // Focusable so closing the last tab has a deliberate, named destination
+          // instead of dropping focus on document.body.
+          <div class="fw-empty-target" tabIndex={-1}>
+            <EmptyState title="No file open">
+              <p>Select a file to preview it · double-click or press Enter to open it in the editor.</p>
+              <p class="fw-empty-hint">↑ ↓ move · → expand a folder · Space previews · Shift+F10 opens the file menu</p>
+            </EmptyState>
+          </div>
         ) : null}
       </section>
       {menu ? <FileContextMenu x={menu.x} y={menu.y} items={menuItems}
@@ -817,14 +856,28 @@ export function FileTree() {
         onClose={() => setMenu(null)} /> : null}
       {confirmClose ? <CloseConfirm
         docs={docs} path={confirmClose}
-        onCancel={() => setConfirmClose(null)}
+        onCancel={() => {
+          const opener = closeOpener.current;
+          closeOpener.current = null;
+          setConfirmClose(null);
+          // Cancelling keeps the document, so focus returns to what asked to
+          // close it (the tab, its ×, the Close all button or the editor).
+          pendingFocus.current = () => restoreFocus(opener, [activeTabElement]);
+        }}
         onDiscard={() => {
           const left = docs.filter((d) => d.path !== confirmClose);
           const nextActive = closeDocument(docs, confirmClose);
+          closeOpener.current = null;
           setDocs(left, nextActive);
           setConfirmClose(null);
+          focusAfterTabClose();
         }}
-        onReview={() => { const d = docs.find((x) => x.path === confirmClose); if (d) saveDoc(d); setConfirmClose(null); }} /> : null}
+        onReview={() => {
+          const d = docs.find((x) => x.path === confirmClose);
+          closeOpener.current = null;
+          if (d) saveDoc(d);
+          setConfirmClose(null);
+        }} /> : null}
     </div>
   );
 }
@@ -848,13 +901,16 @@ function PreviewPane(props: {
   return (
     <div class="file-preview-pane" aria-label={`Preview of ${props.path}`}>
       <header class="file-preview-head">
-        <div>
+        <div class="fp-title">
           <strong>{docName(props.path)}</strong>
-          <small>
+          <span class="fp-badges">
+            <span class="fp-badge">Read-only preview</span>
+            {props.dirtyDraft ? <span class="fp-badge fp-badge-warn">unsaved draft open in a tab</span> : null}
+          </span>
+          <small title={props.path}>
             {props.path}
             {props.preview ? ` · ${props.preview.size_bytes.toLocaleString()} bytes${props.preview.has_more ? " · paged" : " · whole file"}` : ""}
             {" · on disk"}
-            {props.dirtyDraft ? " · an unsaved draft of this file is open in a tab" : ""}
           </small>
         </div>
         <div class="file-preview-actions">
@@ -864,9 +920,16 @@ function PreviewPane(props: {
           <button class="ghost icon-button" aria-label="Close preview" onClick={props.onClose}><Icon name="close" size={16} /></button>
         </div>
       </header>
-      {props.loading ? <div class="file-preview-loading" role="status" aria-busy="true">Loading preview…</div> : null}
+      {props.loading ? (
+        <div class="file-preview-loading" role="status" aria-busy="true">
+          <span class="fp-loading-bar" aria-hidden="true" />
+          Loading preview…
+        </div>
+      ) : null}
       {!props.loading && props.preview ? <PlainPreview preview={props.preview} previewError={props.error} onPaged={props.onPaged} /> : null}
-      {!props.loading && !props.preview && props.error ? <p class="file-preview-error">{props.error}</p> : null}
+      {!props.loading && !props.preview && props.error ? (
+        <p class="file-preview-error" role="status"><Icon name="alert" size={15} /> {props.error}</p>
+      ) : null}
     </div>
   );
 }
@@ -918,14 +981,39 @@ function DocEditor(props: { doc: DocRec; visible: boolean }) {
 
 function PlainPreview(props: { preview: FilePreview; previewError: string | null; onPaged: (offset: number) => void }) {
   const { preview, previewError, onPaged } = props;
+  const lines = preview.content.length ? preview.content.split("\n") : [];
+  const first = preview.offset + 1;
+  const last = preview.offset + lines.length;
+  const paged = preview.size_bytes > 30 * 1024 || preview.offset > 0 || preview.has_more;
   return <>
-    <pre class="file-preview-content">{preview.content}</pre>
-    {(preview.size_bytes > 30 * 1024 || preview.offset > 0 || preview.has_more) ? <footer class="file-preview-foot">
-      <span>Showing up to {preview.line_limit} lines per page · content capped at 30 KB</span>
-      <button class="btn-no" disabled={preview.offset === 0} onClick={() => onPaged(Math.max(0, preview.offset - preview.line_limit))}>Previous</button>
-      <button class="btn-no" disabled={!preview.has_more} onClick={() => onPaged(preview.offset + preview.line_limit)}>Next</button>
-    </footer> : null}
-    {previewError ? <p class="file-preview-error">{previewError}</p> : null}
+    {lines.length === 0 ? (
+      <p class="file-preview-empty">This file is empty (0 bytes).</p>
+    ) : (
+      /* Line numbers are painted with a pseudo-element from data-n, so they are
+         never part of the selectable text or of textContent. */
+      <div class="file-preview-content" role="region" aria-label="File contents" tabIndex={0}>
+        {lines.map((line, index) => (
+          <div class="pv-line" data-n={first + index} key={index}>
+            <span class="pv-t">{line.length ? line : " "}</span>
+          </div>
+        ))}
+      </div>
+    )}
+    {previewError ? <p class="file-preview-error" role="status">{previewError}</p> : null}
+    <footer class="file-preview-foot">
+      <span>
+        {lines.length
+          ? `Lines ${first.toLocaleString()}–${last.toLocaleString()}${preview.has_more ? " · more below" : " · end of file"}`
+          : "No content to page"}
+        {` · up to ${preview.line_limit} lines per page · content capped at 30 KB`}
+      </span>
+      {paged ? (
+        <>
+          <button class="btn-no" disabled={preview.offset === 0} onClick={() => onPaged(Math.max(0, preview.offset - preview.line_limit))}>Previous</button>
+          <button class="btn-no" disabled={!preview.has_more} onClick={() => onPaged(preview.offset + preview.line_limit)}>Next</button>
+        </>
+      ) : null}
+    </footer>
   </>;
 }
 
@@ -934,10 +1022,23 @@ function PlainPreview(props: { preview: FilePreview; previewError: string | null
  * diff gate, Discard is explicit. */
 function CloseConfirm(props: { docs: DocRec[]; path: string; onCancel: () => void; onDiscard: () => void; onReview: () => void }) {
   const doc = props.docs.find((d) => d.path === props.path);
+  const box = useRef<HTMLElement | null>(null);
+  // Focus enters on the safe choice, so the trap below has something to hold.
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>(".diff-actions .btn-no")?.focus();
+  }, []);
   if (!doc) return null;
   return (
     <div class="modal-backdrop" role="presentation">
-      <section class="modal editor-close-confirm" role="dialog" aria-modal="true" aria-labelledby="ecc-title" onClick={(e) => e.stopPropagation()}>
+      <section
+        class="modal editor-close-confirm"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ecc-title"
+        ref={box}
+        onKeyDown={(event: KeyboardEvent) => trapTab(event, box.current)}
+        onClick={(e) => e.stopPropagation()}
+      >
         <div class="modal-head"><h2 id="ecc-title">Discard unsaved changes?</h2></div>
         <p>{docName(doc.path)} ({doc.path}) has changes that were not reviewed or saved. Closing the tab discards the draft; the file on disk stays untouched.</p>
         <div class="diff-actions">
@@ -976,8 +1077,8 @@ function EditorSlot(props: { path: string; value: string; visible: boolean; onIn
       onInput={(event) => props.onInput((event.currentTarget as HTMLTextAreaElement).value)} />
   );
   return (
-    <div class="file-editor-host file-editor-loading" aria-busy="true" aria-label={`Loading editor for ${props.path}`}>
-      <span>Loading editor…</span>
+    <div class="file-editor-host file-editor-loading" aria-label={`Loading editor for ${props.path}`}>
+      <Loading label="Loading editor…" />
     </div>
   );
 }

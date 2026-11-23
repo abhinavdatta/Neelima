@@ -1,0 +1,11 @@
+{
+  "identifier": "startup-splash",
+  "description": "The isolated startup splash: status snapshot, event subscription, and close only.",
+  "webviews": ["splash"],
+  "local": true,
+  "permissions": [
+    "core:event:default",
+    "core:window:allow-close",
+    "allow-startup-status"
+  ]
+}

@@ -13,14 +13,14 @@ export type ThemeToken = typeof THEME_TOKENS[number];
 export type ThemePalette = Partial<Record<ThemeToken, string>>;
 
 export const DEFAULT_CUSTOM_THEME = `{
-  "--theme-bg": "#101116",
-  "--theme-surface": "#191b22",
-  "--theme-raised": "#232630",
-  "--theme-text": "#f1f2f7",
-  "--theme-muted": "#b1b5c2",
-  "--theme-border": "#3a3e4b",
-  "--theme-hover": "#303441",
-  "--theme-accent": "#8290ff"
+  "--theme-bg": "#101613",
+  "--theme-surface": "#161d19",
+  "--theme-raised": "#1c2420",
+  "--theme-text": "#e9efe9",
+  "--theme-muted": "#98a79d",
+  "--theme-border": "#26312b",
+  "--theme-hover": "#212b25",
+  "--theme-accent": "#22c07d"
 }`;
 
 export function parseCustomTheme(source: string): { colors: ThemePalette; error?: string; format: "json" | "css" } {

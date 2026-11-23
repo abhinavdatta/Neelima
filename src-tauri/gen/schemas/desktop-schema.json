@@ -357,6 +357,12 @@
           "markdownDescription": "Enables the lb_bridge command without any pre-configured scope."
         },
         {
+          "description": "Read the current startup stage from the dedicated splash webview.",
+          "type": "string",
+          "const": "allow-startup-status",
+          "markdownDescription": "Read the current startup stage from the dedicated splash webview."
+        },
+        {
           "description": "Enables the ui_adapter_capture command without any pre-configured scope.",
           "type": "string",
           "const": "allow-ui-adapter-capture",

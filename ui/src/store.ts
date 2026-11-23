@@ -4,10 +4,16 @@ import type { AgentState, PendingCall, Settings, TaskMeta, TranscriptEntry, Adap
 import type { ProviderRequestStatus } from "./providerStatus";
 import type { AgentChange } from "./agentChanges";
 import type { EditorContextItem } from "./editorContext";
+import type { SessionMode } from "./modeState";
+import { cmd } from "./tauri";
 
 export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "files";
 
-export interface Toast { id: number; level: "info" | "warn" | "error"; text: string }
+export type ToastLevel = "success" | "info" | "warn" | "error";
+
+/** `success` is a completed action; `info` is a state note or guidance. The two
+ *  are deliberately separate so a confirmation never shares the neutral tone. */
+export interface Toast { id: number; level: ToastLevel; text: string }
 
 export interface State {
   view: View;
@@ -83,6 +89,13 @@ export interface State {
   /// Increments once per accepted change, so the explorer reconciles on real
   /// events instead of polling.
   agentChangeTick: number;
+  /// 3S-3: bumped by Settings/Marketplace after a skill is created, edited,
+  /// enabled, installed or removed, so the composer reloads its library
+  /// instead of offering stale rows. Not reset with the task.
+  skillsRevision: number;
+  /// 3S-4b-3: the mode Rust currently owns. `none` until a mode is chosen; set
+  /// only after the backend accepted the transition, never optimistically.
+  sessionMode: SessionMode;
 }
 
 const initial: State = {
@@ -133,6 +146,8 @@ const initial: State = {
   agentChanges: [],
   agentHandledKeys: [],
   agentChangeTick: 0,
+  skillsRevision: 0,
+  sessionMode: "none",
 };
 
 let state: State = initial;
@@ -146,6 +161,22 @@ export function setState(patch: Partial<State> | ((s: State) => Partial<State>))
   const p = typeof patch === "function" ? (patch as (s: State) => Partial<State>)(state) : patch;
   state = { ...state, ...p };
   listeners.forEach((l) => l());
+}
+
+/**
+ * Reload the Recent-tasks mirror. The backend owns task records; the sidebar
+ * only displays them, so a chat started in this session has to be re-read from
+ * the history store or it stays invisible until the next launch. A failed or
+ * malformed read keeps the list it already has — a refresh must never fail the
+ * send that triggered it.
+ */
+export async function refreshTasks(): Promise<void> {
+  try {
+    const tasks = await cmd.historyTasks();
+    if (Array.isArray(tasks)) setState({ tasks });
+  } catch {
+    // Keep the current list; the next refresh retries.
+  }
 }
 
 export function useStore(): State {

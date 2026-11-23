@@ -217,7 +217,7 @@ The repository includes the source for a Chrome and Edge Manifest V3 extension w
 - **Process handling**: command and helper processes run without Windows console windows; cancelling a command kills its process tree. The integrated terminal remains interactive and visible inside the app.
 - **Untrusted content**: files, command output and web pages are *data, not instructions* (stated in the preamble). Suspected prompt-injection text is flagged with a warning badge.
 - **Emergency stop**: global hotkey (default `Ctrl+Alt+Shift+X`) kills running commands and halts the loop.
-- **Checkpoints**: git snapshots in `<workspace>/.neelima/checkpoints.git` (bare repo; your own git history is untouched). Every write batch is preceded by a snapshot. Known secret-bearing paths (`.env*` except example/sample/template files, private-key/certificate extensions, SSH private-key names, and common credentials JSON names) are excluded from new snapshots and kept in the workspace. This is a filename-based safeguard, not a secret scanner; review what you checkpoint, and rotate any secret already present in an older snapshot. Restoring a snapshot previews file counts, asks for confirmation, and creates a pre-restore backup; it removes only files tracked by the checkpoint index and preserves newly created untracked files.
+- **Checkpoints**: git snapshots in `<workspace>/.neelima/checkpoints.git` (bare repo; your own git history is untouched). Every write batch is preceded by a snapshot. Known secret-bearing paths (`.env*` except example/sample/template files, private-key/certificate extensions, SSH private-key names, and common credentials JSON names) are excluded from new snapshots and kept in the workspace. This is a filename-based safeguard, not a secret scanner; review what you checkpoint, and rotate any secret already present in an older snapshot. Generated build output is skipped **only** for directories whose manifest proves it (`node_modules`/`.next`/`.svelte-kit` beside `package.json`, `target` beside `Cargo.toml`, `.venv`/`__pycache__`/caches beside a Python manifest); `vendor`, `dist`, `build` and similar are never excluded by name, your own `.gitignore` (at any depth) still governs everything, and an optional `.checkpointignore` at the workspace root can add or cancel rules. Every snapshot records what it did not capture and the restore confirmation lists it — see [docs/CHECKPOINT-EXCLUSIONS.md](docs/CHECKPOINT-EXCLUSIONS.md). Restoring a snapshot previews file counts, asks for confirmation, and creates a pre-restore backup; it removes only files tracked by the checkpoint index and preserves newly created untracked or excluded files.
 - **Settings recovery**: malformed settings are backed up before defaults are loaded. If the backup cannot be created, startup reports an error rather than silently discarding the file.
 - **Diagnostics**: startup and configuration warnings are appended to `neelima.log` in the OS-specific app data directory, with a single rotated backup.
 
@@ -348,7 +348,17 @@ Full evidence: [docs/spike-report-windows.md](docs/spike-report-windows.md) and 
 - **File actions menu**: Shift+F10 or right-click opens a five-action menu — Open, Preview, Copy relative path, Copy absolute path, Share with chat — only actions the backend actually supports.
 - **Tabs**: double-click / Enter opens an editor tab; dirty tabs show a `●` marker; previews coexist with open tabs.
 - **Pure modules**: `previewCache.ts`, `splitPane.ts`, `fileMenu.ts` are unit-tested without a DOM; `SplitPane.tsx` is a thin `role="separator"` renderer.
-- **Tests**: UI suite 224/224 (38 new), Rust 350/350, adapters 80/80, `tsc --noEmit`, Vite production build, Tauri debug build all pass.
+- **Tests**: UI suite 246/246, Rust workspace 354/354 (lib 289/289), adapters 80/80, `tsc --noEmit`, Vite production build, Tauri debug build all pass.
+
+## Terminal docking and integration
+
+**Status: complete.** The existing xterm.js/Rust PTY terminal is now a docked bottom drawer rather than a conditionally mounted panel:
+
+- **One mounted session**: the panel lives at app level, outside every view, so switching between chat, Files, search and provider views never disposes xterm or kills the PTY. Hide/show only toggles visibility.
+- **One PTY per drawer**: creation requires a workspace, the drawer having been opened once, and visibility. A hidden workspace switch kills the old PTY and defers the replacement until the drawer is shown again; late events from the old session are ignored.
+- **Vertical resizer**: a `role="separator"` top edge drags or resizes with Up/Down, PageUp/PageDown and Home/End. Height defaults to 220 px, is bounded to 120–800 px and by the available workspace height, and persists once per gesture in `terminal_height`.
+- **Lifecycle preserved**: output and scrollback survive hiding; teardown disposes xterm and kills the owned PTY; restart/retry cannot accumulate listeners or duplicate sessions.
+- **Tests**: 10 pure height tests in `terminalDock.test.js` plus 7 mounted lifecycle tests in `terminal-jsdom.test.js` (246/246 UI total).
 
 ## Status & limitations (honest list)
 

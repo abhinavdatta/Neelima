@@ -12,7 +12,8 @@
 //! Navigation guard (B1): `on_navigation` allows only the adapter's allowed
 //! domain + its auth domains; anything else opens in the system browser.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -66,10 +67,61 @@ pub fn error_category(e: &ProviderError) -> &'static str {
         ProviderError::NeedsLogin => "login_required",
         ProviderError::BridgeUnreachable(_) => "page_unavailable",
         ProviderError::ProfileLocked(_) => "busy",
+        ProviderError::ProfileNeedsClose(_) => "busy",
         ProviderError::PageChanged(_) => "page_changed",
         ProviderError::Timeout(_) => "timeout",
         ProviderError::SendFailed(_) => "send_failed",
+        ProviderError::NotAuthorized(_) => "not_authorized",
     }
+}
+
+/// 3S-4b-5: classify a mount failure for the caller that asked for it. A
+/// silent authoring run can only be stopped by a profile switch that its own
+/// busy claim is guarding against, so it gets an actionable close-the-pane
+/// message instead of the normal "an agent task is active" wording. Normal
+/// Chat keeps the existing classification.
+fn mount_failure(silent: bool, error: String) -> ProviderError {
+    if error == PROFILE_LOCKED {
+        if silent {
+            ProviderError::ProfileNeedsClose(
+                "the provider window is open for a different profile".into(),
+            )
+        } else {
+            ProviderError::ProfileLocked(error)
+        }
+    } else {
+        ProviderError::PageChanged(error)
+    }
+}
+
+/// 3S-4b-2 post-audit: the one Rust-side submission-start linearization point.
+/// It runs inside `send_inner` immediately before the page-side submit RPC, so
+/// no asynchronous provider work can sit between the decision and the request
+/// that acts on it. `None` (normal Chat) keeps the existing behaviour.
+pub fn commit_submission(guard: Option<&SubmitGuard>) -> Result<(), ProviderError> {
+    match guard {
+        Some(guard) => guard().map_err(ProviderError::NotAuthorized),
+        None => Ok(()),
+    }
+}
+
+/// 3S-4b-3: generic provider notifications are attributable, so the normal Chat
+/// surface can ignore the ones a silent authoring run produced while the
+/// authoring dialog still receives login and bridge-failure information.
+fn provider_notice(kind: &str, adapter: &str, reason: &str, silent: bool) -> Value {
+    json!({
+        "kind": kind,
+        "adapter": adapter,
+        "reason": reason,
+        "silent": silent,
+    })
+}
+
+/// True while a silent authoring execution owns the provider page. Page-level
+/// events (mount/unmount/ready) use this instead of a provider flag, because
+/// they are emitted by free functions that never see a `WebProvider`.
+pub fn authoring_page_active(state: &WebviewState) -> bool {
+    state.authoring_lease.owner().is_some()
 }
 
 fn mounted_adapter_id(state: &WebviewState) -> String {
@@ -119,10 +171,92 @@ fn emit_request_state(
     }
 }
 
+/// Deletion bookkeeping for provider profiles, guarded by `lifecycle` so a
+/// mount and a clear can never disagree about what is safe to open.
+#[derive(Debug, Default)]
+pub struct ProfileClear {
+    /// The profile whose data directory is being deleted right now.
+    pub active: Option<String>,
+    /// Profiles a failed clear may have partially removed. A mount for one of
+    /// these is refused until a clear confirms its directory is gone, so a
+    /// half-wiped profile is never reopened as a working session.
+    pub incomplete: BTreeSet<String>,
+}
+
+/// 3S-4b-2 post-audit: which authoring execution currently owns the shared
+/// provider webview. Ownership is what makes shared cleanup safe: a request may
+/// abort the page-side reply watch, clear `task_active` and hide the pane only
+/// while it still holds this lease. A newer request may take the lease over (the
+/// slot is single-flight, so that only happens after the previous request was
+/// cancelled, expired or finished), and a cancelled request loses it
+/// synchronously in `ui_skill_author_cancel`.
+#[derive(Default)]
+pub struct ExecutionLease {
+    owner: Mutex<Option<String>>,
+}
+
+impl ExecutionLease {
+    pub fn owner(&self) -> Option<String> {
+        self.owner.lock().unwrap().clone()
+    }
+
+    pub fn is_owned_by(&self, request_id: &str) -> bool {
+        self.owner.lock().unwrap().as_deref() == Some(request_id)
+    }
+
+    /// Take the lease for `request_id`, returning the previous owner (if any).
+    fn claim(&self, request_id: &str) -> Option<String> {
+        self.owner.lock().unwrap().replace(request_id.to_string())
+    }
+
+    /// Run `f` only while `request_id` still holds the lease, so the caller's
+    /// decision (submission-start) and the ownership it depends on cannot be
+    /// separated by a takeover.
+    pub fn while_owned_by<R>(&self, request_id: &str, f: impl FnOnce() -> R) -> Option<R> {
+        let owner = self.owner.lock().unwrap();
+        if owner.as_deref() != Some(request_id) {
+            return None;
+        }
+        Some(f())
+    }
+
+    /// Run `cleanup` only while `request_id` still holds the lease, so nothing
+    /// can take the lease over in the middle of the shared cleanup. This is the
+    /// decision `release_webview` makes; it is public so the ownership rules can
+    /// be tested without a Tauri app handle.
+    pub fn revoke_if(&self, request_id: &str, cleanup: impl FnOnce()) -> bool {
+        let mut owner = self.owner.lock().unwrap();
+        if owner.as_deref() != Some(request_id) {
+            return false;
+        }
+        cleanup();
+        *owner = None;
+        true
+    }
+}
+
 #[derive(Default)]
 pub struct WebviewState {
     /// The currently-mounted provider webview session, if any.
     pub mounted: Mutex<Option<MountedProfile>>,
+    /// Which profile is mid-deletion, and which profiles a failed deletion left
+    /// partially removed. Checked under `lifecycle`: a mount or a second clear
+    /// must never touch a half-deleted profile.
+    pub clearing: Mutex<ProfileClear>,
+    /// Serializes mount/unmount/destroy so a stale timer cannot pass a
+    /// generation check and then unmount a replacement that mounted in between.
+    pub lifecycle: Mutex<()>,
+    /// Monotonic identity for provider mounts. A timer captured for an older
+    /// mount must never destroy a newer one.
+    pub session_seq: AtomicU64,
+    /// Latest idle-cleanup timer token. Scheduling a new timer invalidates
+    /// older callbacks even when they share the same session.
+    pub idle_timer_token: AtomicU64,
+    /// Whether the provider pane is currently hidden (including hidden while a
+    /// task or probe is active, where no idle timer is running yet).
+    pub hidden: AtomicBool,
+    /// A READY probe owns the shared provider lifecycle until it finishes.
+    pub probe_active: AtomicBool,
     /// Provider pane geometry in PHYSICAL pixels relative to the window client area.
     pub rect: Mutex<Rect>,
     /// Inspector mode target for capture.
@@ -156,6 +290,9 @@ pub struct WebviewState {
     pub hidden_since: Mutex<Option<Instant>>,
     /// Whether an agent task is currently using this webview.
     pub task_active: Mutex<bool>,
+    /// Which authoring execution owns the shared webview (3S-4b-2). Only the
+    /// owner may clear `task_active`, abort the reply watch or hide the pane.
+    pub authoring_lease: ExecutionLease,
     /// Chat started flag for the current task (A8: new_chat once per task).
     pub chat_started_for: Mutex<Option<String>>,
     /// Whether the provider webview is parked off-screen instead of hidden
@@ -183,6 +320,8 @@ pub struct WebviewState {
 pub struct MountedProfile {
     pub profile_id: String,
     pub adapter_id: String,
+    /// Unique per mount, so delayed cleanup cannot target a replacement.
+    pub generation: u64,
 }
 
 /// Three-state login posture (A4): a bridge failure is NEVER "logged out".
@@ -222,14 +361,31 @@ pub struct InspectorSession {
 }
 
 fn data_dir_for(app: &tauri::AppHandle, profile_id: &str) -> Result<std::path::PathBuf, String> {
-    let base = app
+    let base = profiles_dir(app)?.join(profile_id);
+    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    Ok(base)
+}
+
+fn profiles_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    Ok(app
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?
-        .join("provider-profiles")
-        .join(profile_id);
-    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    Ok(base)
+        .join("provider-profiles"))
+}
+
+/// Sibling marker written just before a profile is wiped and removed only once
+/// the directory is confirmed gone. Because it sits outside the profile, it
+/// survives a crash or restart, so a wipe interrupted half-way cannot be
+/// mistaken for a usable profile later.
+const CLEAR_MARKER_SUFFIX: &str = ".clear-pending";
+
+fn clear_marker_path(profiles: &std::path::Path, profile_id: &str) -> std::path::PathBuf {
+    profiles.join(format!("{profile_id}{CLEAR_MARKER_SUFFIX}"))
+}
+
+fn pending_clear_marker(profiles: &std::path::Path, profile_id: &str) -> bool {
+    std::fs::symlink_metadata(clear_marker_path(profiles, profile_id)).is_ok()
 }
 
 /// 16-byte stable store id for macOS WKWebsiteDataStore (per-profile isolation).
@@ -264,9 +420,47 @@ pub struct WebProvider {
     pub adapter: Adapter,
     pub hub: Arc<BridgeHub>,
     pub state: Arc<WebviewState>,
+    /// Generation of the provider session this send used, captured after the
+    /// mount step. A probe uses it to schedule cleanup for that exact session.
+    pub session: Option<u64>,
+    /// 3S-4b-2: an isolated authoring exchange. The page, login and reply
+    /// machinery are identical to normal Chat, but no request-registry entry,
+    /// normal provider lifecycle state or task ledger entry is created. The
+    /// authoring runner emits its own `skill-authoring` events.
+    pub silent: bool,
+    /// 3S-4b-2 post-audit: the Rust-side submission-start decision. It is
+    /// called immediately before the page-side submit RPC, so a mode change,
+    /// cancellation or supersession that wins before that instant refuses the
+    /// send. `None` for normal Chat, which keeps its existing behaviour.
+    pub submit_guard: Option<SubmitGuard>,
 }
 
+/// The submission-start gate. Returning `Err` must prevent the page submit RPC.
+pub type SubmitGuard = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
 impl WebProvider {
+    /// 3S-4b-2 authoring provider: the approved profile/adapter snapshot only.
+    /// Callers must not pass a re-read configuration here, so the page that is
+    /// mounted is the one the user consented to.
+    pub fn new_authoring(
+        app: tauri::AppHandle,
+        profile_id: String,
+        adapter: Adapter,
+        hub: Arc<BridgeHub>,
+        state: Arc<WebviewState>,
+    ) -> Self {
+        WebProvider {
+            app,
+            profile_id,
+            adapter,
+            hub,
+            state,
+            session: None,
+            silent: true,
+            submit_guard: None,
+        }
+    }
+
     pub fn describe(&self) -> String {
         format!("{} ({})", self.adapter.name, self.adapter.url)
     }
@@ -342,10 +536,12 @@ impl WebProvider {
         if self.state.page_ready.load(Ordering::Acquire) {
             return Ok(());
         }
-        let _ = self.app.emit(
-            "evt",
-            json!({"kind": "provider-waiting", "what": "page-load", "adapter": self.adapter.name}),
-        );
+        if !self.silent {
+            let _ = self.app.emit(
+                "evt",
+                json!({"kind": "provider-waiting", "what": "page-load", "adapter": self.adapter.name}),
+            );
+        }
         let deadline = Instant::now() + Duration::from_millis(timeout_ms);
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -410,8 +606,13 @@ impl WebProvider {
         }
     }
 
-    /// Emit one lifecycle transition for this provider (metadata only).
+    /// Emit one lifecycle transition for this provider (metadata only). Silent
+    /// authoring requests deliberately create no registry/ledger entry: the
+    /// authoring runner owns their lifecycle.
     fn emit_state(&self, request_id: &str, next: &str, category: Option<&str>) {
+        if self.silent {
+            return;
+        }
         emit_request_state(
             &self.app,
             &self.state,
@@ -420,6 +621,31 @@ impl WebProvider {
             next,
             category,
         );
+    }
+
+    /// 3S-4b-2: mount the approved page and click the adapter's new-chat
+    /// control, reporting whether a real control was found. This performs no
+    /// prompt submission. A `false` result means the declared control is not
+    /// present on the page; the caller must return to consent rather than send
+    /// into an unknown conversation.
+    pub async fn start_new_chat(&mut self) -> Result<bool, ProviderError> {
+        if !is_mounted(&self.state, &self.profile_id, &self.adapter.id) {
+            let silent = self.silent;
+            mount(&self.app, &self.profile_id, &self.adapter, &self.state)
+                .await
+                .map_err(|e| mount_failure(silent, e))?;
+        }
+        self.session = current_session_generation(&self.state);
+        self.wait_ready(20_000).await.map_err(|e| {
+            ProviderError::BridgeUnreachable(set_bridge_err(&self.state.last_bridge_error, e))
+        })?;
+        let info = self.call("page_info", &json!(null)).await?;
+        match info["login"]["state"].as_str().unwrap_or("unknown") {
+            "logged_out" | "challenge" => return Err(ProviderError::NeedsLogin),
+            _ => {}
+        }
+        let clicked = self.call("new_chat", &json!(null)).await?;
+        Ok(clicked["clicked"].as_bool() == Some(true))
     }
 
     /// Start one request: assign its correlation ID, emit `created`, run the
@@ -471,18 +697,15 @@ impl WebProvider {
         ));
         self.state.stream.lock().unwrap().clear();
         if !is_mounted(&self.state, &self.profile_id, &self.adapter.id) {
+            let silent = self.silent;
             mount(&self.app, &self.profile_id, &self.adapter, &self.state)
                 .await
-                .map_err(|e| {
-                    // A provider switch during an active task is a BUSY state,
-                    // not DOM drift: report it as such.
-                    if e == PROFILE_LOCKED {
-                        ProviderError::ProfileLocked(e)
-                    } else {
-                        ProviderError::PageChanged(e)
-                    }
-                })?;
+                .map_err(|e| mount_failure(silent, e))?;
         }
+        // Capture the exact session this send is about to use. Cleanup after
+        // a probe compares this generation, so a concurrent Close/replacement
+        // cannot make the probe schedule work for a different provider.
+        self.session = current_session_generation(&self.state);
         // Keep the provider page hidden during ordinary work. The UI only
         // reveals it after an explicit sign-in action or a login-required event.
 
@@ -490,6 +713,10 @@ impl WebProvider {
         self.wait_ready(20_000).await.map_err(|e| {
             ProviderError::BridgeUnreachable(set_bridge_err(&self.state.last_bridge_error, e))
         })?;
+        // A first page load can post `ready` after this send claimed the
+        // correlation slot, and `on_page_ready` clears that slot. Re-assert it
+        // so the reply push for this exact send is still accepted.
+        *self.state.active_request.lock().unwrap() = Some(request_id.to_string());
         self.hub.note(format!(
             "submit trace: page ready at +{}ms",
             send_started.elapsed().as_millis()
@@ -526,7 +753,12 @@ impl WebProvider {
                     .to_string();
                 let _ = self.app.emit(
                     "evt",
-                    json!({"kind": "provider-login-required", "adapter": self.adapter.name, "reason": reason}),
+                    provider_notice(
+                        "provider-login-required",
+                        &self.adapter.name,
+                        &reason,
+                        self.silent,
+                    ),
                 );
                 // Give the user a bounded window to finish signing in inside the
                 // provider window before failing the send.
@@ -549,11 +781,12 @@ impl WebProvider {
                     *self.state.submission_unconfirmed.lock().unwrap() = None;
                     let _ = self.app.emit(
                         "evt",
-                        json!({
-                            "kind": "provider-login-unverified",
-                            "adapter": self.adapter.name,
-                            "reason": reason,
-                        }),
+                        provider_notice(
+                            "provider-login-unverified",
+                            &self.adapter.name,
+                            &reason,
+                            self.silent,
+                        ),
                     );
                 } else {
                     // No composer and no definitive state: give the SPA a
@@ -564,11 +797,12 @@ impl WebProvider {
                         Ok(LoginState::LoggedOut { .. }) | Ok(LoginState::Challenge { .. }) => {
                             let _ = self.app.emit(
                                 "evt",
-                                json!({
-                                    "kind": "provider-login-required",
-                                    "adapter": self.adapter.name,
-                                    "reason": "sign-in is required",
-                                }),
+                                provider_notice(
+                                    "provider-login-required",
+                                    &self.adapter.name,
+                                    "sign-in is required",
+                                    self.silent,
+                                ),
                             );
                             return Err(ProviderError::NeedsLogin);
                         }
@@ -577,11 +811,12 @@ impl WebProvider {
                             let e = set_bridge_err(&self.state.last_bridge_error, e);
                             let _ = self.app.emit(
                                 "evt",
-                                json!({
-                                    "kind": "provider-bridge-unreachable",
-                                    "adapter": self.adapter.name,
-                                    "reason": e,
-                                }),
+                                provider_notice(
+                                    "provider-bridge-unreachable",
+                                    &self.adapter.name,
+                                    &e,
+                                    self.silent,
+                                ),
                             );
                             return Err(ProviderError::BridgeUnreachable(e));
                         }
@@ -668,6 +903,17 @@ impl WebProvider {
             "submit trace: submitting at +{}ms",
             send_started.elapsed().as_millis()
         ));
+        // 3S-4b-2 post-audit: the submission-start linearization point. Every
+        // stage above is setup that cannot transmit; this decision is the last
+        // Rust-side check before the page is asked to submit, so a mode change,
+        // cancellation or supersession that wins before it refuses the send
+        // instead of racing the click. A refusal returns here without ever
+        // evaluating the page call.
+        if let Err(error) = commit_submission(self.submit_guard.as_ref()) {
+            self.hub
+                .note("submit trace: submission refused by the execution guard".into());
+            return Err(error);
+        }
         let send_rpc_start = std::time::Instant::now();
         self.emit_state(request_id, REQUEST_SUBMITTING, None);
         // Bind the correlation ID in the page runtime itself before submitting.
@@ -730,6 +976,7 @@ impl WebProvider {
         let net_app = self.app.clone();
         let net_state = self.state.clone();
         let net_hub = self.hub.clone();
+        let net_silent = self.silent;
         let net_baseline = baseline;
         let net_timeout_ms = self.adapter.response_timeout_ms;
         let net_request_id = request_id.to_string();
@@ -771,16 +1018,18 @@ impl WebProvider {
                         // the contract still reports one terminal state. Emit
                         // the state BEFORE waking the agent, so a fast next
                         // round cannot observe a stale "streaming" status.
-                        let provider = mounted_adapter_id(&net_state);
-                        let state_ref: &WebviewState = &net_state;
-                        emit_request_state(
-                            &net_app,
-                            state_ref,
-                            &provider,
-                            &net_request_id,
-                            REQUEST_COMPLETED,
-                            None,
-                        );
+                        if !net_silent {
+                            let provider = mounted_adapter_id(&net_state);
+                            let state_ref: &WebviewState = &net_state;
+                            emit_request_state(
+                                &net_app,
+                                state_ref,
+                                &provider,
+                                &net_request_id,
+                                REQUEST_COMPLETED,
+                                None,
+                            );
+                        }
                         net_state.message_notify.notify_one();
                         net_hub.note(format!(
                             "backstop delivered reply after {}ms (len={})",
@@ -789,7 +1038,7 @@ impl WebProvider {
                         ));
                         let _ = net_app.emit(
                             "evt",
-                            json!({"kind": "assistant-captured", "at_ms": 0, "len": text.len()}),
+                            json!({"kind": "assistant-captured", "at_ms": 0, "len": text.len(), "silent": net_silent}),
                         );
                         return;
                     }
@@ -976,9 +1225,19 @@ pub enum ProviderError {
     /// reported as "provider page changed" — that message would send the user
     /// hunting for stale selectors while the real cause is provider switching.
     ProfileLocked(String),
+    /// 3S-4b-5: a silent authoring run found the shared provider window still
+    /// open for another profile. This is the same safe busy refusal as
+    /// `ProfileLocked`, but "finish or stop the running task" is misleading
+    /// here: the only task is the authoring request itself and the finished
+    /// page simply belongs to a different profile. Closing the pane is the
+    /// repair, and nothing has been transmitted at this point.
+    ProfileNeedsClose(String),
     PageChanged(String),
     Timeout(String),
     SendFailed(String),
+    /// 3S-4b-2 post-audit: the Rust-side submission-start decision refused. The
+    /// page-side submit RPC was never evaluated, so nothing was transmitted.
+    NotAuthorized(String),
 }
 
 impl ProviderError {
@@ -989,11 +1248,15 @@ impl ProviderError {
             ProviderError::ProfileLocked(d) => format!(
                 "{d}. Neelima kept the provider window it is already using; finish or stop the running task before switching providers, then retry."
             ),
+            ProviderError::ProfileNeedsClose(d) => format!(
+                "{d}. Nothing was sent. Close the provider window in Settings → Providers, then start the authoring request again."
+            ),
             ProviderError::PageChanged(d) => {
                 format!("provider page changed (selectors may be stale): {d}")
             }
             ProviderError::Timeout(d) => format!("provider timeout: {d}"),
             ProviderError::SendFailed(d) => format!("send failed: {d}"),
+            ProviderError::NotAuthorized(d) => format!("submission refused before sending: {d}"),
         }
     }
 }
@@ -1060,6 +1323,11 @@ fn mounted_profile_matches(
         .unwrap_or(false)
 }
 
+/// Identity of the live provider mount. `None` means there is no session.
+pub fn current_session_generation(state: &WebviewState) -> Option<u64> {
+    state.mounted.lock().unwrap().as_ref().map(|m| m.generation)
+}
+
 /// Push-event intake from bridge.rs.
 pub fn on_page_ready(app: &tauri::AppHandle, runtime_id: &str) {
     let st: State<'_, Arc<WebviewState>> = app.state();
@@ -1079,7 +1347,10 @@ pub fn on_page_ready(app: &tauri::AppHandle, runtime_id: &str) {
     st.stream.lock().unwrap().clear();
     st.page_ready.store(true, Ordering::Release);
     st.ready.notify_waiters();
-    let _ = app.emit("evt", json!({"kind": "provider-page-ready"}));
+    let _ = app.emit(
+        "evt",
+        json!({"kind": "provider-page-ready", "silent": authoring_page_active(&st)}),
+    );
 }
 
 pub fn on_login_state(
@@ -1110,10 +1381,17 @@ pub fn on_login_state(
             },
         };
     }
-    let _ = app.emit(
-        "evt",
-        json!({"kind": "provider-login-state", "state": state_s, "url": url, "reason": reason}),
-    );
+    // 3S-4b-3: `provider-login-state` is a Chat surface signal (it can move the
+    // provider pane and toast). During a silent authoring run the page's login
+    // pushes must update state and wake the authoring waiter, but must not
+    // repaint Chat; the authoring dialog learns the outcome from the
+    // `login_required` frame instead.
+    if !authoring_page_active(&st) {
+        let _ = app.emit(
+            "evt",
+            json!({"kind": "provider-login-state", "state": state_s, "url": url, "reason": reason}),
+        );
+    }
     st.login_changed.notify_waiters();
 }
 
@@ -1158,7 +1436,11 @@ pub fn on_assistant_partial(
             *streamed = true;
             first
         };
-        if mark_streaming {
+        // 3S-4b-3: a silent authoring execution consumes its reply from this
+        // state directly. Its preview and registry transition must not reach
+        // the normal Chat surfaces, because the preview carries the reply text.
+        let quiet = authoring_page_active(&st);
+        if mark_streaming && !quiet {
             let provider = mounted_adapter_id(&st);
             let state_ref: &WebviewState = &st;
             emit_request_state(
@@ -1170,15 +1452,17 @@ pub fn on_assistant_partial(
                 None,
             );
         }
-        let _ = app.emit(
-            "evt",
-            json!({
-                "kind": "assistant-partial",
-                "request_id": request_id,
-                "text": text,
-                "truncated": truncated
-            }),
-        );
+        if !quiet {
+            let _ = app.emit(
+                "evt",
+                json!({
+                    "kind": "assistant-partial",
+                    "request_id": request_id,
+                    "text": text,
+                    "truncated": truncated
+                }),
+            );
+        }
     }
 }
 
@@ -1295,28 +1579,34 @@ pub fn on_assistant_message(
         st.stream.lock().unwrap().clear();
         st.message_notify.notify_one();
         st.login_changed.notify_waiters();
-        let _ = app.emit(
-            "evt",
-            json!({
-                "kind": "assistant-stream-complete",
-                "request_id": request_id,
-                "len": text.len()
-            }),
-        );
-        let provider = mounted_adapter_id(&st);
-        let state_ref: &WebviewState = &st;
-        emit_request_state(
-            &app,
-            state_ref,
-            &provider,
-            request_id,
-            REQUEST_COMPLETED,
-            None,
-        );
-        let _ = app.emit(
-            "evt",
-            json!({"kind": "provider-login-state", "state": "logged_in", "url": "", "reason": "assistant reply received"}),
-        );
+        // 3S-4b-3: the authoring waiter was just notified from `last_message`.
+        // Everything below is normal-Chat reporting (a completion marker, a
+        // request-registry transition and a login toast), so a silent authoring
+        // execution must not emit any of it.
+        if !authoring_page_active(&st) {
+            let _ = app.emit(
+                "evt",
+                json!({
+                    "kind": "assistant-stream-complete",
+                    "request_id": request_id,
+                    "len": text.len()
+                }),
+            );
+            let provider = mounted_adapter_id(&st);
+            let state_ref: &WebviewState = &st;
+            emit_request_state(
+                &app,
+                state_ref,
+                &provider,
+                request_id,
+                REQUEST_COMPLETED,
+                None,
+            );
+            let _ = app.emit(
+                "evt",
+                json!({"kind": "provider-login-state", "state": "logged_in", "url": "", "reason": "assistant reply received"}),
+            );
+        }
     }
 }
 
@@ -1379,6 +1669,13 @@ pub async fn mount(
     adapter: &Adapter,
     state: &WebviewState,
 ) -> Result<(), String> {
+    let _lifecycle = state.lifecycle.lock().unwrap();
+    ensure_profile_ready(state, profile_id)?;
+    // The marker outlives a crash: a wipe interrupted before this start leaves
+    // one behind, and the profile stays closed until a clear confirms it gone.
+    if valid_profile_id(profile_id) && pending_clear_marker(&profiles_dir(app)?, profile_id) {
+        return Err(profile_incomplete_message(profile_id));
+    }
     let hub: State<'_, Arc<BridgeHub>> = app.state();
     let current = state.mounted.lock().unwrap().clone();
     if mounted_profile_matches(current.as_ref(), profile_id, &adapter.id)
@@ -1389,7 +1686,7 @@ pub async fn mount(
     if current.is_some() && *state.task_active.lock().unwrap() {
         return Err(PROFILE_LOCKED.to_string());
     }
-    unmount_if_any(app, state);
+    unmount_locked(app, state);
     let mount_nonce = hub.new_nonce();
     // Reset watch state for a fresh page.
     state.page_ready.store(false, Ordering::Release);
@@ -1491,9 +1788,11 @@ pub async fn mount(
             )),
         )
         .map_err(|e| format!("add_child failed: {e}"))?;
+    let generation = state.session_seq.fetch_add(1, Ordering::AcqRel) + 1;
     *state.mounted.lock().unwrap() = Some(MountedProfile {
         profile_id: profile_id.to_string(),
         adapter_id: adapter.id.clone(),
+        generation,
     });
     // add_child creates a visible child by default. Hide it immediately;
     // explicit login/inspector entry points reveal it after mount returns.
@@ -1501,7 +1800,12 @@ pub async fn mount(
     let _ = webview; // kept alive by the manager
     let _ = app.emit(
         "evt",
-        serde_json::json!({"kind": "provider-mounted", "profile": profile_id, "adapter": adapter.id}),
+        serde_json::json!({
+            "kind": "provider-mounted",
+            "profile": profile_id,
+            "adapter": adapter.id,
+            "silent": authoring_page_active(state),
+        }),
     );
     Ok(())
 }
@@ -1570,7 +1874,17 @@ pub fn provider_url_allowed(
 }
 
 pub fn unmount_if_any(app: &tauri::AppHandle, state: &WebviewState) {
+    let _lifecycle = state.lifecycle.lock().unwrap();
+    unmount_locked(app, state);
+}
+
+/// Unmount while the caller holds `state.lifecycle`.
+fn unmount_locked(app: &tauri::AppHandle, state: &WebviewState) {
     let had = state.mounted.lock().unwrap().take();
+    // Invalidate both session-bound and timer-bound callbacks before closing.
+    state.session_seq.fetch_add(1, Ordering::AcqRel);
+    state.idle_timer_token.fetch_add(1, Ordering::AcqRel);
+    state.hidden.store(true, Ordering::Release);
     if let Some(wv) = app.get_webview(PROVIDER_LABEL) {
         let _ = wv.close();
     }
@@ -1582,25 +1896,203 @@ pub fn unmount_if_any(app: &tauri::AppHandle, state: &WebviewState) {
     state.ready.notify_waiters();
     *state.hidden_since.lock().unwrap() = None;
     if had.is_some() {
-        let _ = app.emit("evt", serde_json::json!({"kind": "provider-unmounted"}));
+        let _ = app.emit(
+            "evt",
+            serde_json::json!({
+                "kind": "provider-unmounted",
+                "silent": authoring_page_active(state),
+            }),
+        );
     }
+}
+
+/// Retry budget for clearing a provider profile. WebView2 released the folder
+/// in about three seconds in the native reproduction; the cap keeps a wedged
+/// browser from hanging the command forever.
+#[derive(Debug, Clone, Copy)]
+struct ClearRetry {
+    deadline: Duration,
+    max_attempts: u32,
+    initial_delay: Duration,
+    max_delay: Duration,
+}
+
+const CLEAR_RETRY: ClearRetry = ClearRetry {
+    deadline: Duration::from_secs(6),
+    max_attempts: 12,
+    initial_delay: Duration::from_millis(100),
+    max_delay: Duration::from_millis(750),
+};
+
+/// Errors produced while the WebView2 browser process still owns files in the
+/// profile. Retrying anything else (a permissions failure on a parent, an I/O
+/// error) would only delay an honest error.
+fn transient_profile_lock(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::PermissionDenied)
+        || matches!(
+            error.raw_os_error(),
+            Some(5) | Some(16) | Some(32) | Some(145)
+        )
+}
+
+fn profile_clearing_message(profile_id: &str) -> String {
+    format!("provider session data for '{profile_id}' is being cleared; try again in a moment")
+}
+
+fn profile_incomplete_message(profile_id: &str) -> String {
+    format!(
+        "provider session data for '{profile_id}' was only partially cleared and is blocked: run Clear session again before using this provider"
+    )
+}
+
+/// A mount may not open a profile that is being deleted or that a failed clear
+/// left partially removed. Only the affected profile is blocked; every other
+/// provider keeps mounting normally.
+fn ensure_profile_ready(state: &WebviewState, profile_id: &str) -> Result<(), String> {
+    let clearing = state.clearing.lock().unwrap();
+    if clearing.active.as_deref() == Some(profile_id) {
+        return Err(profile_clearing_message(profile_id));
+    }
+    if clearing.incomplete.contains(profile_id) {
+        return Err(profile_incomplete_message(profile_id));
+    }
+    Ok(())
+}
+
+/// Clears are serialized: a second wipe never runs while one is in flight.
+fn ensure_no_active_clear(state: &WebviewState) -> Result<(), String> {
+    match state.clearing.lock().unwrap().active.as_ref() {
+        Some(profile) => Err(profile_clearing_message(profile)),
+        None => Ok(()),
+    }
+}
+
+/// Drop a profile's partial-clear verdict. Called only when its directory is
+/// confirmed absent (or was never there at all).
+fn forget_partial_clear(state: &WebviewState, profile_id: &str) {
+    state.clearing.lock().unwrap().incomplete.remove(profile_id);
+}
+
+/// Delete a profile directory, retrying only lock-related errors. A missing
+/// directory means the profile is already clear. Sleeps are injected so the
+/// retry policy can be tested without wall-clock delays or sleeping threads.
+fn remove_profile_dir_with_retry<F, S>(
+    target: &std::path::Path,
+    policy: ClearRetry,
+    mut remove: F,
+    mut sleep: S,
+) -> Result<(), String>
+where
+    F: FnMut() -> std::io::Result<()>,
+    S: FnMut(Duration),
+{
+    let started = Instant::now();
+    let mut delay = policy.initial_delay;
+    let mut attempts = 0u32;
+    loop {
+        attempts += 1;
+        match remove() {
+            Ok(()) => return Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if transient_profile_lock(&error) => {
+                if attempts >= policy.max_attempts || started.elapsed() >= policy.deadline {
+                    return Err(format!(
+                        "could not clear provider session: {error} ({}; attempts: {attempts} over {:.1}s)",
+                        target.display(),
+                        started.elapsed().as_secs_f32()
+                    ));
+                }
+                let remaining = policy.deadline.saturating_sub(started.elapsed());
+                sleep(delay.min(remaining));
+                delay = (delay * 2).min(policy.max_delay);
+            }
+            Err(error) => return Err(format!("could not clear provider session: {error}")),
+        }
+    }
+}
+
+/// Resolve a finished clear attempt. The filesystem is the authority: a profile
+/// counts as cleared only when its directory is confirmed absent. Anything else
+/// — a lock, an I/O error, a panicking worker — leaves the profile marked
+/// incomplete so no mount can reopen a half-wiped session. Called with
+/// `lifecycle` held.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn settle_clear(
+    state: &WebviewState,
+    profile_id: &str,
+    target: &std::path::Path,
+    marker: &std::path::Path,
+    deleted: Result<(), String>,
+) -> Result<(), String> {
+    let absent = matches!(
+        std::fs::symlink_metadata(target),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    );
+    // The attempt is over in every outcome: releasing `active` here is what
+    // makes the profile mountable (or explicitly blocked) again, and a stuck
+    // slot would refuse every later mount and clear for this profile.
+    {
+        let mut clearing = state.clearing.lock().unwrap();
+        if clearing.active.as_deref() == Some(profile_id) {
+            clearing.active = None;
+        }
+    }
+    if absent {
+        forget_partial_clear(state, profile_id);
+        if let Err(error) = std::fs::remove_file(marker) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!(
+                    "provider session data for '{profile_id}' was cleared, but its pending-clear marker ({}) could not be removed: {error}; run Clear session again",
+                    marker.display()
+                ));
+            }
+        }
+        return match deleted {
+            Ok(()) => Ok(()),
+            Err(error) => Err(format!(
+                "{error}; the profile directory was confirmed removed"
+            )),
+        };
+    }
+    let message = match deleted {
+        Err(error) => error,
+        Ok(()) => format!(
+            "provider session data for '{profile_id}' still exists after clearing: {}",
+            target.display()
+        ),
+    };
+    state
+        .clearing
+        .lock()
+        .unwrap()
+        .incomplete
+        .insert(profile_id.to_string());
+    Err(format!(
+        "{message}. The profile may be partially deleted; provider '{profile_id}' stays blocked until a clear succeeds."
+    ))
 }
 
 /// Clear a provider's persistent webview profile on platforms where Neelima
 /// owns the profile directory (Windows WebView2 and Linux WebKit data dir).
 /// macOS uses WKWebsiteDataStore identifiers and cannot be cleared through the
 /// filesystem safely with this API.
-pub fn clear_profile_session(
+///
+/// Closing the provider destroys the webview immediately, but the WebView2
+/// browser process needs a moment to release files under `EBWebView`. A single
+/// `remove_dir_all` right after `close()` therefore fails with "access denied"
+/// or "file in use" (observed 8/8 on Windows). The delete runs on the blocking
+/// pool with bounded retries for lock errors only, while a `clearing` slot
+/// (guarded by `lifecycle`) keeps a mount or a second clear out of the
+/// half-deleted profile. A failed attempt stays recorded — in memory and as a
+/// `<profile>.clear-pending` marker beside the profile — so even a restart
+/// cannot reopen a partially wiped session.
+pub async fn clear_profile_session(
     app: &tauri::AppHandle,
     state: &WebviewState,
     profile_id: &str,
 ) -> Result<(), String> {
     if !valid_profile_id(profile_id) {
         return Err("invalid provider profile ID".into());
-    }
-    let task_active = state.task_active.lock().unwrap();
-    if *task_active {
-        return Err("cannot clear provider data while an agent task is active".into());
     }
     #[cfg(target_os = "macos")]
     {
@@ -1609,45 +2101,106 @@ pub fn clear_profile_session(
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
-        let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
-        let app_data_canon = app_data.canonicalize().map_err(|e| e.to_string())?;
-        let profiles = app_data.join("provider-profiles");
-        let profiles_meta = match std::fs::symlink_metadata(&profiles) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-            Ok(meta) => meta,
-        };
-        if profiles_meta.file_type().is_symlink() || !profiles_meta.is_dir() {
-            return Err("provider profile storage is not a safe directory".into());
-        }
-        let profiles_canon = profiles.canonicalize().map_err(|e| e.to_string())?;
-        if !profiles_canon.starts_with(&app_data_canon) {
-            return Err("provider profile storage escaped app data".into());
-        }
-        let target = profiles.join(profile_id);
-        match std::fs::symlink_metadata(&target) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-            Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
-                return Err("provider session path is not a regular directory".into())
+        // 1. Claim the clearing slot, validate the path and unmount, all under
+        // the lifecycle lock. No deletion and no sleep happens in this block,
+        // so the window thread is never asked to wait for filesystem work.
+        // Lock order stays lifecycle -> clearing -> task_active.
+        let (target, marker) = {
+            let _lifecycle = state.lifecycle.lock().unwrap();
+            ensure_no_active_clear(state)?;
+            if *state.task_active.lock().unwrap() {
+                return Err("cannot clear provider data while an agent task is active".into());
             }
-            Ok(_) => {}
-        }
-        let target_canon = target.canonicalize().map_err(|e| e.to_string())?;
-        if !target_canon.starts_with(&profiles_canon) {
-            return Err("provider session path escaped its storage directory".into());
-        }
-        let mounted_for_profile = state
-            .mounted
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|mounted| mounted.profile_id == profile_id);
-        if mounted_for_profile {
-            unmount_if_any(app, state);
-        }
-        std::fs::remove_dir_all(target)
-            .map_err(|e| format!("could not clear provider session: {e}"))
+            let app_data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+            let app_data_canon = app_data.canonicalize().map_err(|e| e.to_string())?;
+            let profiles = app_data.join("provider-profiles");
+            let profiles_meta = match std::fs::symlink_metadata(&profiles) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    // Nothing was ever stored, so nothing can be half-deleted.
+                    forget_partial_clear(state, profile_id);
+                    return Ok(());
+                }
+                Err(e) => return Err(e.to_string()),
+                Ok(meta) => meta,
+            };
+            let marker = clear_marker_path(&profiles, profile_id);
+            if profiles_meta.file_type().is_symlink() || !profiles_meta.is_dir() {
+                return Err("provider profile storage is not a safe directory".into());
+            }
+            let profiles_canon = profiles.canonicalize().map_err(|e| e.to_string())?;
+            if !profiles_canon.starts_with(&app_data_canon) {
+                return Err("provider profile storage escaped app data".into());
+            }
+            let target = profiles.join(profile_id);
+            match std::fs::symlink_metadata(&target) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    // Already gone: a confirmed clear, including any marker left
+                    // behind by a wipe that was interrupted earlier.
+                    if let Err(marker_error) = std::fs::remove_file(&marker) {
+                        if marker_error.kind() != std::io::ErrorKind::NotFound {
+                            return Err(format!(
+                                "provider session data for '{profile_id}' is gone, but its pending-clear marker could not be removed: {marker_error}"
+                            ));
+                        }
+                    }
+                    forget_partial_clear(state, profile_id);
+                    return Ok(());
+                }
+                Err(e) => return Err(e.to_string()),
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    return Err("provider session path is not a regular directory".into())
+                }
+                Ok(_) => {}
+            }
+            let target_canon = target.canonicalize().map_err(|e| e.to_string())?;
+            if !target_canon.starts_with(&profiles_canon) {
+                return Err("provider session path escaped its storage directory".into());
+            }
+            let mounted_for_profile = state
+                .mounted
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|mounted| mounted.profile_id == profile_id);
+            if mounted_for_profile {
+                unmount_locked(app, state);
+            }
+            {
+                let mut clearing = state.clearing.lock().unwrap();
+                clearing.active = Some(profile_id.to_string());
+                // A new attempt supersedes the previous verdict; settle_clear
+                // re-derives it from the filesystem below.
+                clearing.incomplete.remove(profile_id);
+            }
+            (target_canon, marker)
+        };
+        // 2. Delete on the blocking pool: retries sleep with no lifecycle guard
+        // held, and a worker panic is reported as an error, never as success.
+        let path = target.clone();
+        let marker_path = marker.clone();
+        let owner = profile_id.to_string();
+        let join = tokio::task::spawn_blocking(move || {
+            // Written before anything is removed and deleted only once the
+            // directory is confirmed gone, so a wipe interrupted by a crash or
+            // restart cannot be mistaken for a usable profile later.
+            let _ = std::fs::write(&marker_path, owner.as_bytes());
+            remove_profile_dir_with_retry(
+                &path,
+                CLEAR_RETRY,
+                || std::fs::remove_dir_all(&path),
+                std::thread::sleep,
+            )
+        })
+        .await;
+        let deleted = match join {
+            Ok(result) => result,
+            Err(join) => Err(format!("provider session clear worker failed: {join}")),
+        };
+        // 3. Resolve the outcome under the lifecycle lock. Success is reported
+        // only when the directory is confirmed absent, and anything else keeps
+        // the profile blocked from mounting until a later clear succeeds.
+        let _lifecycle = state.lifecycle.lock().unwrap();
+        settle_clear(state, profile_id, &target, &marker, deleted)
     }
 }
 
@@ -1674,22 +2227,60 @@ fn valid_profile_id(profile_id: &str) -> bool {
 /// The page keeps working while hidden: mount() disables Chromium background
 /// throttling for this webview and the runtime overrides document visibility,
 /// and live bridge logs show ready/login pushes arriving from a hidden pane.
+/// 3S-4b-2: stop accepting page pushes for the round that just ended. Used on
+/// timeout and terminal cleanup so a late completion cannot answer a newer
+/// request, and the page-side watch is told to stop. Never resends anything.
+pub fn abort_active_reply(app: &tauri::AppHandle, state: &WebviewState) {
+    *state.active_request.lock().unwrap() = None;
+    if let Some(wv) = app.get_webview(PROVIDER_LABEL) {
+        let hub: State<'_, Arc<BridgeHub>> = app.state();
+        let nonce = hub.current_nonce();
+        let js = format!(
+            "window.__LB__ && window.__LB__.call(\"cancel_response\", \"null\", null, {:?})",
+            nonce
+        );
+        let _ = wv.eval(js);
+    }
+}
+
+/// 3S-4b-2 post-audit: take ownership of the shared provider webview for one
+/// authoring execution. The slot is single-flight, so a claim only ever follows
+/// the previous request's cancel, expiry or finish; the displaced request
+/// immediately loses the right to clean up shared state.
+pub fn claim_webview(state: &WebviewState, request_id: &str) -> Option<String> {
+    let previous = state.authoring_lease.claim(request_id);
+    *state.task_active.lock().unwrap() = true;
+    previous
+}
+
+/// 3S-4b-2 post-audit: release the webview only if `request_id` still owns it,
+/// and do the whole shared cleanup inside the lease critical section. A stale
+/// runner returning after a cancel or a newer request therefore cannot clear a
+/// newer request's `task_active`, abort its reply watch or hide its pane.
+/// Returns whether this request still owned the webview.
+pub fn release_webview(app: &tauri::AppHandle, state: &WebviewState, request_id: &str) -> bool {
+    state.authoring_lease.revoke_if(request_id, || {
+        *state.task_active.lock().unwrap() = false;
+        abort_active_reply(app, state);
+        hide_if_any(app, state);
+    })
+}
+
 pub fn hide_if_any(app: &tauri::AppHandle, state: &WebviewState) {
     if let Some(wv) = app.get_webview(PROVIDER_LABEL) {
         let _ = wv.hide();
         *state.parked.lock().unwrap() = false;
+        state.hidden.store(true, Ordering::Release);
         if *state.task_active.lock().unwrap() {
             // An active task owns the page: never queue its idle destruction.
+            // The task/probe completion path schedules the sweep afterwards.
             *state.hidden_since.lock().unwrap() = None;
             return;
         }
         *state.hidden_since.lock().unwrap() = Some(Instant::now());
-        let app = app.clone();
-        let state = app.state::<Arc<WebviewState>>().inner().clone();
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(HIDDEN_IDLE_DESTROY_MS)).await;
-            destroy_if_idle(&app, &state, false);
-        });
+        if let Some(session) = current_session_generation(state) {
+            schedule_hidden_idle_cleanup(app, state, session);
+        }
     }
 }
 
@@ -1730,9 +2321,114 @@ pub fn set_visible(app: &tauri::AppHandle, state: &WebviewState, visible: bool) 
         if visible {
             unpark(&wv, state);
             let _ = wv.show();
+            state.hidden.store(false, Ordering::Release);
             *state.hidden_since.lock().unwrap() = None;
+            // A visible pane must invalidate any pending hidden-idle timer.
+            state.idle_timer_token.fetch_add(1, Ordering::AcqRel);
         } else {
             hide_if_any(app, state);
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum IdleDecision {
+    Skip,
+    Destroy,
+    Schedule(Duration),
+}
+
+/// Decide whether a hidden provider may be destroyed now, or when its idle
+/// deadline expires. The session identity is checked before the deadline so an
+/// old timer can never act on a replacement mount.
+fn hidden_idle_decision(
+    task_active: bool,
+    hidden: bool,
+    expected_session: Option<u64>,
+    current_session: Option<u64>,
+    hidden_since: Option<Instant>,
+    now: Instant,
+) -> IdleDecision {
+    if task_active || !hidden {
+        return IdleDecision::Skip;
+    }
+    if let Some(expected) = expected_session {
+        if current_session != Some(expected) {
+            return IdleDecision::Skip;
+        }
+    }
+    match hidden_since {
+        Some(t) => {
+            let limit = Duration::from_millis(HIDDEN_IDLE_DESTROY_MS);
+            let elapsed = now.saturating_duration_since(t);
+            if elapsed >= limit {
+                IdleDecision::Destroy
+            } else {
+                IdleDecision::Schedule(limit.saturating_sub(elapsed))
+            }
+        }
+        None => IdleDecision::Schedule(Duration::from_millis(HIDDEN_IDLE_DESTROY_MS)),
+    }
+}
+
+/// The session a finished probe must restore idle cleanup for. The probe's own
+/// session wins even when the live mount has moved on, so the generation check
+/// makes that schedule a no-op rather than acting on the replacement. When the
+/// probe never reached a live provider, the provider that is mounted still
+/// needs its clock back after the probe released `task_active`.
+pub fn probe_cleanup_session(probe: Option<u64>, live: Option<u64>) -> Option<u64> {
+    probe.or(live)
+}
+
+fn begin_idle_timer(state: &WebviewState) -> u64 {
+    state.idle_timer_token.fetch_add(1, Ordering::AcqRel) + 1
+}
+
+fn idle_timer_is_current(state: &WebviewState, token: u64) -> bool {
+    state.idle_timer_token.load(Ordering::Acquire) == token
+}
+
+/// Start (or immediately run) the hidden-provider idle sweep for one exact
+/// session. Safe to call after a probe: a concurrent Close/replacement makes
+/// the generation comparison fail, and a newer schedule invalidates this timer.
+pub fn schedule_hidden_idle_cleanup(
+    app: &tauri::AppHandle,
+    state: &WebviewState,
+    expected_session: u64,
+) {
+    let now = Instant::now();
+    let decision = hidden_idle_decision(
+        *state.task_active.lock().unwrap(),
+        state.hidden.load(Ordering::Acquire),
+        Some(expected_session),
+        current_session_generation(state),
+        *state.hidden_since.lock().unwrap(),
+        now,
+    );
+    match decision {
+        IdleDecision::Skip => {}
+        IdleDecision::Destroy => {
+            begin_idle_timer(state);
+            destroy_if_idle_for_session(app, state, expected_session, false);
+        }
+        IdleDecision::Schedule(delay) => {
+            // A mount made while a task/probe was active has no hidden clock.
+            // Start it now, at the first moment cleanup is allowed to run.
+            let mut hidden_since = state.hidden_since.lock().unwrap();
+            if hidden_since.is_none() {
+                *hidden_since = Some(now);
+            }
+            drop(hidden_since);
+            let token = begin_idle_timer(state);
+            let app = app.clone();
+            let state = app.state::<Arc<WebviewState>>().inner().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(delay).await;
+                if !idle_timer_is_current(&state, token) {
+                    return;
+                }
+                destroy_if_idle_for_session(&app, &state, expected_session, false);
+            });
         }
     }
 }
@@ -1740,18 +2436,37 @@ pub fn set_visible(app: &tauri::AppHandle, state: &WebviewState, visible: bool) 
 /// Destroy the webview only when it is safe: never while an agent task runs,
 /// and only past the idle window (or immediately when the user asked).
 pub fn destroy_if_idle(app: &tauri::AppHandle, state: &WebviewState, force: bool) -> bool {
-    let task_active = *state.task_active.lock().unwrap();
-    if task_active && !force {
+    let Some(session) = current_session_generation(state) else {
+        return false;
+    };
+    destroy_if_idle_for_session(app, state, session, force)
+}
+
+/// Session-bound idle destruction. The generation check is what prevents a
+/// delayed callback from destroying a replacement provider.
+pub fn destroy_if_idle_for_session(
+    app: &tauri::AppHandle,
+    state: &WebviewState,
+    expected_session: u64,
+    force: bool,
+) -> bool {
+    // Holding the lifecycle lock across the generation check and unmount closes
+    // the TOCTOU window: a replacement cannot mount between them.
+    let _lifecycle = state.lifecycle.lock().unwrap();
+    if current_session_generation(state) != Some(expected_session) {
         return false;
     }
-    let hidden = *state.hidden_since.lock().unwrap();
+    if *state.task_active.lock().unwrap() && !force {
+        return false;
+    }
     if !force {
+        let hidden = *state.hidden_since.lock().unwrap();
         match hidden {
             Some(t) if t.elapsed() >= Duration::from_millis(HIDDEN_IDLE_DESTROY_MS) => {}
             _ => return false,
         }
     }
-    unmount_if_any(app, state);
+    unmount_locked(app, state);
     true
 }
 
@@ -2129,11 +2844,17 @@ mod tests {
         let mounted = MountedProfile {
             profile_id: "p1".into(),
             adapter_id: "a1".into(),
+            generation: 1,
         };
         assert!(mounted_profile_matches(Some(&mounted), "p1", "a1"));
         assert!(!mounted_profile_matches(Some(&mounted), "p2", "a1"));
         assert!(!mounted_profile_matches(Some(&mounted), "p1", "a2"));
         assert!(!mounted_profile_matches(None, "p1", "a1"));
+
+        let state = WebviewState::default();
+        assert_eq!(current_session_generation(&state), None);
+        *state.mounted.lock().unwrap() = Some(mounted);
+        assert_eq!(current_session_generation(&state), Some(1));
     }
 
     /// Step 1 contract: every request reports ordered transitions and exactly
@@ -2206,6 +2927,37 @@ mod tests {
         assert!(msg.contains(PROFILE_LOCKED), "keeps the real cause: {msg}");
     }
 
+    /// 3S-4b-5: an authoring mount that meets a pane from another profile must
+    /// not blame an unrelated agent task, and must state that nothing was sent.
+    #[test]
+    fn authoring_profile_switch_refusal_points_at_the_open_pane() {
+        let err = mount_failure(true, PROFILE_LOCKED.to_string());
+        assert_eq!(error_category(&err), "busy");
+        let msg = err.message();
+        assert!(!msg.contains("agent task is active"), "got: {msg}");
+        assert!(!msg.contains("selectors may be stale"), "got: {msg}");
+        assert!(msg.contains("Nothing was sent"), "honest: {msg}");
+        assert!(
+            msg.contains("Close the provider window"),
+            "actionable: {msg}"
+        );
+        assert!(msg.contains("Settings"), "names the control: {msg}");
+    }
+
+    /// The same mount failure for normal Chat keeps its original wording and
+    /// the BUSY category, and unrelated mount errors remain page drift.
+    #[test]
+    fn normal_chat_keeps_its_profile_locked_wording() {
+        let err = mount_failure(false, PROFILE_LOCKED.to_string());
+        assert!(matches!(err, ProviderError::ProfileLocked(_)));
+        assert_eq!(error_category(&err), "busy");
+        assert!(err.message().contains("stop the running task"));
+
+        let drift = mount_failure(true, "main window missing".into());
+        assert!(matches!(drift, ProviderError::PageChanged(_)));
+        assert_eq!(error_category(&drift), "page_changed");
+    }
+
     #[test]
     fn failure_categories_never_carry_page_text() {
         for (err, category) in [
@@ -2239,6 +2991,72 @@ mod tests {
         assert!(!s.contains("list_dir"));
     }
 
+    /// 3S-4b-2 post-audit: the submission-start decision is the last Rust-side
+    /// step before the page submit RPC, so a refusal must leave that page call
+    /// unevaluated (the counter stands in for `send_message`).
+    #[test]
+    fn a_refused_submission_start_never_reaches_the_page_submit() {
+        let submits = std::sync::atomic::AtomicUsize::new(0);
+        let guard: SubmitGuard = std::sync::Arc::new(|| Err("submission_refused: test".into()));
+        if commit_submission(Some(&guard)).is_ok() {
+            submits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        assert_eq!(
+            submits.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a refused submission-start must not evaluate the page submit"
+        );
+        assert!(matches!(
+            commit_submission(Some(&guard)),
+            Err(ProviderError::NotAuthorized(ref reason)) if reason.contains("submission_refused")
+        ));
+    }
+
+    #[test]
+    fn an_accepted_submission_start_reaches_the_page_submit_once() {
+        let submits = std::sync::atomic::AtomicUsize::new(0);
+        let guard: SubmitGuard = std::sync::Arc::new(|| Ok(()));
+        if commit_submission(Some(&guard)).is_ok() {
+            submits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        assert_eq!(submits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn normal_chat_keeps_submitting_without_a_guard() {
+        assert!(commit_submission(None).is_ok());
+    }
+
+    /// 3S-4b-3: generic provider notifications must say whether a silent
+    /// authoring run produced them, so the normal Chat surface can ignore them
+    /// without hiding login or bridge information from the authoring dialog.
+    #[test]
+    fn authoring_notifications_are_attributable() {
+        let silent = provider_notice("provider-login-required", "ChatGPT", "sign in", true);
+        assert_eq!(silent["silent"], true);
+        assert_eq!(silent["kind"], "provider-login-required");
+        assert_eq!(silent["adapter"], "ChatGPT");
+
+        let normal = provider_notice("provider-bridge-unreachable", "ChatGPT", "no page", false);
+        assert_eq!(normal["silent"], false);
+
+        let state = WebviewState::default();
+        assert!(!authoring_page_active(&state));
+        claim_webview(&state, "a");
+        assert!(authoring_page_active(&state));
+        state.authoring_lease.revoke_if("a", || {});
+        assert!(!authoring_page_active(&state));
+    }
+
+    #[test]
+    fn a_newer_request_displaces_the_previous_webview_owner() {
+        let state = WebviewState::default();
+        assert_eq!(claim_webview(&state, "a").as_deref(), None);
+        assert_eq!(claim_webview(&state, "b").as_deref(), Some("a"));
+        assert!(state.authoring_lease.is_owned_by("b"));
+        assert!(*state.task_active.lock().unwrap());
+    }
+
     /// A7: idle destroy never fires while a task is active.
     #[test]
     fn destroy_blocked_while_task_active() {
@@ -2263,5 +3081,590 @@ mod tests {
             }
         }
         true
+    }
+
+    fn idle_schedule() -> IdleDecision {
+        IdleDecision::Schedule(Duration::from_millis(HIDDEN_IDLE_DESTROY_MS))
+    }
+
+    /// A probe can mount a hidden provider while `task_active` is set (which
+    /// suppresses the hide-path timer). Completion must start the countdown.
+    #[test]
+    fn probe_mount_starts_hidden_idle_countdown_after_completion() {
+        let now = Instant::now();
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(7), None, now),
+            idle_schedule()
+        );
+    }
+
+    /// At the ten-minute boundary the matching session is destroyed; a timer
+    /// for a different mount is ignored.
+    #[test]
+    fn hidden_idle_boundary_destroys_only_the_matching_session() {
+        let now = Instant::now();
+        let old = now - Duration::from_millis(HIDDEN_IDLE_DESTROY_MS + 1);
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(7), Some(old), now),
+            IdleDecision::Destroy
+        );
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(8), Some(old), now),
+            IdleDecision::Skip
+        );
+    }
+
+    /// A visible provider never gets a hidden-destroy deadline.
+    #[test]
+    fn visible_provider_is_never_scheduled_for_hidden_destroy() {
+        let now = Instant::now();
+        assert_eq!(
+            hidden_idle_decision(false, false, Some(7), Some(7), Some(now), now),
+            IdleDecision::Skip
+        );
+    }
+
+    /// Close or replacement during a probe changes the session. The post-probe
+    /// callback must do nothing rather than recreate or destroy the replacement.
+    #[test]
+    fn closed_or_replaced_provider_ignores_post_probe_cleanup() {
+        let now = Instant::now();
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), None, None, now),
+            IdleDecision::Skip
+        );
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(9), None, now),
+            IdleDecision::Skip
+        );
+    }
+
+    /// A failed/cancelled probe still reaches the same cleanup decision: the
+    /// session exists, is hidden, and has no timer yet, so it gets the full
+    /// ten-minute window.
+    #[test]
+    fn failed_probe_still_gets_a_cleanup_plan() {
+        let now = Instant::now();
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(7), None, now),
+            idle_schedule()
+        );
+    }
+
+    /// Another active task blocks the schedule. Once it ends, the same session
+    /// can be scheduled, without counting the task's own runtime.
+    #[test]
+    fn active_task_blocks_idle_scheduling_until_it_ends() {
+        let now = Instant::now();
+        assert_eq!(
+            hidden_idle_decision(true, true, Some(7), Some(7), None, now),
+            IdleDecision::Skip
+        );
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(7), None, now),
+            idle_schedule()
+        );
+    }
+
+    /// A probe that failed before reaching a provider still restores the clock
+    /// of the provider that is actually mounted, while a probe that used a
+    /// session keeps its own identity so a replacement is never acted on.
+    #[test]
+    fn failed_probe_restores_the_live_provider_session() {
+        assert_eq!(probe_cleanup_session(None, Some(5)), Some(5));
+        assert_eq!(probe_cleanup_session(Some(7), Some(9)), Some(7));
+        assert_eq!(probe_cleanup_session(None, None), None);
+    }
+
+    /// A callback issued for an old generation cannot target a replacement.
+    #[test]
+    fn stale_idle_callback_cannot_target_replacement() {
+        let now = Instant::now();
+        let old = now - Duration::from_millis(HIDDEN_IDLE_DESTROY_MS + 1);
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(4), Some(5), Some(old), now),
+            IdleDecision::Skip
+        );
+    }
+
+    /// Scheduling again invalidates the previous timer token, so only the most
+    /// recent probe/hide can run the destruction callback.
+    #[test]
+    fn repeated_schedules_invalidate_older_timers() {
+        let state = WebviewState::default();
+        let first = begin_idle_timer(&state);
+        assert!(idle_timer_is_current(&state, first));
+        let second = begin_idle_timer(&state);
+        assert!(!idle_timer_is_current(&state, first));
+        assert!(idle_timer_is_current(&state, second));
+    }
+
+    #[test]
+    fn existing_hidden_clock_is_preserved_not_restarted() {
+        let now = Instant::now();
+        let hidden_for = Duration::from_secs(9 * 60);
+        assert_eq!(
+            hidden_idle_decision(false, true, Some(7), Some(7), Some(now - hidden_for), now),
+            IdleDecision::Schedule(Duration::from_secs(60))
+        );
+    }
+
+    /// Only lock/release errors are worth retrying. A permanent failure must
+    /// surface immediately instead of being retried for the whole budget.
+    #[test]
+    fn only_transient_profile_locks_are_retried() {
+        for raw in [5, 16, 32, 145] {
+            assert!(
+                transient_profile_lock(&std::io::Error::from_raw_os_error(raw)),
+                "os error {raw} is produced while WebView2 releases the profile"
+            );
+        }
+        for raw in [1, 2, 13] {
+            assert!(
+                !transient_profile_lock(&std::io::Error::from_raw_os_error(raw)),
+                "os error {raw} is not a lock-release error"
+            );
+        }
+        assert!(!transient_profile_lock(&std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "not a lock"
+        )));
+    }
+
+    const TEST_RETRY: ClearRetry = ClearRetry {
+        deadline: Duration::from_secs(3600),
+        max_attempts: 5,
+        initial_delay: Duration::from_millis(1),
+        max_delay: Duration::from_millis(1),
+    };
+
+    #[test]
+    fn a_transient_lock_is_retried_until_it_succeeds() {
+        let mut attempts = 0;
+        let result = remove_profile_dir_with_retry(
+            std::path::Path::new("profile"),
+            TEST_RETRY,
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err(std::io::Error::from_raw_os_error(32))
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {},
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempts, 3);
+    }
+
+    #[test]
+    fn the_retry_budget_ends_with_an_actionable_error() {
+        let mut attempts = 0;
+        let result = remove_profile_dir_with_retry(
+            std::path::Path::new("C:/profiles/chatgpt"),
+            TEST_RETRY,
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(32))
+            },
+            |_| {},
+        );
+        assert_eq!(attempts, TEST_RETRY.max_attempts);
+        let message = result.expect_err("a permanently locked profile must not report success");
+        assert!(
+            message.contains("could not clear provider session"),
+            "{message}"
+        );
+        assert!(
+            message.contains("attempts: 5"),
+            "the error must report the real attempt count: {message}"
+        );
+        assert!(
+            !message.contains("left in place"),
+            "a failed remove_dir_all may already have deleted files, so the error must not promise the profile is intact: {message}"
+        );
+    }
+
+    /// The attempt cap is a hard bound; the wall-clock deadline is checked after
+    /// each failed attempt, so it can end a clear one attempt earlier (which is
+    /// the reported 11-attempt run against the 6 s budget).
+    #[test]
+    fn the_attempt_cap_and_the_deadline_both_bound_a_clear() {
+        let capped = ClearRetry {
+            deadline: Duration::from_secs(3600),
+            max_attempts: 12,
+            initial_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(1),
+        };
+        let mut attempts = 0;
+        let error = remove_profile_dir_with_retry(
+            std::path::Path::new("profile"),
+            capped,
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(32))
+            },
+            |_| {},
+        )
+        .expect_err("a profile that never unlocks must fail");
+        assert_eq!(attempts, 12, "the attempt cap must be a hard bound");
+        assert!(error.contains("attempts: 12"), "{error}");
+
+        let expired = ClearRetry {
+            deadline: Duration::from_millis(0),
+            max_attempts: 12,
+            initial_delay: Duration::from_millis(1),
+            max_delay: Duration::from_millis(1),
+        };
+        let mut attempts = 0;
+        let error = remove_profile_dir_with_retry(
+            std::path::Path::new("profile"),
+            expired,
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(32))
+            },
+            |_| {},
+        )
+        .expect_err("an expired budget must fail");
+        assert_eq!(attempts, 1, "the deadline must stop attempts early");
+        assert!(error.contains("attempts: 1"), "{error}");
+    }
+
+    #[test]
+    fn a_permanent_error_is_not_retried() {
+        let mut attempts = 0;
+        let mut sleeps = 0;
+        let result = remove_profile_dir_with_retry(
+            std::path::Path::new("profile"),
+            TEST_RETRY,
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(1))
+            },
+            |_| sleeps += 1,
+        );
+        assert!(result.is_err());
+        assert_eq!(attempts, 1);
+        assert_eq!(sleeps, 0);
+    }
+
+    #[test]
+    fn an_already_missing_profile_is_reported_as_clear() {
+        let mut attempts = 0;
+        let result = remove_profile_dir_with_retry(
+            std::path::Path::new("profile"),
+            TEST_RETRY,
+            || {
+                attempts += 1;
+                Err(std::io::Error::new(std::io::ErrorKind::NotFound, "gone"))
+            },
+            |_| {},
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(attempts, 1);
+    }
+
+    fn temp_profile(name: &str) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "neelima-clear-{name}-{}-{stamp}",
+            std::process::id()
+        ))
+    }
+
+    /// The state a mount checks is shared, not a per-call flag: a mount running
+    /// on another thread must be refused while a clear owns the profile, and the
+    /// partial verdict must outlive the worker that produced it.
+    #[test]
+    fn clear_state_is_shared_between_threads_and_survives_the_worker() {
+        use std::sync::mpsc;
+        let state = Arc::new(WebviewState::default());
+        let (claimed_tx, claimed_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let worker_state = state.clone();
+        let worker = std::thread::spawn(move || {
+            worker_state.clearing.lock().unwrap().active = Some("chatgpt".into());
+            claimed_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            let mut clearing = worker_state.clearing.lock().unwrap();
+            clearing.active = None;
+            clearing.incomplete.insert("chatgpt".into());
+        });
+        claimed_rx.recv().unwrap();
+        let refused = ensure_profile_ready(&state, "chatgpt")
+            .expect_err("a mount must be refused while the profile is being deleted");
+        assert!(refused.contains("being cleared"), "{refused}");
+        assert!(
+            ensure_profile_ready(&state, "demo").is_ok(),
+            "an unrelated provider must not be blocked by another profile's clear"
+        );
+        release_tx.send(()).unwrap();
+        worker.join().unwrap();
+        let blocked = ensure_profile_ready(&state, "chatgpt")
+            .expect_err("a partially deleted profile must stay blocked after the worker exits");
+        assert!(blocked.contains("partially cleared"), "{blocked}");
+        assert!(ensure_profile_ready(&state, "demo").is_ok());
+    }
+
+    #[test]
+    fn an_active_clear_blocks_only_the_profile_it_owns() {
+        let state = WebviewState::default();
+        state.clearing.lock().unwrap().active = Some("demo".into());
+        let refused =
+            ensure_profile_ready(&state, "demo").expect_err("the clearing profile is busy");
+        assert!(refused.contains("being cleared"), "{refused}");
+        assert!(ensure_profile_ready(&state, "chatgpt").is_ok());
+        let second = ensure_no_active_clear(&state).expect_err("clears are serialized");
+        assert!(second.contains("demo"), "{second}");
+    }
+
+    /// A real Windows sharing violation: the first attempt fails and leaves the
+    /// remaining profile data on disk, and the retry deletes the whole profile
+    /// once the holder releases it.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_profile_file_is_retried_after_release_and_data_survives_failure() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("neelima-clear-{}-{stamp}", std::process::id()));
+        let locked = dir.join("EBWebView").join("lockfile");
+        std::fs::create_dir_all(locked.parent().unwrap()).unwrap();
+        std::fs::write(&locked, b"held").unwrap();
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&locked)
+            .unwrap();
+        let first = std::fs::remove_dir_all(&dir)
+            .expect_err("a file opened without sharing must block deletion");
+        assert!(
+            transient_profile_lock(&first),
+            "expected a sharing violation, got {first:?}"
+        );
+        assert!(
+            locked.exists(),
+            "a failed attempt must leave the profile data in place"
+        );
+        drop(handle);
+        remove_profile_dir_with_retry(&dir, TEST_RETRY, || std::fs::remove_dir_all(&dir), |_| {})
+            .expect("the released profile must be deletable");
+        assert!(!dir.exists());
+        // Clearing an already-cleared profile is safe and reports success.
+        remove_profile_dir_with_retry(&dir, TEST_RETRY, || std::fs::remove_dir_all(&dir), |_| {})
+            .expect("a repeated clear must be harmless");
+    }
+
+    /// The failure this guards against: `remove_dir_all` deletes some files,
+    /// then hits a lock. The profile must not be mountable afterwards, and a
+    /// later clear that confirms the directory is gone must reopen it.
+    #[test]
+    fn a_partial_deletion_blocks_that_profile_until_a_clear_succeeds() {
+        let dir = temp_profile("partial");
+        std::fs::create_dir_all(dir.join("EBWebView")).unwrap();
+        std::fs::write(dir.join("EBWebView").join("lockfile"), b"held").unwrap();
+        std::fs::write(dir.join("EBWebView").join("updated"), b"partial").unwrap();
+        let marker = dir.with_extension("clear-pending");
+        // A real partial delete: one file goes, then the locked file stops it.
+        let partial = (|| {
+            std::fs::remove_file(dir.join("EBWebView").join("updated"))?;
+            Err::<(), _>(std::io::Error::from_raw_os_error(32))
+        })();
+        assert!(partial.is_err());
+        assert!(
+            !dir.join("EBWebView").join("updated").exists(),
+            "the fixture must really be partially deleted"
+        );
+
+        let state = WebviewState::default();
+        state.clearing.lock().unwrap().active = Some("demo".into());
+        let error = settle_clear(
+            &state,
+            "demo",
+            &dir,
+            &marker,
+            Err("could not clear provider session: file in use".into()),
+        )
+        .expect_err("a partially deleted profile must not report success");
+        assert!(error.contains("partially deleted"), "{error}");
+        assert!(error.contains("stays blocked"), "{error}");
+        assert!(
+            state.clearing.lock().unwrap().active.is_none(),
+            "a finished attempt must release the active slot even when it failed"
+        );
+
+        let refused = ensure_profile_ready(&state, "demo")
+            .expect_err("a half-wiped profile must not be mountable");
+        assert!(refused.contains("partially cleared"), "{refused}");
+        assert!(
+            ensure_profile_ready(&state, "chatgpt").is_ok(),
+            "an unrelated provider must still mount"
+        );
+
+        // A repeated Clear Session after the directory is gone reopens it.
+        std::fs::remove_dir_all(&dir).unwrap();
+        settle_clear(&state, "demo", &dir, &marker, Ok(()))
+            .expect("a confirmed clear must succeed");
+        assert!(ensure_profile_ready(&state, "demo").is_ok());
+        assert!(!dir.exists());
+    }
+
+    /// A worker can panic after the directory is already gone. The profile is
+    /// then clear, so the failure must be reported without leaving a permanent
+    /// block that only a restart could clear.
+    #[test]
+    fn a_worker_failure_on_an_already_gone_profile_does_not_leave_it_blocked() {
+        let dir = temp_profile("worker-gone");
+        let marker = dir.with_extension("clear-pending");
+        let state = WebviewState::default();
+        state
+            .clearing
+            .lock()
+            .unwrap()
+            .incomplete
+            .insert("demo".into());
+        let error = settle_clear(
+            &state,
+            "demo",
+            &dir,
+            &marker,
+            Err("provider session clear worker failed: panicked".into()),
+        )
+        .expect_err("a worker failure must never be reported as success");
+        assert!(error.contains("worker failed"), "{error}");
+        assert!(
+            error.contains("confirmed removed"),
+            "the error must state what the filesystem proved: {error}"
+        );
+        assert!(
+            ensure_profile_ready(&state, "demo").is_ok(),
+            "a confirmed-absent profile must not stay blocked"
+        );
+    }
+
+    /// A clear that claims success while the directory still exists is not a
+    /// clear. The filesystem decides, not the worker's return value.
+    #[test]
+    fn a_clear_that_leaves_the_directory_is_never_reported_as_success() {
+        let dir = temp_profile("still-there");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("EBWebView"), b"still here").unwrap();
+        let marker = dir.with_extension("clear-pending");
+        let state = WebviewState::default();
+        let error = settle_clear(&state, "demo", &dir, &marker, Ok(()))
+            .expect_err("a surviving directory must not be reported as cleared");
+        assert!(error.contains("still exists after clearing"), "{error}");
+        assert!(ensure_profile_ready(&state, "demo").is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The marker is what protects a half-wiped profile across a crash or
+    /// restart, so it is removed only once the directory is confirmed gone.
+    #[test]
+    fn a_confirmed_clear_removes_the_pending_marker() {
+        let profiles = temp_profile("marker-clear");
+        std::fs::create_dir_all(&profiles).unwrap();
+        let marker = clear_marker_path(&profiles, "demo");
+        std::fs::write(&marker, b"pending").unwrap();
+        let state = WebviewState::default();
+        {
+            let mut clearing = state.clearing.lock().unwrap();
+            clearing.active = Some("demo".into());
+            clearing.incomplete.insert("demo".into());
+        }
+
+        settle_clear(&state, "demo", &profiles.join("demo"), &marker, Ok(()))
+            .expect("an absent directory with a stale marker is a confirmed clear");
+        assert!(!pending_clear_marker(&profiles, "demo"));
+        assert!(
+            ensure_profile_ready(&state, "demo").is_ok(),
+            "a confirmed clear must release the profile"
+        );
+        assert!(state.clearing.lock().unwrap().active.is_none());
+        std::fs::remove_dir_all(&profiles).ok();
+    }
+
+    /// 3S-4b-3: a silent authoring execution must not publish the page's reply
+    /// text (`assistant-partial`) or a normal request-registry transition. Both
+    /// pushes still update the state the authoring waiter reads, so the only
+    /// safe change is to suppress the bus reporting while the authoring lease
+    /// owns the page. Source-shape assertion: the guards need a live webview and
+    /// app handle to exercise at runtime, and the placement is what matters.
+    #[test]
+    fn silent_authoring_page_pushes_stay_off_the_chat_bus() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/webprov.rs"))
+            .unwrap();
+        let partial = src
+            .find("pub fn on_assistant_partial")
+            .expect("partial handler");
+        let partial_end = src[partial..]
+            .find("/// Page-side generation failure")
+            .map(|offset| partial + offset)
+            .unwrap_or(src.len());
+        let partial_body = &src[partial..partial_end];
+        assert!(
+            partial_body.contains("let quiet = authoring_page_active(&st);"),
+            "the preview handler must know whether a silent authoring page owns the run"
+        );
+        assert!(
+            partial_body.contains("if mark_streaming && !quiet {"),
+            "the streaming registry transition must be skipped for authoring"
+        );
+        assert!(
+            partial_body.contains("if !quiet {"),
+            "the reply-text preview must not reach the Chat bus during authoring"
+        );
+        let login = src.find("pub fn on_login_state").expect("login handler");
+        let login_end = src[login..]
+            .find("pub fn on_assistant_partial")
+            .map(|offset| login + offset)
+            .unwrap_or(src.len());
+        let login_body = &src[login..login_end];
+        assert!(
+            login_body.contains("if !authoring_page_active(&st) {"),
+            "a page login push must not repaint Chat during authoring"
+        );
+        assert!(
+            login_body.contains("st.login_changed.notify_waiters();"),
+            "the authoring login wait still has to be woken"
+        );
+
+        let complete = src
+            .find("pub fn on_assistant_message")
+            .expect("complete handler");
+        let complete_end = src[complete..]
+            .find("fn valid_runtime_id")
+            .map(|offset| complete + offset)
+            .unwrap_or(src.len());
+        let complete_body = &src[complete..complete_end];
+        assert!(
+            complete_body.contains("if !authoring_page_active(&st) {"),
+            "the completion marker and registry transition must be authoring-gated"
+        );
+        assert!(complete_body.contains("\"assistant-stream-complete\""));
+    }
+
+    /// A marker left by an interrupted wipe blocks only its own profile.
+    #[test]
+    fn a_marker_from_an_interrupted_wipe_blocks_a_mount() {
+        let profiles = temp_profile("markers");
+        std::fs::create_dir_all(&profiles).unwrap();
+        assert!(!pending_clear_marker(&profiles, "demo"));
+        std::fs::write(clear_marker_path(&profiles, "demo"), b"pending").unwrap();
+        assert!(pending_clear_marker(&profiles, "demo"));
+        assert!(
+            !pending_clear_marker(&profiles, "chatgpt"),
+            "the marker must be per profile"
+        );
+        std::fs::remove_dir_all(&profiles).ok();
     }
 }

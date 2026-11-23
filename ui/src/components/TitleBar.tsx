@@ -3,59 +3,48 @@ import { cmd } from "../tauri";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon } from "./Icon";
 import { isAgentRunning } from "../agentState";
+import { titlebarContext, workspaceName } from "../shell";
 
-export function TitleBar() {
+export function TitleBar({ onReturnToModeSelection }: { onReturnToModeSelection?: () => void } = {}) {
   const s = useStore();
-  const workspace = s.activeWorkspacePath?.split(/[\\/]/).pop() ?? "Choose a project to begin";
+  const context = titlebarContext({
+    view: s.view,
+    workspaceName: workspaceName(s.activeWorkspacePath),
+    openTaskTitle: s.openTask?.title ?? null,
+  });
   const running = isAgentRunning(s.agentState);
 
   return (
     <header class="titlebar">
       <div class="titlebar-drag-region" data-tauri-drag-region aria-hidden="true" />
       <div class="topbar-left">
-        <button class="assistant-select" title="Open Settings" aria-label="Open Settings" onClick={() => setState({ settingsOpen: true })}>
-          <span class="assistant-gear"><Icon name="settings" size={15} /></span>
-          <span>Neelima</span>
-          <Icon class="assistant-chevron" name="chevron" size={12} />
-        </button>
+        {/* Static identity. This used to be a Settings button whose mark was the
+            gear glyph, so the app name read as a second, duplicated control next
+            to the rail's own gear. The rail keeps the only Settings trigger. */}
+        <span class="titlebar-brand" title="Neelima">
+          <span class="titlebar-mark" aria-hidden="true">N</span>
+          <span class="titlebar-wordmark">Neelima</span>
+        </span>
       </div>
-      <div class="topbar-context">{s.view === "chat" ? workspace : viewLabel(s.view)}</div>
+      <div class="topbar-context" title={context}>{context}</div>
       <div class="topbar-right">
+        {onReturnToModeSelection ? <button class="mode-switch-control" type="button" onClick={onReturnToModeSelection}>Change mode</button> : null}
         {running ? <button class="topbar-stop" onClick={() => cmd.taskStop().catch((e) => toast("error", String(e)))}>Stop</button> : null}
-        <button class="window-button terminal-control" title="Terminal" onClick={() => setState({ terminalOpen: !s.terminalOpen })}>
-          <Icon name="terminal" size={16} />
+        <button
+          class="window-button terminal-control"
+          title={s.terminalOpen ? "Hide terminal" : "Show terminal"}
+          aria-label={s.terminalOpen ? "Hide terminal" : "Show terminal"}
+          aria-pressed={s.terminalOpen}
+          onClick={() => setState({ terminalOpen: !s.terminalOpen })}
+        >
+          <Icon name="terminal" size={15} />
         </button>
-        <button class="window-button" title="Minimize" aria-label="Minimize" onClick={() => windowAction("minimize")}><Icon name="minimize" size={14} /></button>
-        <button class="window-button" title="Maximize" aria-label="Maximize or restore" onClick={() => windowAction("toggleMaximize")}><Icon name="maximize" size={14} /></button>
-        <button class="window-button window-close" title="Close" aria-label="Close window" onClick={() => windowAction("close")}><Icon name="close" size={14} /></button>
+        <span class="topbar-separator" aria-hidden="true" />
+        <button class="window-button" title="Minimize" aria-label="Minimize" onClick={() => windowAction("minimize")}><Icon name="minimize" size={15} /></button>
+        <button class="window-button" title="Maximize" aria-label="Maximize or restore" onClick={() => windowAction("toggleMaximize")}><Icon name="maximize" size={15} /></button>
+        <button class="window-button window-close" title="Close" aria-label="Close window" onClick={() => windowAction("close")}><Icon name="close" size={15} /></button>
       </div>
     </header>
-  );
-}
-
-export function WindowMoveStrip() {
-  const beginMove = () => {
-    try {
-      getCurrentWindow().startDragging().catch((error) => toast("error", `Could not move window: ${String(error)}`));
-    } catch (error) {
-      toast("error", `Window movement is available only inside the Neelima desktop app: ${String(error)}`);
-    }
-  };
-
-  return (
-    <div class="window-move-strip">
-      <button
-        type="button"
-        class="window-move-button"
-        title="Drag to move window"
-        aria-label="Move window. Press and drag this control."
-        onMouseDown={(event: MouseEvent) => { if (event.button === 0) beginMove(); }}
-        onTouchStart={beginMove}
-      >
-        <Icon name="move" size={13} />
-        <span>Move window</span>
-      </button>
-    </div>
   );
 }
 
@@ -67,17 +56,6 @@ function windowAction(action: "minimize" | "toggleMaximize" | "close") {
   } catch (error) {
     toast("error", `Window ${action} is available only inside the Neelima desktop app: ${String(error)}`);
   }
-}
-
-function viewLabel(view: string) {
-  return ({
-    provider: "Provider sign-in",
-    automations: "Automations",
-    marketplace: "Plugin marketplace",
-    search: "Search your task history",
-    task: "Past task · read only",
-    files: "Project files",
-  } as Record<string, string>)[view] ?? "Neelima";
 }
 
 export default TitleBar;
