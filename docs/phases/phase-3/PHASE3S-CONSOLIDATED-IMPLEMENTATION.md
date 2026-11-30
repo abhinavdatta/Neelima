@@ -24,7 +24,7 @@ This overview groups the Phase 3S design, implementation and acceptance records.
 | Patch 1 — install-over-local protection | Implemented; independently accepted at code/test level. |
 | Patch 1A — strict provenance and shared mutation lock | Implemented; independently accepted at code/test level. |
 | Patch 1B — deterministic tests and installed-row coverage | Implemented; independently accepted at code/test level. |
-| Documentation relocation | Content reconciled; Git stabilization pending in 3S-5D. |
+| Documentation relocation | Content reconciled and committed in 3S-5E (`023a641`); documentation baseline recorded in Git. 3S-5 remains in progress. GitHub-to-local detach, local dry runs, export/import and 3S-6 remain pending and unauthorized. |
 | GitHub-to-local detach | Not started; not authorized. |
 | Local detach dry run | Not started; not authorized. |
 | Export/import | Not started; not authorized. |

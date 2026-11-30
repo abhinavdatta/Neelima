@@ -4105,3 +4105,15 @@ full Rust runner limitation.
 **Files changed by this checkpoint.** `docs/phases/phase-3/PHASE3S-5D-DOCUMENTATION-RELOCATION.md`, `docs/phases/phase-3/PHASE3S-5D-STAGING-MANIFEST.md`, `docs/phases/phase-3/PHASE3S-CONSOLIDATED-IMPLEMENTATION.md`, `docs/phases/README.md`, and this log. No application test suite was run; this was a documentation-only change. No native GUI verification was performed.
 
 **Final Git state.** Branch `checkpoint/3s4b-closure`, HEAD `ee650b3723fdcf7a5b767035bf00787ef3fa016f`; 158 porcelain entries (46 deleted, 72 modified, 40 untracked entries / 134 files), 0 staged. The 46 deletions and the relocation tree remain unstaged, as required. The documentation is content-complete and navigation-clean, but is not yet recorded in Git history.
+
+## 3S-5E — Documentation Relocation Commit (2026-11-30)
+
+**Commit.** `023a6416cef59f1f721b943dce97dfbcf880f5d6` (short `023a641`), parent `ee650b3723fdcf7a5b767035bf00787ef3fa016f`; message `docs(neelima): stabilize 3S-5 documentation relocation`.
+
+**Commit scope.** The commit records the 3S-5D documentation relocation as 106 manifest actions: 46 tracked deletions and 60 additions. The exact manifest-to-commit comparison found zero missing and zero extra paths. No application source, test, dependency, extension, settings, permission, or `.tmp/` path was committed.
+
+**Verification.** The independent documentation audit inspected 85 Markdown files and 204 local links, with zero broken local links. All 46 relocation mappings were accounted for: 41 preserve every non-empty line, and the five documented exceptions contain only the previously documented link or current-status corrections. All 18 compatibility pointers were verified. The post-commit worktree retained its 72 modified tracked paths and 76 untracked files, with no overlap against the 106 committed paths, and the index was clean. `git diff HEAD^ HEAD --check` reports three trailing-space Markdown hard breaks preserved from the original 3R-4B source; they were not introduced by the relocation. No application tests, production build, or native GUI verification were run because this was a documentation-only checkpoint.
+
+**Audit findings.** The 3S-5F independent audit confirmed that the commit contents match the manifest and that historical content, link navigation, and unrelated-work preservation passed. It returned **REJECT — CORRECTIONS REQUIRED** because two current-status entries still described Git stabilization as pending and the project log lacked a 3S-5E completion entry. The historical 3S-5D relocation snapshot remains unchanged. 3S-5G addresses those documentation-accuracy findings without amending the commit.
+
+**Remaining status.** 3S-5 is not complete. GitHub-to-local detach has not been authorized, local dry runs have not been authorized, export/import has not been authorized, and 3S-6 remains pending. No detach implementation was performed in 3S-5E.
