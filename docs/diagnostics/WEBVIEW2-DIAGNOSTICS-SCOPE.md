@@ -21,7 +21,7 @@ Two bespoke sinks exist:
 
 ### 1.1 `app_log` — the general file log
 
-[`src-tauri/src/app_log.rs`](../src-tauri/src/app_log.rs) — 50 lines, no dependencies.
+[`src-tauri/src/app_log.rs`](../../src-tauri/src/app_log.rs) — 50 lines, no dependencies.
 
 | Property | Value |
 |---|---|
@@ -32,7 +32,7 @@ Two bespoke sinks exist:
 | Writes | `writeln!` on a raw `File` — unbuffered, so each line reaches the OS immediately |
 | Failure model | `write()` returns `Result` and **every caller uses `let _ =`**, so a log failure never affects the operation being logged |
 
-Initialised once during `setup` at [`lib.rs:153`](../src-tauri/src/lib.rs#L153) with
+Initialised once during `setup` at [`lib.rs:153`](../../src-tauri/src/lib.rs#L153) with
 `app_log::init(&data_dir)?` — note the `?`: a failure to create or open the log file
 currently aborts application startup. That is acceptable for the one existing sink
 (the app is useful without it, but the failure is a genuine environment error) and is
@@ -43,13 +43,13 @@ Callers use a short free-form `area` tag. Existing areas: `adapters`, `agent`,
 `hotkey`, `settings`, `provider-diagnose`, `capture-miss`.
 
 `provider-diagnose` is the closest precedent to this proposal:
-[`ui::log_provider_diagnostic`](../src-tauri/src/ui.rs) serialises a *fixed, metadata-only*
+[`ui::log_provider_diagnostic`](../../src-tauri/src/ui.rs) serialises a *fixed, metadata-only*
 summary line (`status=… login=… input=… watch_callbacks=…`), never page text, prompts,
 or tool arguments, and is called from the `ui_provider_diagnose` command.
 
 ### 1.2 `BridgeHub` — the page-bridge log
 
-[`src-tauri/src/bridge.rs`](../src-tauri/src/bridge.rs): a 200-entry in-memory ring
+[`src-tauri/src/bridge.rs`](../../src-tauri/src/bridge.rs): a 200-entry in-memory ring
 (`note()`) plus `provider-bridge.log` in `app_data_dir()`, rewritten in full on every
 event (`persist_log`). Its path and its write error are surfaced to the frontend through
 `ui_provider_diagnose` (`bridge_log_path`, `bridge_log_write_error`, `bridge_log`), which
@@ -72,7 +72,7 @@ the report command returns the evidence inline *and* names the file on disk.
 
 ### 1.4 Version facts available to a record
 
-From [`Cargo.lock`](../Cargo.lock) and [`tauri.conf.json`](../src-tauri/tauri.conf.json):
+From [`Cargo.lock`](../../Cargo.lock) and [`tauri.conf.json`](../../src-tauri/tauri.conf.json):
 `tauri` 2.12.4, `tauri-runtime-wry` 2.12.2, `wry` 0.57.0, `webview2-com` 0.39.1,
 app version `0.1.0`, identifier `com.neelima.app`. At runtime, `app.package_info()`
 gives the app version and identifier, `tauri::VERSION` the framework version, and the
@@ -282,9 +282,9 @@ propagating.
 
 ### 5.1 The creation path as it exists today
 
-[`webprov::mount`](../src-tauri/src/webprov.rs) is the only creation path. Two callers:
-`ui_providers_login` ([`ui.rs:1063`](../src-tauri/src/ui.rs#L1063)) and
-`ui_adapter_start_inspector` ([`ui.rs:928`](../src-tauri/src/ui.rs#L928), profile id
+[`webprov::mount`](../../src-tauri/src/webprov.rs) is the only creation path. Two callers:
+`ui_providers_login` ([`ui.rs:1063`](../../src-tauri/src/ui.rs#L1063)) and
+`ui_adapter_start_inspector` ([`ui.rs:928`](../../src-tauri/src/ui.rs#L928), profile id
 `inspector`). It holds `WebviewState::lifecycle` for its whole body and runs on Tauri's
 async runtime, calling `window.add_child(...)` which dispatches to the window thread.
 
