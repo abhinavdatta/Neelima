@@ -10,7 +10,7 @@
 - **The recording showed a task ending with “tools are not available” while looking successful.** The backend now treats that response as a task error and gives an actionable message. The protocol instructions tell the model how to call Neelima tools.
 - **Several controls and cards implied functionality that was not present.** Home actions and composer suggestions now describe supported work. Search shows real empty/no-match states instead of listing unrelated tasks. Checkpoint creation reports its backend result. The removed mascot and Upgrade CTA no longer appear in the home UI.
 - **Provider profile cleanup needed an explicit user action and path checks.** Settings offers a confirmed clear-sign-in-data action. The backend rejects invalid profile IDs and symlink escapes; missing storage is handled safely, including dangling symlink metadata.
-- **Skills marketplace had discovery without a safe install/management path.** The current source includes a repository preview/import flow, local installation scopes, provenance and license display, installed skill enable/disable, update comparison, uninstall confirmation, and untrusted-instruction handling with bounded per-task selection. See [SKILLS.md](SKILLS.md) for the supported behavior and limits.
+- **Skills marketplace had discovery without a safe install/management path.** The current source includes a repository preview/import flow, local installation scopes, provenance and license display, installed skill enable/disable, update comparison, uninstall confirmation, and untrusted-instruction handling with bounded per-task selection. See [SKILLS.md](../../diagnostics/SKILLS.md) for the supported behavior and limits.
 
 ## Remaining work
 

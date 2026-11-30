@@ -1,3 +1,169 @@
+# Consolidated phase record
+
+This file preserves the complete source records below in chronological/document order. The original root paths remain as short links to this consolidated record.
+
+---
+
+## Source record: PHASE3R-4E-EXECUTION-CHECK-INVESTIGATION.md
+
+# Phase 3R-4E — Execution-Check Mismatch: Investigation and Disposition
+
+**Status:** Root cause found and fixed in source; the native panel was not re-run.
+3R-4E remains **partial** and 3R-4B remains **implementation verified; native acceptance pending**.
+**Scope:** The `UNVERIFIED` row reported by the 3R-4E normal-approval pass, plus the
+browser-bridge acceptance disposition. No mode-selection, settings, provider, terminal or
+checkpoint behavior was changed.
+
+## What was observed
+
+The 3R-4E normal-approval run produced one `write_file` approval and wrote the reviewed file
+correctly, but the execution-check row reported:
+
+```
+Execution check: no successful write recorded for probe.txt — claim(s) unverified.
+```
+
+The requested path was `approval-probe.txt`, and the summary never mentioned `probe.txt`.
+
+## Evidence
+
+Read from the normal-profile task created by that acceptance run
+(`<app-data>/tasks/6424cdacc6ff425d9cc66e6b60fc0086/transcript.jsonl`, task id
+`6424cdacc6ff425d9cc66e6b60fc0086`):
+
+| Transcript entry | Exact text / data |
+|---|---|
+| `tool_calls` (id 708) | `write_file` args `{"path":"approval-probe.txt","content":"neelima approval acceptance probe."}`; status `ok`; output `wrote 34 bytes to approval-probe.txt [34 bytes, content verified on disk]` |
+| `assistant` (id 709) | `Created approval-probe.txt with exactly the requested 34 bytes. Content verified on disk.` |
+| `system` (id 711) | `Execution check: no successful write recorded for probe.txt — claim(s) unverified.` |
+
+Independent disk verification of the 34-byte file is recorded in
+`.tmp/phase3r4e-normal-approval-20261117-221846/approval-results.md`.
+
+So the model's summary was accurate, the ledger recorded a successful write, and the audit still
+said unverified. The mismatch was in the checker, not the model and not the approval path.
+
+## Root cause
+
+`classified_paths()` in `src-tauri/src/agent.rs` extracted claim paths with this token regex:
+
+```
+[A-Za-z0-9_][A-Za-z0-9_.-/\\]*[A-Za-z0-9_]\.[A-Za-z][A-Za-z0-9]{1,7}
+```
+
+Inside a character class `.-/` is a **range** from `.` (0x2E) to `/` (0x2F). It means
+"`.` or `/`", not "`.`, `-`, `/`" — so `-` was never a member. Scanning
+`approval-probe.txt` therefore could not start at `approval` (no extension in that prefix) and
+started after the hyphen, yielding exactly `probe.txt`. The regex engine did what the pattern
+said; the pattern did not describe hyphenated filenames.
+
+The ledger held `approval-probe.txt`; the claim list held `probe.txt`; no match; `UNVERIFIED`.
+This is a false negative in the audit signal, and hyphenated filenames are ordinary workspace
+names, so it was not specific to the acceptance fixture.
+
+## Fix
+
+One character-class change, with the hyphen moved to the end so it is a literal member:
+
+```
+[A-Za-z0-9_][A-Za-z0-9_./\\-]*[A-Za-z0-9_]\.[A-Za-z][A-Za-z0-9]{1,7}
+```
+
+`recorded_matches_claim()` needed no change: it compares whole normalized strings and suffixes,
+so a correct token verifies normally and a genuinely different file still does not match.
+
+Regression tests added in `src-tauri/src/agent.rs`:
+
+1. `hyphenated_claim_is_matched_whole` — uses the exact acceptance summary and ledger entry;
+   asserts `verified against recorded file operations — approval-probe.txt` and no `unverified`.
+2. `hyphenated_claims_keep_distinct_files_distinct` — `other-probe.txt` claimed against an
+   `approval-probe.txt` write is still reported unverified, so the widening cannot create a
+   false pass.
+
+Before-fix behavior was reproduced at the regex level against the same sentence: the old class
+returned `["probe.txt"]`, the new class returns `["approval-probe.txt"]`.
+
+## Verification
+
+```
+cd src-tauri && cargo test --lib agent::tests
+  test result: ok. 39 passed; 0 failed; 0 ignored
+
+cd src-tauri && cargo test --lib
+  test result: ok. 358 passed; 0 failed; 0 ignored
+```
+
+No UI file changed. `ui/src/verdict.ts` already classifies the `verified against recorded file
+operations — …` shape (existing tests), so the panel needs no change to display the corrected
+note.
+
+## Browser-bridge acceptance disposition
+
+**Decision: deferred, not failed, and not counted against mode selection. It is outside the
+3R-4E acceptance boundary.** 3R-4E accepts the shipped in-app approval surface; browser-bridge
+approval is not part of that surface because no transport ships. Bridge acceptance becomes
+required only when the native host/backend integration lands, in its own checkpoint.
+
+The repository ships extension source but states in `README.md`, `docs/BROWSER_EXTENSION.md`,
+`docs/BROWSER-THREAT-MODEL.md` and `browser-extension/BUILD-STATUS.md` that no registered Native
+Messaging host and no extension-to-backend request path are included. The 3R-4E checks confirmed
+that on this machine: no extension in the default browser extension directories and no
+HKCU/HKLM host registration. There was therefore no way to produce a browser-originated approval
+without installing or simulating an integration the product does not have.
+
+Within Neelima, the bridge-origin approval card and its `ApprovalAnnouncer`/transcript handling
+already exist and are covered by existing tests; what is missing is the transport that would
+deliver a request. That is an integration prerequisite, not a mode-selection defect.
+
+Consequences recorded:
+
+- 3R-4E approval acceptance covers the normal in-app path only. Browser-bridge approval stays
+  **unavailable/unverified**.
+- No mock, stub or injected event may be presented as bridge acceptance.
+- When the native host/backend transport lands, add a scoped acceptance checkpoint that exercises
+  propose → approve → execute and propose → deny with a real registered host. Do not fold it into
+  mode-selection acceptance.
+
+## Not established
+
+- The native execution-check panel has **no native confirmation**. One targeted attempt was made
+  after the fix (see `PHASE3R-4E-NATIVE-ACCEPTANCE.md`): the provider accepted the request but
+  produced no assistant turn, so no execution-check row existed and the attempt was
+  **inconclusive**, not a pass. Corrected native output is not claimed. The deterministic unit
+  test uses the exact transcript text and ledger row.
+- The `0xc0000139` full Tauri-linked test-runner failure is now root-caused separately: it is
+  the Windows loader rejecting the lib test exe without its comctl32 v6 sibling manifest when a
+  bare `cargo test` bypasses `scripts/test-rust.mjs`. It is not a product or toolchain defect;
+  see [`PHASE3R-4E-RUST-RUNNER-0XC0000139.md`](PHASE3R-4E-RUST-RUNNER-0XC0000139.md). The
+  isolated settings harness result (12/12) remains prior evidence.
+- The historical Rust flake
+  (`local_install_update_preserves_edits_and_recovers_failed_staging`) remains unresolved; this
+  change does not touch it.
+
+## Retest procedure (prepared, not run)
+
+When a fresh, responding provider conversation is available, the single remaining native check
+is specified in [`PHASE3R-4E-PANEL-RETEST-PROCEDURE.md`](PHASE3R-4E-PANEL-RETEST-PROCEDURE.md)
+and implemented by `.tmp/3r4e-panel-check/retest.js`. It refuses a non-empty workspace, a
+non-`full_access` mode, an already-running task, or a missing UI; sends exactly one prompt; and
+classifies the result as PASS (row names `hyphen-panel-check.txt` and the bytes are exact),
+FAIL (row unverified or truncated / bytes wrong), INCONCLUSIVE (no assistant turn or no row),
+or REFUSED (nothing sent). A non-answer must not be retried immediately; it adds provider
+history and is not product evidence.
+
+## Files changed
+
+- `src-tauri/src/agent.rs` — one token-class correction, two regression tests, explanatory comment.
+- `docs/PHASE3R-4E-PANEL-RETEST-PROCEDURE.md` — prepared retest, prerequisites and criteria.
+- `docs/PHASE3R-4E-NATIVE-ACCEPTANCE.md` — dated note pointing at this investigation.
+- `NEELIMA_PROJECT_LOG_2026-10-20.md` — appended entry.
+- This document.
+
+
+---
+
+## Source record: PHASE3R-4E-NATIVE-ACCEPTANCE.md
+
 # Phase 3R-4E — Native Acceptance and Regression
 
 **Status:** Partial native acceptance — corrected execution-panel native check outstanding; 3R-4B accepted 2026-11-18  
@@ -289,3 +455,235 @@ A minimal, isolated retest is prepared but has **not** been run:
 INCONCLUSIVE / REFUSED, with a hyphen-aware truncation assertion). It reuses the
 same disposable workspace and CDP harness, sends exactly one prompt, and repeats
 none of the approval, mode-switch, provider-visibility or terminal scenarios.
+
+
+---
+
+## Source record: PHASE3R-4E-PANEL-RETEST-PROCEDURE.md
+
+# Phase 3R-4E — Execution-Panel Retest Procedure
+
+**Status:** Prepared, not run. 3R-4E remains partial until this produces native evidence.
+**Purpose:** confirm one thing only — that a successfully written **hyphenated** filename is
+reported as verified by the execution-check panel, rather than being tokenized into a shorter
+name and reported `UNVERIFIED`.
+
+This procedure deliberately does **not** repeat approval, mode-switch, provider-visibility,
+terminal or any other 3R-4E scenario, and it does not change product code.
+
+## Prerequisites
+
+1. **A fresh, responding provider chat.** The embedded ChatGPT page must be on a normal
+   conversation that has answered recently — not a Search results page, an error state, or a
+   chat with a pending turn. Do not warm it up by sending more messages through Neelima; that
+   adds to normal provider history. The retest itself is the probe, and a non-answer is
+   **inconclusive**, not a product failure.
+2. **The already-authorized normal profile.** The normal WebView2 profile carries the provider
+   session. No `WEBVIEW2_USER_DATA_FOLDER` override, no credential or cookie copying.
+3. **Current build.** `cargo build` in `src-tauri/` from the current source (the tokenizer fix is
+   in `agent.rs`). The debug binary serves the embedded UI from `ui/dist`; no Vite server is
+   needed unless the build is configured differently.
+4. **Quiet machine.** No Neelima process running, no CDP listener on `127.0.0.1:9223`, and
+   `full_access` permission mode (the check must not depend on an approval).
+5. **Disposable workspace.** An empty directory under `%LOCALAPPDATA%\Temp`, with no unrelated
+   files. The script refuses a non-empty workspace other than `.neelima/`.
+
+## Steps
+
+Run from the repository root. `setup.js` refuses to overwrite a previous baseline unless
+`--force` is passed, so archive old evidence first.
+
+```bash
+# 1. New disposable workspace and exact settings backup
+ws="$LOCALAPPDATA/Temp/neelima-3r4e-panel-retest-$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$ws"
+node .tmp/3r4e-panel-check/setup.js "$ws"
+# records settings-before.json, settings-before.sha256 and workspace.json
+
+# 2. Build if the binary predates the fix
+(cd src-tauri && cargo build)
+
+# 3. Launch the normal profile with CDP (no permission change)
+powershell -NoProfile -ExecutionPolicy Bypass -File .tmp/3r4e-panel-check/launch.ps1
+
+# 4. Preflight: mode, workspace, permission, no running task. Sends nothing.
+node .tmp/3r4e-panel-check/retest.js preflight
+
+# 5. The actual check: click Coding, type the prompt, send once, wait up to 8 minutes
+node .tmp/3r4e-panel-check/retest.js
+# optional: RETEST_TIMEOUT_MS=600000 node .tmp/3r4e-panel-check/retest.js
+
+# 6. Close the app through its window, then restore settings and verify the hash
+node .tmp/3r4e-panel-check/restore.js
+```
+
+Do not click **Capture current reply** repeatedly while waiting; the runner polls the transcript
+itself. If the run is inconclusive, stop and wait for another fresh provider conversation rather
+than resending immediately.
+
+## Exact pass / fail criteria
+
+The prompt asks for one file, `hyphen-panel-check.txt`, containing exactly
+`neelima execution panel check.` and nothing else. The runner records
+`.tmp/3r4e-panel-check/retest-result.json` and a screenshot.
+
+| Outcome | Exit | Conditions (all must hold) |
+|---|---|---|
+| **PASS** | 0 | One write to `hyphen-panel-check.txt`; the execution-check row reads `Execution check: verified against recorded file operations — hyphen-panel-check.txt`; the row contains no `unverified`; the workspace file exists with exactly the requested bytes |
+| **FAIL** | 1 | An execution-check row exists but reports the hyphenated file as unverified, or names a truncated token (e.g. `panel-check.txt`), or the file is missing / not byte-exact. This means the fix is ineffective or incomplete |
+| **INCONCLUSIVE** | 2 | No execution-check row before timeout, task stopped/failed, or the provider produced no assistant turn. No native pass may be claimed |
+| **REFUSED** | 3 | Workspace not empty, not the active workspace, not `full_access`, a task already running, or the UI is unreachable. Nothing was sent |
+
+The truncated-name check is `(^|[^-\w/])panel-check\.txt`, so the full name
+`hyphen-panel-check.txt` is not mistaken for a truncation.
+
+## Evidence to retain
+
+- `retest-result.json` (outcome, execution-check line, file size and SHA-256, elapsed time)
+- `retest-pass.png` or `retest-fail.png`
+- the disposable workspace file and `.neelima/` metadata
+- `settings-before.sha256` and the restored settings hash
+- the app log's `[capture-miss]` / provider lines if the result is inconclusive
+
+## Cleanup and isolation
+
+- Close the app through its native control; confirm no `neelima` process and no CDP listener.
+- Stop any dev server started for the run, using its recorded PID.
+- Restore settings from `settings-before.json` and confirm the SHA-256 matches. Never edit the
+  shipping profile by hand.
+- Retain the disposable workspace and all `.tmp/` evidence; do not clean it.
+- No staging, commit, push, reset, clean, stash or branch switch.
+
+## Scope boundaries
+
+This retest verifies only the corrected panel output for a hyphenated filename. It is not a
+re-run of 3R-4E, not approval acceptance, not mode-selection acceptance, and not browser-bridge
+acceptance (the bridge has no transport and remains deferred to its own checkpoint). A FAIL is a
+concrete defect in the claim tokenizer path and should be reviewed before any code change; an
+INCONCLUSIVE result is a provider-availability problem and does not justify a code change.
+
+
+---
+
+## Source record: PHASE3R-4E-RUST-RUNNER-0XC0000139.md
+
+# Phase 3R-4E — `0xC0000139` Rust Test-Runner Failure: Investigation
+
+**Status:** Root-caused. Not a product, Rust or toolchain defect; it is the Windows loader
+rejecting a test executable that lacks the comctl32 v6 manifest, which the repository's own
+runner already supplies. **No source change was made in this checkpoint.**
+**Scope:** The full/linked Rust test-runner failure (`STATUS_ENTRYPOINT_NOT_FOUND`) recorded
+during 3R-4E. The execution-check fix was not touched and no native UI test was repeated.
+
+## Symptom
+
+```
+cargo test --lib settings::tests   (in a disposable copy / separate target dir)
+...
+process didn't exit successfully: `...\target\debug\deps\neelima_lib-<hash>.exe`
+(exit code: 0xc0000139, STATUS_ENTRYPOINT_NOT_FOUND)
+```
+
+The process aborts at load, before `main`, so the harness prints no test results. Cargo reports
+this as a test failure even though no test ran.
+
+## Root cause
+
+`neelima_lib`'s unit-test executable links wry/tauri, whose Windows dialog chain imports
+`TaskDialogIndirect` from **comctl32 v6**. An executable that does not declare the v6
+side-by-side dependency binds the in-box comctl32 v5, which has no such export, and the loader
+aborts with `0xC0000139`.
+
+Two facts make this specific to the lib test target:
+
+1. The executable has **no embedded manifest** — verified with `objdump -p` (it imports
+   `comctl32.dll`) and by scanning for the UTF-16 `Microsoft.Windows.Common-Controls` string
+   (0 hits).
+2. Cargo does not apply the test link-arg channel to the lib's own unit-test target, and the app
+   binary already embeds tauri-build's manifest, so a blanket link arg would create a duplicate
+   `MANIFEST` resource. The repository therefore ships the v6 dependency as an **external**
+   sibling file, `<exe>.manifest`.
+
+That workaround is already implemented and documented:
+
+- `src-tauri/tests/app.manifest` selects `Microsoft.Windows.Common-Controls` v6.
+- `scripts/test-rust.mjs` runs `cargo test --no-run`, writes that manifest next to every `.exe`
+  under the target dir's `debug`/`release` `deps`, then runs the suite.
+- `package.json` exposes it as `test:rust`, and `README.md` says to use `npm run test:rust`, not
+  a bare `cargo test`, and states the `0xc0000139` cause.
+
+## Evidence
+
+| Check | Command / observation | Result |
+|---|---|---|
+| Import present | `objdump -p <neelima_lib exe> \| grep "DLL Name"` | `comctl32.dll` imported |
+| Manifest not embedded | `strings -el <exe> \| grep -ci common-controls` | `0` |
+| Manifest selects v6 | `src-tauri/tests/app.manifest` | `<dependency>` on Common-Controls v6 |
+| Sibling removed | rename `<exe>.manifest` away, run `<exe> --list` | exit `-1073741511` = `0xC0000139`, 0 stdout/stderr bytes |
+| Sibling supplied by runner | `node scripts/test-rust.mjs --lib` | **358 passed / 0 failed**, exit 0 |
+| Runner on focused module | `node scripts/test-rust.mjs --lib agent::tests` | **39 passed / 0 failed**, exit 0 |
+| Harness patch log | `runner-lib.log` line 7 | `comctl32 v6 manifest written next to 0 test/binary exe(s).` (already written by the focused run) |
+
+The `0 test/binary exe(s)` count is expected on the second run: the script rewrites a manifest
+only when its bytes differ, so the previously patched files are left alone.
+
+One incidental behavior worth recording: after deleting the sibling manifest and restoring the
+same bytes **without relinking**, the already-built exe kept failing with `0xC0000139`; removing
+and relinking the exe restored it. The script's build-then-patch order avoids this state. It is a
+Windows image/SxS association quirk on an artifact, not a repository defect.
+
+## Why the 3R-4E isolated run failed
+
+The isolated acceptance copy used a bare:
+
+```
+cargo test --locked --manifest-path Cargo.toml --lib settings::tests
+```
+
+with its own target directory. That bypassed `scripts/test-rust.mjs`, so no sibling manifests
+existed for the newly built lib test exe, and the loader aborted before the harness. Compilation
+had succeeded; no test result was produced. The separate 12/12 settings harness result came from
+a standalone shim and is unaffected by this failure.
+
+So the earlier classification "unresolved full linked Rust runner failure" should be corrected:
+the executable is not broken and the tests are not failing — the invocation omitted the
+repository's Windows loader workaround.
+
+## What is still true
+
+- A bare `cargo test` in a **fresh** target directory will still abort on Windows. The supported
+  command remains `npm run test:rust` (equivalently `node scripts/test-rust.mjs`).
+- No guard prevents a future isolated run from bypassing the script and repeating this
+  misdiagnosis. Options, not implemented because they are tooling decisions:
+  - a `.cargo/config.toml` `[target.'cfg(windows)'] runner` that writes the sibling manifest and
+    then executes the test binary, making bare `cargo test` work; or
+  - leaving the documented wrapper as the only supported path and repeating the requirement in
+    acceptance checklists.
+- `cargo test --lib` in the working tree passes only because sibling manifests from prior
+  runner runs are present; that is why the failure is intermittent across copies, not across
+  code changes.
+
+## Status impact
+
+- The `0xC0000139` entry is no longer an unexplained blocker; it is a documented invocation
+  requirement with a working supported path (358/358 through the runner).
+- 3R-4E remains **partial**, unchanged: the browser-bridge approval path is deferred pending
+  transport integration, and the corrected execution-check panel has not been re-verified
+  natively.
+- 3R-4B remains **implementation verified; native acceptance pending**.
+- No UI, Rust source, security boundary or acceptance behavior was changed here. Build artifacts
+  under `target/` were relinked during the A/B; they are ignored by Git, and all `.tmp/` evidence
+  was preserved.
+
+## Reproduction commands
+
+```powershell
+# Supported path (works from a clean target dir):
+node scripts/test-rust.mjs --lib
+
+# A/B on the loader requirement (artifact-level, no source change):
+objdump -p target/debug/deps/neelima_lib-<hash>.exe | grep "DLL Name"
+strings -el target/debug/deps/neelima_lib-<hash>.exe | grep -ci common-controls
+# move <exe>.manifest away -> exe exits -1073741511 (0xC0000139) with no output
+# restore/rebuild -> runner's manifest patch -> tests execute
+```

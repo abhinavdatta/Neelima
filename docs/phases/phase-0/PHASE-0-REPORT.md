@@ -57,7 +57,7 @@ referenced by: capability: spike-ui, permission: allow-app-commands
 
 Positive control T4b confirms the `ui` webview is still allowed. Defense in depth: every `ui_*` command in the main app also label-checks its caller.
 
-**Remote pages**: T8 loads `https://example.com/` in a third webview — initialization script runs, the capability-gated IPC works (`pong:example.com`), eval round-trips. Threat model for the one-command surface: [`THREAT-MODEL.md`](THREAT-MODEL.md).
+**Remote pages**: T8 loads `https://example.com/` in a third webview — initialization script runs, the capability-gated IPC works (`pong:example.com`), eval round-trips. Threat model for the one-command surface: [`THREAT-MODEL.md`](../../diagnostics/THREAT-MODEL.md).
 
 ## Requirement 4 — setting text + triggering send from the injected script: ✅ PROVEN
 
