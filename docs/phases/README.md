@@ -23,7 +23,7 @@ These are the states recorded by the linked reports; this index does not add an 
 - **3Q-2b** — accepted and closed.
 - **3R-4E** — still partial: the execution-check mismatch is fixed in source but the native panel was not re-run. This is a separate outstanding item and is not part of 3S.
 - **3S-4b-5** — PASS WITH OBSERVATIONS, accepted and closed (2026-11-22).
-- **3S-5** — in progress; Patch 1 (install-over-local protection), Patch 1A (strict provenance and shared mutation lock) and Patch 1B (deterministic test isolation and installed-row regression coverage) are implemented and independently accepted at code/test level. Documentation relocation content is reconciled but Git stabilization remains pending. GitHub-to-local detach, local detach dry runs, export/import and 3S-6 are not started and remain unauthorized; 3S-5 is not complete.
+- **3S-5** — in progress; Patch 1 (install-over-local protection), Patch 1A (strict provenance and shared mutation lock) and Patch 1B (deterministic test isolation and installed-row regression coverage) are implemented and independently accepted at code/test level. Documentation relocation content is reconciled and was committed in 3S-5E (`023a641`); the documentation baseline is now recorded in Git. GitHub-to-local detach, local detach dry runs, export/import and 3S-6 are not started and remain unauthorized; 3S-5 is not complete.
 - **3S-6** — not authorized.
 
 Screenshots remain in [`../screenshots/`](../screenshots/). Temporary `.tmp/` evidence stays in its original location and is not documentation source.
