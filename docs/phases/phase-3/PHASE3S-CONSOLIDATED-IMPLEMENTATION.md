@@ -14,7 +14,7 @@ This overview groups the Phase 3S design, implementation and acceptance records.
 | 3S-4B | Web authoring | [Design](PHASE3S-4B-WEB-AUTHORING-DESIGN.md) |
 | 3S-4B1 | Consent preparation | [Preparation record](PHASE3S-4B1-CONSENT-PREPARATION.md) |
 | 3S-4B4 / 4B5 | Native acceptance and closure | [Acceptance](PHASE3S-4B4-NATIVE-ACCEPTANCE.md), [closure](PHASE3S-4B5-CLOSURE.md) |
-| 3S-5 | GitHub-skill detach, local dry run, export/import decision, documentation | [Patch records](../../history/NEELIMA_PROJECT_LOG_2026-10-20.md), [3S-5D relocation record](PHASE3S-5D-DOCUMENTATION-RELOCATION.md) |
+| 3S-5 | Documentation baseline, patches and GitHub-to-local detach | [Patch records](../../history/NEELIMA_PROJECT_LOG_2026-10-20.md), [3S-5D relocation record](PHASE3S-5D-DOCUMENTATION-RELOCATION.md), [3S-5J detach record](PHASE3S-5J-DETACH-IMPLEMENTATION.md) |
 | Cross-phase | Skills architecture | [Architecture audit](PHASE3S-SKILLS-ARCHITECTURE-AUDIT.md) |
 
 ## 3S-5 current status
@@ -24,13 +24,13 @@ This overview groups the Phase 3S design, implementation and acceptance records.
 | Patch 1 — install-over-local protection | Implemented; independently accepted at code/test level. |
 | Patch 1A — strict provenance and shared mutation lock | Implemented; independently accepted at code/test level. |
 | Patch 1B — deterministic tests and installed-row coverage | Implemented; independently accepted at code/test level. |
-| Documentation relocation | Content reconciled and committed in 3S-5E (`023a641`); documentation baseline recorded in Git. 3S-5 remains in progress. GitHub-to-local detach, local dry runs, export/import and 3S-6 remain pending and unauthorized. |
-| GitHub-to-local detach | Not started; not authorized. |
+| Documentation relocation | Content reconciled and committed in 3S-5E (`023a641`); current-status corrections committed in 3S-5H (`bf9ae8b`). Documentation baseline recorded in Git. |
+| GitHub-to-local detach | Implemented; accepted at code/test level (3S-5J-A to 3S-5J-D) and in the native Windows application (3S-5J-E). Uncommitted. |
 | Local detach dry run | Not started; not authorized. |
 | Export/import | Not started; not authorized. |
 | 3S-6 | Not started; not authorized. |
 
-3S-5 is **in progress**, not complete. The Patch 1 / 1A / 1B acceptance covers only the install-origin guard, provenance validation, in-process mutation locking, deterministic tests and installed-row regression coverage. It does not authorize detach or any later 3S-5 work.
+3S-5 is **in progress**, not complete. The Patch 1 / 1A / 1B acceptance covers the install-origin guard, provenance validation, in-process mutation locking, deterministic tests and installed-row regression coverage. GitHub-to-local detach is a separate, accepted capability (3S-5J). Neither acceptance authorizes the local detach dry run, export/import or 3S-6.
 
 ## Scope and boundaries
 
