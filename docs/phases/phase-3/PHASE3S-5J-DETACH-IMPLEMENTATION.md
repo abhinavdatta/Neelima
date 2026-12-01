@@ -1,10 +1,10 @@
 # 3S-5J — GitHub-to-local skill detach
 
-**Status:** implemented; independently audited (3S-5J-D: ACCEPT) and accepted in the real Windows application (3S-5J-E). Uncommitted.
+**Status:** implemented; independently audited (3S-5J-D: ACCEPT) and accepted in the real Windows application (3S-5J-E). This record is committed in `dc8b1e2`; the implementation remains uncommitted.
 **Dates:** 2026-11-30 – 2026-12-01
 **Scope:** app-library skills only. A GitHub-managed skill becomes locally managed by rewriting its ownership manifest in place; the skill directory and every other file are left untouched. No workspace detach, no export/import, no local detach dry run, no local-editor limit change and no 3S-6 work.
 
-This record is the maintained summary for the detach sequence 3S-5J-A to 3S-5J-E. The dated evidence, screenshots and acceptance scripts remain under `.tmp/3s5j-e/`; they are evidence, not documentation source. The work sits on commit `bf9ae8b` (`docs(neelima): record 3S-5E documentation status`) and has not been committed.
+This record is the maintained summary for the detach sequence 3S-5J-A to 3S-5J-E. The dated evidence, screenshots and acceptance scripts remain under `.tmp/3s5j-e/`; they are evidence, not documentation source. The record was committed in `dc8b1e2`, on top of `bf9ae8b` (`docs(neelima): record 3S-5E documentation status`); the detach implementation itself remains uncommitted.
 
 ## 1. Design decision
 
@@ -170,7 +170,7 @@ Evidence: `.tmp/3s5j-e/` — `accept.js`, `evidence-detach.json`, `evidence-rest
 - Workspace detach is structurally excluded but was not exercised natively.
 - The list-refresh-failure path is covered by jsdom only.
 - Detach does not attempt to coordinate with external processes writing the same library.
-- No commit was made; the detach work is uncommitted on top of `bf9ae8b`.
+- The detach implementation is still uncommitted on top of `bf9ae8b`; only this documentation record was committed, in `dc8b1e2`.
 
 ## 10. Remaining status
 

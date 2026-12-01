@@ -25,7 +25,7 @@ This overview groups the Phase 3S design, implementation and acceptance records.
 | Patch 1A — strict provenance and shared mutation lock | Implemented; independently accepted at code/test level. |
 | Patch 1B — deterministic tests and installed-row coverage | Implemented; independently accepted at code/test level. |
 | Documentation relocation | Content reconciled and committed in 3S-5E (`023a641`); current-status corrections committed in 3S-5H (`bf9ae8b`). Documentation baseline recorded in Git. |
-| GitHub-to-local detach | Implemented; accepted at code/test level (3S-5J-A to 3S-5J-D) and in the native Windows application (3S-5J-E). Uncommitted. |
+| GitHub-to-local detach | Implemented; accepted at code/test level (3S-5J-A to 3S-5J-D) and in the native Windows application (3S-5J-E). Documentation committed in `dc8b1e2`; implementation uncommitted. |
 | Local detach dry run | Not started; not authorized. |
 | Export/import | Not started; not authorized. |
 | 3S-6 | Not started; not authorized. |
