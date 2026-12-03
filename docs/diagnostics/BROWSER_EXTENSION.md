@@ -8,15 +8,41 @@ The Neelima side of the contract is **partially implemented** in this repository
 
 - **Implemented — backend router.** [`src-tauri/src/browser_bridge.rs`](../../src-tauri/src/browser_bridge.rs) validates a `tool.propose`, binds it to the workspace the user selected in Neelima (webpage-supplied task/workspace IDs are rejected), enforces the tool allowlist and the desktop permission mode, returns `awaiting_approval` when the mode requires a decision, and executes an approved call through the normal `tools::execute` path. Shell execution is not in the allowlist.
 - **Implemented — in-app IPC listener.** [`src-tauri/src/native_host.rs`](../../src-tauri/src/native_host.rs) runs inside the Tauri process and accepts local connections on a Windows named pipe (pipe name `neelima-native-host`, from `NATIVE_HOST_PIPE_NAME`) or a Unix domain socket at the same name in the app data directory. One frame is a 4-byte little-endian length plus JSON, capped at 256 KiB; it serves `bridge.status`, `bridge.capabilities` and `tool.propose`. Setup starts the listener only when the `browser_bridge_enabled` setting is on ([`src-tauri/src/lib.rs`](../../src-tauri/src/lib.rs)); the default is off, and while it is off the handler refuses every operation with `BRIDGE_DISABLED`.
-- **Implemented but not installed — the Native Messaging host process.** [`native-host/`](../../native-host/) builds `neelima_native_host.exe` (the `[[bin]]` target in [`native-host/Cargo.toml`](../../native-host/Cargo.toml); `cargo check -p neelima-native-host` accepts it), and ships host manifests for Windows/Linux/macOS plus `register.ps1` / `register.sh`. What is missing is the install step: the app does not copy the binary into `%LOCALAPPDATA%\Neelima\`, does not register the host with Chrome or Edge, and no production extension ID is pinned. Chrome's `chrome.runtime.connectNative('com.neelima.browser_bridge')` therefore fails on a normal install, and the popup reports a connection failure. The extension never touches local files itself.
+- **Implemented but not installed — the Native Messaging host process.** [`native-host/`](../../native-host/) builds `neelima_native_host.exe` (the `[[bin]]` target in [`native-host/Cargo.toml`](../../native-host/Cargo.toml); `cargo check -p neelima-native-host` accepts it), and ships host manifests for Windows/Linux/macOS plus `register.ps1` / `register.sh`. What is missing is the install step: the app does not copy the binary into `%LOCALAPPDATA%\Neelima\` and does not write the Chrome/Edge registry keys, so a normal install never registers the host. The extension identity itself is pinned, not guessed: [`browser-extension/manifest.json`](../../browser-extension/manifest.json) carries a `key`, which fixes the extension ID to `gcjjbofmdcdfdofapeefmdgkldpibokp`, and the Windows host manifest allowlists exactly that origin (`chrome-extension://gcjjbofmdcdfdofapeefmdgkldpibokp/`). Chrome's `chrome.runtime.connectNative('com.neelima.browser_bridge')` therefore fails on a normal install, and the popup reports a connection failure. The extension never touches local files itself.
 
 Treat the bridge as implemented-but-unreachable-from-a-normal-install until the host is built, installed and registered.
+
+## Architecture (implemented)
+
+The bridge has four hops. Three exist in source; the fourth — installation and registry registration of the host — is manual.
+
+```
+web page (untrusted)
+  └─ user activates "Review in Neelima" in the extension's content script
+       └─ extension background service worker
+            └─ chrome.runtime.connectNative('com.neelima.browser_bridge')   [Native Messaging]
+                 └─ neelima_native_host.exe  (native-host/, stdio host)
+                      └─ named pipe \\.\pipe\neelima-native-host
+                           (Unix domain socket in the app data directory)
+                           └─ in-app listener (native_host.rs, inside the Tauri process)
+                                └─ browser_bridge.rs: validate → workspace/permission gate
+                                     → approval → tools::execute
+```
+
+- **Extension → host.** The background worker opens one Native Messaging port and speaks the stdio framing (Chrome-owned JSON messages, not the pipe framing).
+- **Host → desktop.** `neelima_native_host.exe` connects to the named pipe or Unix socket and forwards one length-prefixed JSON frame (4-byte little-endian length plus JSON, capped at 256 KiB). It serves `bridge.status`, `bridge.capabilities` and `tool.propose`; it cannot execute a tool itself.
+- **Desktop validation.** `browser_bridge.rs` binds a proposal to the workspace selected in Neelima (webpage-supplied task/workspace IDs are rejected), checks the tool allowlist and the desktop permission mode, returns `awaiting_approval` when a decision is required, and only then executes through `tools::execute`.
+- **Boundary.** The extension has no filesystem access; it can only ask, and the desktop decides. The page is untrusted, so site/origin metadata added by the extension is treated as a hint, not as authority.
+- **Enablement.** No listener exists unless `browser_bridge_enabled` is on (Settings → Safety → Browser bridge, default off); the setting is read at launch, and the request handler re-reads it so disabling refuses traffic immediately.
+
+**Implemented:** backend router, in-app listener, single-flighted hub, stdio host binary and manifests, extension package, Windows host manifest with a pinned extension ID.
+**Not implemented:** an app-driven install/registration step, a cryptographic client proof, and any real Chrome/Edge interoperability test. `register.ps1` / `register.sh` perform registration manually, and the host must already exist at the path the manifest names.
 
 ## Extension package and install
 
 Run `./scripts/package-browser-extension.ps1` on Windows PowerShell to create `dist/Neelima-Browser-Extension.zip` and its SHA-256 file. Extract the ZIP and load the extracted directory containing `manifest.json` using `chrome://extensions` or `edge://extensions` with Developer mode enabled.
 
-The extension calls the Native Messaging host `com.neelima.browser_bridge` via `chrome.runtime.connectNative` ([`background.js`](../../browser-extension/background.js)). The in-app listener and the host source exist, but the host is neither installed nor registered and no production extension id is pinned, so the popup reports a connection failure. The extension's permission-mode preference is not a backend setting: the desktop's mode remains the only authority.
+The extension calls the Native Messaging host `com.neelima.browser_bridge` via `chrome.runtime.connectNative` ([`background.js`](../../browser-extension/background.js)). The in-app listener and the host source exist, but the host is neither installed nor registered by the application, so the popup reports a connection failure on a normal install. The extension ID is pinned by the `key` in the extension manifest and allowlisted in the Windows host manifest; the Linux and macOS manifests still carry an `<EXTENSION_ID>` placeholder that `register.sh` expects you to replace. The extension's permission-mode preference is not a backend setting: the desktop's mode remains the only authority.
 
 ## Sites and generic protocol
 
@@ -32,7 +58,7 @@ The extension adds site and origin metadata after explicit activation. Page cont
 
 ## Existing Neelima facilities and missing integration
 
-Neelima stores selected workspace folders, confines tools through `workspace.rs`, applies permission modes through `action::approval_required`, and records history/checkpoints. A proposal that reaches the in-app listener is routed through those facilities rather than a separate writer: the workspace is the one selected in Neelima, webpage-supplied task/workspace IDs are rejected, and the desktop's permission mode decides whether approval is needed before `tools::execute` runs. What remains missing is the transport hop from the browser — an authenticated stdio host, host manifest and registry registration for Chrome and Edge, a pinned production extension ID, and Windows end-to-end tests. Until those ship, the desktop workflow is the supported path.
+Neelima stores selected workspace folders, confines tools through `workspace.rs`, applies permission modes through `action::approval_required`, and records history/checkpoints. A proposal that reaches the in-app listener is routed through those facilities rather than a separate writer: the workspace is the one selected in Neelima, webpage-supplied task/workspace IDs are rejected, and the desktop's permission mode decides whether approval is needed before `tools::execute` runs. What remains missing is the install hop from the browser — an authenticated stdio host, an app-driven copy/registration step that writes the Chrome and Edge registry keys, and Windows end-to-end tests. The Chrome/Edge identity check does exist: the extension ID is pinned by the manifest `key` and allowlisted in the Windows host manifest. Until the install hop ships, the desktop workflow is the supported path.
 
 ## Security and operational limitations (current)
 

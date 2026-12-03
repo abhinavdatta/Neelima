@@ -239,9 +239,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           let statusError = '';
           try { backend = await nativeRequest({ version: 1, request_id: uuid(), operation: 'bridge.status' }, 3500); }
           catch (e) { statusError = e instanceof Error ? e.message : 'Native host did not respond.'; }
+          // The backend refuses bridge.status with BRIDGE_DISABLED when the user
+          // has the bridge switched off, so report its message instead of a
+          // generic "did not confirm connection" (that looked like a broken
+          // install). backend.error.message is backend-authored, not page data.
+          const backendError = backend && backend.error && typeof backend.error.message === 'string' ? backend.error.message : '';
           const connected = Boolean(nativePort && !connectionError && backend && !backend.error);
-          await recordActivity('connection-check', { status: connected ? 'connected' : 'unavailable', message: connected ? 'Native host responded to bridge.status.' : (connectionError || statusError || 'Backend did not confirm connection.') });
-          return { ok: true, settings: await getSettings(), nativeHostConnected: connected, connectionError: connected ? '' : (connectionError || statusError || 'Native host did not confirm the Neelima backend connection.'), backend, checkedAt: new Date().toISOString(), protocolVersion: 1 };
+          await recordActivity('connection-check', { status: connected ? 'connected' : 'unavailable', message: connected ? 'Native host responded to bridge.status.' : (connectionError || backendError || statusError || 'Backend did not confirm connection.') });
+          return { ok: true, settings: await getSettings(), nativeHostConnected: connected, connectionError: connected ? '' : (connectionError || backendError || statusError || 'Native host did not confirm the Neelima backend connection.'), backend, checkedAt: new Date().toISOString(), protocolVersion: 1 };
         }
         case 'NEELIMA_GET_SETTINGS': return { ok: true, settings: await getSettings() };
         case 'NEELIMA_GET_ACTIVITY': {

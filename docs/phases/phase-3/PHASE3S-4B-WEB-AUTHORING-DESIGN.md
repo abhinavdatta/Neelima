@@ -3,6 +3,8 @@
 **Current status (2026-11-22):** 3S-4b-1 through 3S-4b-5 are complete.
 3S-4b-4 and 3S-4b-5 closed PASS WITH OBSERVATIONS; the remaining items are
 listed in `docs/PHASE3S-4B5-CLOSURE.md` §7. No further phase is authorized.
+Project-wide status is maintained in the [phase index](../README.md), which is
+the canonical current-status record; this file states only where 3S-4b ended.
 The paragraph below records the design revision history unchanged.
 
 **Status:** third revision 2026-11-19; incorporates the six review corrections
@@ -16,9 +18,12 @@ local/manual authoring remains available in every mode). **3S-4b-2 implemented
 authorization-only receipt with a gated execution path; its implementation note
 is in §11. **3S-4b-2 audited, corrected and formally accepted 2026-11-20** with five
 recorded observations, two of which are deferred to a micro-cleanup follow-up
-(§11). **3S-4b-3
-(consent UI) is the next phase and awaits its own authorization brief; 3S-4b-4
-and later require separate approval.**
+(§11). **3S-4b-3 (consent UI) was the next phase at the time of this revision
+and needed its own authorization brief; 3S-4b-4 and later required separate
+approval.** *(Written 2026-11-19 and retained as history: 3S-4b-3 was
+implemented on 2026-11-21, and 3S-4b-4 and 3S-4b-5 closed PASS WITH
+OBSERVATIONS — see [PHASE3S-4B5-CLOSURE.md](PHASE3S-4B5-CLOSURE.md). Current
+project status is the [phase index](../README.md).)*
 **Date:** 2026-11-19
 **Predecessor:** 3S-4a, accepted 2026-11-19. Web authoring was deliberately
 refused in Rust there, not merely hidden in the UI.

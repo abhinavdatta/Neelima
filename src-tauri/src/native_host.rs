@@ -28,6 +28,23 @@ const NATIVE_HOST_PIPE_NAME: &str = "neelima-native-host";
 /// Maximum message size for native host IPC (matches browser_bridge).
 const NATIVE_HOST_MAX_BYTES: usize = 256 * 1024;
 
+/// SEC-001: the exact flags used to create the listener. They live here rather
+/// than inline so the regression test can create a pipe with the SAME values
+/// the server uses — a flag placed in the wrong parameter then fails the test,
+/// not just the live app. (The unit suite passed while
+/// `PIPE_REJECT_REMOTE_CLIENTS` sat in `dwOpenMode` and every
+/// `CreateNamedPipeW` call failed with ERROR_INVALID_PARAMETER.)
+#[cfg(windows)]
+const PIPE_CREATE_OPEN_MODE: u32 = windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+/// Local callers only: a named pipe is otherwise reachable as
+/// `\\<host>\pipe\...` over SMB. These are PIPE MODE flags; `dwOpenMode`
+/// rejects `PIPE_REJECT_REMOTE_CLIENTS` with error 87.
+#[cfg(windows)]
+const PIPE_CREATE_MODE: u32 = windows_sys::Win32::System::Pipes::PIPE_TYPE_MESSAGE
+    | windows_sys::Win32::System::Pipes::PIPE_READMODE_MESSAGE
+    | windows_sys::Win32::System::Pipes::PIPE_REJECT_REMOTE_CLIENTS
+    | windows_sys::Win32::System::Pipes::PIPE_WAIT;
+
 /// Native host request envelope. `proposal` is present only for
 /// `tool.propose`; `bridge.status` carries none, so it must stay optional or
 /// every status probe fails deserialization.
@@ -105,10 +122,8 @@ async fn run_windows_pipe_server(app: AppHandle, _pipe_path: PathBuf) -> Result<
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
     use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_MESSAGE, PIPE_TYPE_MESSAGE,
-        PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_UNLIMITED_INSTANCES,
     };
 
     let pipe_name = format!(r"\\.\pipe\{}", NATIVE_HOST_PIPE_NAME);
@@ -126,8 +141,8 @@ async fn run_windows_pipe_server(app: AppHandle, _pipe_path: PathBuf) -> Result<
                 // a byte-type pipe. One client message = length prefix + JSON.
                 let handle = CreateNamedPipeW(
                     wide.as_ptr(),
-                    PIPE_ACCESS_DUPLEX,
-                    PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT,
+                    PIPE_CREATE_OPEN_MODE,
+                    PIPE_CREATE_MODE,
                     PIPE_UNLIMITED_INSTANCES,
                     65536,
                     65536,
@@ -135,7 +150,10 @@ async fn run_windows_pipe_server(app: AppHandle, _pipe_path: PathBuf) -> Result<
                     ptr::null_mut(),
                 );
                 if handle == INVALID_HANDLE_VALUE {
-                    eprintln!("Failed to create named pipe instance");
+                    eprintln!(
+                        "Failed to create named pipe instance: {}",
+                        std::io::Error::last_os_error()
+                    );
                     std::thread::sleep(std::time::Duration::from_millis(200));
                     continue;
                 }
@@ -164,6 +182,80 @@ async fn run_windows_pipe_server(app: AppHandle, _pipe_path: PathBuf) -> Result<
     Ok(())
 }
 
+/// SEC-001 (supplementary hardening): the only executable allowed to drive the
+/// pipe. `%LOCALAPPDATA%\Neelima` is where the installer and `register.ps1`
+/// expect the host, so `None` (variable unavailable) must fail closed.
+#[cfg(windows)]
+fn expected_host_path() -> Option<std::path::PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA")?;
+    Some(
+        std::path::PathBuf::from(local)
+            .join("Neelima")
+            .join("neelima_native_host.exe"),
+    )
+}
+
+/// Pure accept/reject rule, so it is testable without a live pipe. Windows
+/// paths are case-insensitive, so the comparison ignores ASCII case; nothing is
+/// normalised, so `..` spellings and look-alike suffixes do not slip through.
+#[cfg(any(windows, test))]
+fn peer_image_allowed(actual: Option<&str>, expected: &std::path::Path) -> bool {
+    let Some(actual) = actual else {
+        return false;
+    };
+    let actual = actual.trim();
+    if actual.is_empty() {
+        return false;
+    }
+    actual.eq_ignore_ascii_case(expected.to_string_lossy().as_ref())
+}
+
+/// Ask the OS which image is on the other end of the pipe. Any failure — no
+/// pid, process already gone, query denied, no `%LOCALAPPDATA%` — rejects.
+///
+/// This is NOT authentication: a process that copies and runs the genuine
+/// executable passes it, and it says nothing about a malicious same-user
+/// process in general. It stops an arbitrary script that knows the pipe name.
+#[cfg(windows)]
+fn client_is_expected_host(pipe: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    let mut pid: u32 = 0;
+    if unsafe { GetNamedPipeClientProcessId(pipe, &mut pid) } == 0 || pid == 0 {
+        return false;
+    }
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if process.is_null() {
+        return false;
+    }
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    let ok = unsafe {
+        QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len)
+    };
+    let _ = unsafe { CloseHandle(process) };
+    if ok == 0 {
+        return false;
+    }
+    let path = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    let allowed = match expected_host_path() {
+        Some(expected) => peer_image_allowed(Some(&path), &expected),
+        None => false,
+    };
+    if !allowed {
+        let _ = crate::app_log::write(
+            "native_host",
+            &format!("rejected pipe client pid={pid} image={path}"),
+        );
+    }
+    allowed
+}
+
 #[cfg(windows)]
 fn handle_client_windows(handle_val: usize, app: AppHandle) {
     use std::ptr;
@@ -172,6 +264,17 @@ fn handle_client_windows(handle_val: usize, app: AppHandle) {
     use windows_sys::Win32::System::Pipes::DisconnectNamedPipe;
 
     let handle = handle_val as windows_sys::Win32::Foundation::HANDLE;
+
+    // SEC-001: drop anything that is not this install's host binary before a
+    // single byte is read. See `client_is_expected_host` for what this is and
+    // is not worth.
+    if !client_is_expected_host(handle) {
+        unsafe {
+            let _ = DisconnectNamedPipe(handle);
+            let _ = CloseHandle(handle);
+        }
+        return;
+    }
 
     // Read message length (4 bytes, little-endian). The client transacts the
     // whole frame (prefix + JSON) as ONE message, so this 4-byte read returns
@@ -298,6 +401,16 @@ async fn handle_client_unix(mut stream: tokio::net::UnixStream, app: AppHandle) 
     let _ = stream.write_all(&response_bytes).await;
 }
 
+/// SEC-001 (B1/B2): the one predicate that decides whether the bridge may run.
+/// Setup uses it to decide whether to create a listener; the request handler
+/// uses it again, so the setting cannot be bypassed by a listener that outlived
+/// the change. Missing settings state fails closed.
+pub fn bridge_enabled(app: &AppHandle) -> bool {
+    app.try_state::<SettingsStore>()
+        .map(|store| store.get().browser_bridge_enabled)
+        .unwrap_or(false)
+}
+
 /// Process a native host request using the same logic as browser_bridge_propose.
 async fn process_native_host_request(app: &AppHandle, request_bytes: &[u8]) -> NativeHostResponse {
     // Parse request
@@ -329,6 +442,19 @@ async fn process_native_host_request(app: &AppHandle, request_bytes: &[u8]) -> N
             "UNSUPPORTED_VERSION",
             "Unsupported protocol version",
             crate::action::category::UNSUPPORTED_VERSION,
+        );
+    }
+
+    // SEC-001 (B2): the setting is checked here, not only at startup. A
+    // listener created before the user switched the bridge off must refuse
+    // every operation — including bridge.status — instead of executing.
+    if !bridge_enabled(app) {
+        return refused_response(
+            app,
+            &request_id,
+            "BRIDGE_DISABLED",
+            "The browser bridge is turned off in Neelima Settings.",
+            crate::action::category::BRIDGE_DISABLED,
         );
     }
 
@@ -575,22 +701,6 @@ fn handle_bridge_capabilities(request_id: String) -> NativeHostResponse {
 
 /// Handle bridge.status operation - returns connection status.
 async fn handle_bridge_status(app: &AppHandle, request_id: String) -> NativeHostResponse {
-    let hub = match app.try_state::<Arc<BrowserBridgeHub>>() {
-        Some(h) => h.inner().clone(),
-        None => {
-            return NativeHostResponse {
-                version: 1,
-                request_id,
-                status: Some("error".into()),
-                result: None,
-                error: Some(NativeHostError {
-                    code: "SERVER_ERROR".into(),
-                    message: "BrowserBridgeHub not available".into(),
-                }),
-            };
-        }
-    };
-
     let slot = match app.try_state::<WorkspaceSlot>() {
         Some(s) => s.inner(),
         None => {
@@ -607,22 +717,6 @@ async fn handle_bridge_status(app: &AppHandle, request_id: String) -> NativeHost
         }
     };
 
-    let settings = match app.try_state::<SettingsStore>() {
-        Some(s) => s.inner(),
-        None => {
-            return NativeHostResponse {
-                version: 1,
-                request_id,
-                status: Some("error".into()),
-                result: None,
-                error: Some(NativeHostError {
-                    code: "SERVER_ERROR".into(),
-                    message: "SettingsStore not available".into(),
-                }),
-            };
-        }
-    };
-
     // Check if workspace is open
     let has_workspace = slot.0.lock().unwrap().is_some();
 
@@ -630,15 +724,20 @@ async fn handle_bridge_status(app: &AppHandle, request_id: String) -> NativeHost
         version: 1,
         request_id,
         status: Some("ok".into()),
-        result: Some(serde_json::json!({
-            "connected": true,
-            "has_workspace": has_workspace,
-            "permission_mode": format!("{:?}", settings.get().permission_mode),
-            "recent_requests": hub.events().len(),
-            "pending_approvals": hub.pending_count(),
-        })),
+        result: Some(bridge_status_result(has_workspace)),
         error: None,
     }
+}
+
+/// SEC-001 (B4): liveness only. `connected` is what the extension popup
+/// renders and `has_workspace` lets it explain a refusal; the permission mode
+/// and the ledger counters are gone because an unauthenticated caller must not
+/// learn the app's approval mode or how much the user has done with it.
+fn bridge_status_result(has_workspace: bool) -> Value {
+    serde_json::json!({
+        "connected": true,
+        "has_workspace": has_workspace,
+    })
 }
 
 /// Tauri command to get the native host pipe path (for diagnostics/registration).
@@ -852,24 +951,198 @@ mod tests {
         );
     }
 
-    /// bridge.status reports the bounded, metadata-only state the extension
-    /// popup renders, including how many approvals are pending.
+    /// SEC-001 (B1): the shipped default is OFF, so a fresh install never
+    /// creates the listener.
     #[test]
-    fn bridge_status_shape_is_metadata_only() {
-        let h = hub();
-        let (tx, _rx) = oneshot::channel();
-        h.register_pending("req-status-1", tx);
-        let report = serde_json::json!({
-            "connected": true,
-            "has_workspace": true,
-            "permission_mode": "AskWrites",
-            "recent_requests": h.events().len(),
-            "pending_approvals": h.pending_count(),
+    fn bridge_is_disabled_by_default() {
+        let settings = crate::settings::Settings::default();
+        assert!(!settings.browser_bridge_enabled);
+    }
+
+    /// SEC-001 (B1): a settings.json written before this field existed loads as
+    /// OFF. Opting in is always an explicit user act, never an upgrade side
+    /// effect.
+    #[test]
+    fn settings_written_before_the_field_load_bridge_off() {
+        let temp = TempDir::new().unwrap();
+        std::fs::write(temp.path().join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+        let store = SettingsStore::load(temp.path()).unwrap();
+        assert!(!store.get().browser_bridge_enabled);
+    }
+
+    /// SEC-001 (B2): with the bridge off the handler refuses before it looks at
+    /// the tool, and nothing reaches disk.
+    #[tokio::test]
+    async fn disabled_bridge_refuses_a_proposal_without_executing() {
+        let temp = TempDir::new().unwrap();
+        let dir = temp.path();
+        std::fs::write(dir.join("notes.txt"), "untouched").unwrap();
+        let settings = SettingsStore::load(dir).unwrap();
+        assert!(
+            !settings.get().browser_bridge_enabled,
+            "precondition: the default is off"
+        );
+
+        let app = headless_app();
+        app.manage(settings);
+        app.manage(workspace_slot(dir));
+        app.manage(hub());
+
+        let request = serde_json::json!({
+            "version": 1,
+            "request_id": "req-disabled-1",
+            "operation": "tool.propose",
+            "proposal": {
+                "version": 1,
+                "operation": "tool.propose",
+                "tool": "write_file",
+                "args": { "path": "created.txt", "content": "must never be written" }
+            }
         });
-        assert_eq!(report["pending_approvals"], 1);
+        let response = process_native_host_request(&app, request.to_string().as_bytes()).await;
+        assert_eq!(
+            response.error.as_ref().map(|e| e.code.as_str()),
+            Some("BRIDGE_DISABLED"),
+            "a disabled bridge must refuse, not fall through to execution"
+        );
+        assert!(response.status.is_none());
+        assert!(
+            !dir.join("created.txt").exists(),
+            "no file may be created while the bridge is off"
+        );
+    }
+
+    /// SEC-001 (B2): bridge.status obeys the same gate — a disabled bridge is
+    /// not a source of status information either.
+    #[tokio::test]
+    async fn disabled_bridge_refuses_bridge_status() {
+        let temp = TempDir::new().unwrap();
+        let app = headless_app();
+        app.manage(SettingsStore::load(temp.path()).unwrap());
+        app.manage(WorkspaceSlot::default());
+        app.manage(hub());
+
+        let request = serde_json::json!({
+            "version": 1,
+            "request_id": "req-status-off-1",
+            "operation": "bridge.status"
+        });
+        let response = process_native_host_request(&app, request.to_string().as_bytes()).await;
+        assert_eq!(
+            response.error.as_ref().map(|e| e.code.as_str()),
+            Some("BRIDGE_DISABLED")
+        );
+        assert!(response.result.is_none());
+    }
+
+    /// SEC-001 (B3): the peer rule accepts exactly the installed host image and
+    /// fails closed on anything it cannot identify.
+    #[test]
+    fn peer_image_match_accepts_only_the_installed_host() {
+        let expected =
+            std::path::Path::new(r"C:\Users\a\AppData\Local\Neelima\neelima_native_host.exe");
+        assert!(peer_image_allowed(
+            Some(r"C:\Users\a\AppData\Local\Neelima\neelima_native_host.exe"),
+            expected
+        ));
+        // Windows paths are case-insensitive.
+        assert!(peer_image_allowed(
+            Some(r"c:\users\a\appdata\local\neelima\NEELIMA_NATIVE_HOST.EXE"),
+            expected
+        ));
+        // Anything that cannot be identified is rejected.
+        assert!(!peer_image_allowed(None, expected));
+        assert!(!peer_image_allowed(Some("   "), expected));
+        // Same file name elsewhere, a traversal spelling, and a look-alike
+        // suffix are all rejected: no normalisation is attempted.
+        assert!(!peer_image_allowed(
+            Some(r"D:\tmp\neelima_native_host.exe"),
+            expected
+        ));
+        assert!(!peer_image_allowed(
+            Some(r"C:\Users\a\AppData\Local\Neelima\..\Neelima\neelima_native_host.exe"),
+            expected
+        ));
+        assert!(!peer_image_allowed(
+            Some(r"C:\Users\a\AppData\Local\Neelima\neelima_native_host.exe.bak"),
+            expected
+        ));
+    }
+
+    /// SEC-001 (B4): bridge.status is liveness only — no approval mode, no
+    /// activity counters for an unauthenticated caller.
+    #[test]
+    fn bridge_status_is_liveness_only() {
+        let report = bridge_status_result(true);
+        assert_eq!(report["connected"], true);
+        assert_eq!(report["has_workspace"], true);
+        let object = report.as_object().expect("status result is an object");
+        assert_eq!(object.len(), 2, "unexpected extra field: {report}");
+        for removed in ["permission_mode", "recent_requests", "pending_approvals"] {
+            assert!(
+                object.get(removed).is_none(),
+                "{removed} must not be exposed to an unauthenticated caller"
+            );
+        }
         // Metadata only: no tool args, no file contents.
         let serialized = report.to_string();
         assert!(!serialized.contains("args"));
         assert!(!serialized.contains("output"));
+    }
+
+    /// SEC-001 regression: the production listener flags must actually create a
+    /// pipe. Calling the real API with the real constants is the point —
+    /// replicating the flags here would let production drift back to error 87.
+    #[cfg(windows)]
+    #[test]
+    fn production_pipe_flags_create_a_real_pipe() {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Pipes::{CreateNamedPipeW, PIPE_UNLIMITED_INSTANCES};
+
+        let name = format!(
+            r"\\.\pipe\neelima-flagtest-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        );
+        let wide: Vec<u16> = std::ffi::OsStr::new(&name)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+
+        let handle = unsafe {
+            CreateNamedPipeW(
+                wide.as_ptr(),
+                PIPE_CREATE_OPEN_MODE,
+                PIPE_CREATE_MODE,
+                PIPE_UNLIMITED_INSTANCES,
+                65536,
+                65536,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        let error = std::io::Error::last_os_error();
+        assert_ne!(
+            handle, INVALID_HANDLE_VALUE,
+            "production pipe flags must create a listener; last error: {error}"
+        );
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+    }
+
+    /// A bare headless app: `tauri.conf.json` declares no windows, so nothing
+    /// has to run an event loop (same trick as the bridge integration tests).
+    /// Only the validator needs the handle — the pipe itself is not started.
+    fn headless_app() -> tauri::AppHandle {
+        let app = tauri::Builder::default()
+            .any_thread()
+            .build(tauri::generate_context!())
+            .expect("headless Tauri app builds");
+        app.handle().clone()
     }
 }

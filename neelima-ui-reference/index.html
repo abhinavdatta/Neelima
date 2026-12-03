@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Neelima — UI Theme Reference</title>
+  <link rel="stylesheet" href="css/reference.css">
+</head>
+<body data-style="material_you" data-theme="dark">
+  <div class="reference-toolbar">
+    <div class="reference-brand"><span class="brand-mark">N</span><strong>Neelima</strong><span class="reference-label">UI DESIGN REFERENCE</span></div>
+    <div class="reference-controls">
+      <label>Theme
+        <select id="themeSelect">
+          <option value="material_you">Material You + Soft Aero</option>
+          <option value="material_ui">Material UI</option>
+          <option value="liquid_glass">Liquid Glass</option>
+        </select>
+      </label>
+      <label>Mode
+        <select id="modeSelect">
+          <option value="dark">Dark</option>
+          <option value="light">Light</option>
+          <option value="pure-dark">Pure Dark</option>
+        </select>
+      </label>
+      <button class="ref-button" id="settingsToggle">Settings preview</button>
+    </div>
+  </div>
+
+  <div class="app-frame" id="app">
+    <aside class="sidebar">
+      <div class="side-head">
+        <div class="logo">N</div>
+        <div><strong>Neelima</strong><small>AI workspace</small></div>
+      </div>
+      <nav class="side-nav" aria-label="Primary navigation">
+        <div class="side-section">Workspace</div>
+        <button class="side-item active" data-view="chat"><span class="nav-icon">⌂</span><span>Home</span><kbd>⌘1</kbd></button>
+        <button class="side-item" data-view="files"><span class="nav-icon">▤</span><span>Project files</span></button>
+        <button class="side-item" data-view="search"><span class="nav-icon">⌕</span><span>Search</span></button>
+        <button class="side-item" data-view="marketplace"><span class="nav-icon">▦</span><span>Tools &amp; Skills</span></button>
+        <button class="side-item" data-view="tasks"><span class="nav-icon">◷</span><span>Tasks</span></button>
+        <div class="side-section">Workspace history</div>
+        <button class="project-item"><span class="project-dot"></span><span>Neelima</span><small>Active</small></button>
+        <button class="task-item"><span class="task-dot"></span><span>Theme implementation review</span></button>
+        <button class="task-item"><span class="task-dot muted-dot"></span><span>Resource monitor audit</span></button>
+        <div class="side-section">Utilities</div>
+        <button class="side-item" data-view="task-manager"><span class="nav-icon">▥</span><span>Task Manager</span></button>
+      </nav>
+      <div class="sidebar-footer">
+        <button class="side-item" id="openSettings"><span class="nav-icon">⚙</span><span>Settings</span></button>
+        <div class="profile-row"><span class="avatar">A</span><span><b>Local workspace</b><small>Private · On device</small></span><span class="status-indicator"></span></div>
+      </div>
+    </aside>
+
+    <div class="window-shell">
+      <main class="main-panel">
+        <header class="titlebar">
+          <div class="titlebar-brand"><span class="titlebar-mark">N</span><span class="titlebar-wordmark">Neelima</span></div>
+          <div class="topbar-context" id="viewContext">workspace · private workspace</div>
+          <div class="topbar-right">
+            <span class="connection-state"><i></i> Local</span>
+            <button class="window-button" title="Terminal">⌘</button>
+            <span class="topbar-separator"></span>
+            <button class="window-button" title="Minimize">−</button><button class="window-button" title="Maximize">□</button><button class="window-button window-close" title="Close">×</button>
+          </div>
+        </header>
+
+        <section class="content" id="contentArea">
+          <section class="welcome">
+            <div class="welcome-kicker">PRIVATE WORKSPACE · READY</div>
+            <div class="welcome-hero">
+              <h1>How can I help you today?</h1>
+              <p>Working in <b>Neelima</b> · private workspace</p>
+            </div>
+            <div class="conversation">
+              <article class="msg-block">
+                <div class="assistant-label"><span class="assistant-mark">N</span> NEELIMA <span class="message-time">JUST NOW</span></div>
+                <p>I've reviewed the workspace and found a clear next step. I can inspect the project structure, identify the issue, and prepare a safe implementation plan.</p>
+                <div class="message-actions"><button class="text-action">Copy</button><button class="text-action">More</button></div>
+              </article>
+              <article class="bubble-user"><p>Show me how the new theme should look across the workspace.</p><div class="message-actions"><button class="text-action">Copy</button></div></article>
+              <article class="msg-block">
+                <div class="assistant-label"><span class="assistant-mark">N</span> NEELIMA <span class="message-time">JUST NOW</span></div>
+                <p>The selected theme should style navigation, messages, composer, controls and supporting panels as one coherent system.</p>
+              </article>
+            </div>
+          </section>
+
+          <section class="composer-area">
+            <div class="composer-box">
+              <div class="composer-context"><span>▣ <b>workspace</b> <span class="context-separator">/</span> PRIVATE WORKSPACE · READY</span><span class="composer-flags"><i>SKILLS · NONE</i><i>PROJECT CONTEXT OFF</i></span></div>
+              <textarea aria-label="Message composer" placeholder="Ask Neelima anything…"></textarea>
+              <div class="composer-bottom">
+                <div class="composer-tools"><button class="capsule-chip">＋ Attach</button><button class="capsule-chip">⌘ Ask every time</button><button class="capsule-chip">✧ Ideas</button></div>
+                <div class="composer-submit"><span class="capsule-provider">● Ollama⌄</span><button class="send-btn">↑</button></div>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <section class="task-manager-page hidden" id="taskManagerPage">
+          <header class="task-manager-header"><div><span class="task-manager-eyebrow">NEELIMA SYSTEM MONITOR</span><h1>Task Manager</h1><p>Inspect Neelima, its WebView processes and managed terminal sessions.</p></div><button class="task-manager-refresh">↻ Refresh</button></header>
+          <div class="task-manager-summary">
+            <div class="summary-card"><span>System CPU</span><strong>13.6%</strong><small>12th Gen Intel Core · 12 logical cores</small></div>
+            <div class="summary-card"><span>Physical memory</span><strong>10.62 GB</strong><small>67% used · 5.09 GB available</small></div>
+            <div class="summary-card"><span>Swap</span><strong>3.14 GB</strong><small>20.2% used · 15.5 GB total</small></div>
+            <div class="summary-card"><span>Network</span><strong>6.0 KB/s ↓</strong><small>2.5 KB/s ↑ across interfaces</small></div>
+            <div class="summary-card"><span>Neelima memory</span><strong>558.3 MB</strong><small>Tracked process group working set</small></div>
+            <div class="summary-card"><span>CPU usage</span><strong>0.8%</strong><small>Tracked Neelima processes</small></div>
+            <div class="summary-card"><span>GPU usage</span><strong>Not available</strong><small>Platform-specific telemetry</small></div>
+            <div class="summary-card"><span>Disk I/O</span><strong>71.6 KB/s ↓</strong><small>Process throughput</small></div>
+          </div>
+          <div class="task-manager-layout">
+            <section class="task-manager-section task-manager-system">
+              <div class="task-manager-section-head"><div><h2>System resources</h2><p>12th Gen Intel Core · 12 logical cores · 2400 MHz</p></div><span>Local device</span></div>
+              <div class="task-manager-system-grid">
+                <div><h3>CPU cores</h3><ul><li><span>CPU 1</span><b>29.7%</b></li><li><span>CPU 2</span><b>2.4%</b></li><li><span>CPU 3</span><b>31.1%</b></li><li><span>CPU 4</span><b>8.4%</b></li></ul></div>
+                <div><h3>Storage volumes</h3><ul><li><span>C:\\<small>NTFS</small></span><b>279.6 GB / 474.72 GB</b></li><li><span>D:\\<small>NTFS</small></span><b>118.2 GB / 930 GB</b></li></ul></div>
+                <div><h3>Network interfaces</h3><ul><li><span>Wi-Fi</span><b>↓ 6.0 KB/s · ↑ 2.5 KB/s</b></li><li><span>Loopback</span><b>↓ 0 B/s · ↑ 0 B/s</b></li></ul></div>
+              </div>
+            </section>
+            <section class="task-manager-section process-section"><div class="task-manager-section-head"><div><h2>Processes</h2><p>Neelima and managed terminal sessions</p></div><span>7 tracked</span></div><div class="process-table"><div class="process-row process-head"><b>Process</b><b>PID</b><b>CPU</b><b>Memory</b><b>Status</b></div><div class="process-row"><span>neelima.exe</span><span>816</span><span>0.8%</span><span>558 MB</span><em>Running</em></div><div class="process-row"><span>WebView2</span><span>1120</span><span>0.2%</span><span>184 MB</span><em>Running</em></div><div class="process-row"><span>terminal</span><span>2412</span><span>0.0%</span><span>32 MB</span><em>Idle</em></div></div></section>
+          </div>
+        </section>
+
+        <footer class="status-bar"><div class="status-group"><span>▣ Neelima</span><span>Task Manager</span></div><div class="status-group"><span class="status-dot"></span><span>Ollama</span><span>UTF-8</span></div></footer>
+      </main>
+    </div>
+  </div>
+
+  <div class="settings-overlay hidden" id="settingsOverlay">
+    <div class="settings-modal">
+      <aside class="settings-nav"><div class="settings-nav-kicker">PREFERENCES</div><h2>Settings</h2><p>Configure how Neelima works.</p><button class="settings-nav-item active">◈ Appearance</button><button class="settings-nav-item">◉ Providers</button><button class="settings-nav-item">▤ Local models</button><button class="settings-nav-item">◌ Context</button><button class="settings-nav-item">✧ Skills</button><button class="settings-nav-item">♙ Safety</button><button class="settings-nav-item">ⓘ About</button></aside>
+      <section class="settings-content"><div class="settings-top"><span>Preferences / Appearance</span><button id="closeSettings">×</button></div><h1>Appearance</h1><p>Choose the look and feel of Neelima.</p>
+        <div class="settings-subtabs"><button class="active">Mode</button><button>Themes</button></div>
+        <div class="settings-demo-grid"><div class="settings-demo-card"><span>INTERFACE</span><h3>Appearance mode</h3><div class="mode-pills"><button>Light</button><button class="active">Dark</button><button>Pure dark</button><button>System</button></div></div>
+        <div class="settings-demo-card"><span>VISUAL THEME</span><h3>Design language</h3><div class="theme-mini-cards"><button data-pick="material_you" class="selected"><b>Material You</b><small>Soft surfaces · familiar depth</small></button><button data-pick="material_ui"><b>Material UI</b><small>Clear elevation · crisp controls</small></button><button data-pick="liquid_glass"><b>Liquid Glass</b><small>Layered translucent surfaces</small></button></div></div></div>
+        <div class="settings-actions"><span>All changes saved locally</span><button class="ref-button" id="doneSettings">Done</button></div>
+      </section>
+    </div>
+  </div>
+  <script src="js/reference.js"></script>
+</body>
+</html>

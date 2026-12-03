@@ -1,0 +1,258 @@
+/* ============================================================
+   Refreshed Colors + Cosmic Glow
+   The palette tokens are derived in refreshedPalette.ts and applied inline so
+   every existing --theme-* / --v-* consumer picks them up. This file only owns
+   the Settings controls and the separate glow layer.
+   ============================================================ */
+
+#app .palette-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+#app .palette-option {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  color: var(--v-ink);
+  text-align: left;
+  cursor: pointer;
+}
+#app .palette-option:hover { border-color: var(--v-line-2); }
+#app .palette-option.selected {
+  border-color: var(--v-accent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--v-accent) 40%, transparent),
+    0 0 14px 2px color-mix(in srgb, var(--v-accent) 16%, transparent);
+}
+#app .palette-option-cosmic .palette-swatch {
+  background: linear-gradient(135deg, #101613 0 48%, #1c2420 48% 72%, #22c07d 72% 100%);
+}
+#app .palette-option-refreshed .palette-swatch {
+  background: linear-gradient(135deg, #281948 0 48%, #602b5b 48% 72%, #b07d38 72% 100%);
+}
+#app .palette-swatch {
+  width: 100%;
+  height: 42px;
+  border: 1px solid rgba(255, 255, 255, .13);
+  border-radius: 8px;
+}
+#app .palette-option-copy { display: flex; flex-direction: column; gap: 2px; }
+#app .palette-option-copy b { font-size: 11.5px; font-weight: 600; }
+#app .palette-option-copy span { color: var(--v-muted); font-size: 10px; line-height: 1.4; }
+#app .palette-option-note {
+  margin: 8px 0 0;
+  color: var(--v-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+#app .combination-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(154px, 1fr));
+  gap: 9px;
+}
+#app .combination-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  color: var(--v-ink);
+  text-align: left;
+  cursor: pointer;
+}
+#app .combination-option:hover { border-color: var(--v-line-2); }
+#app .combination-option.selected {
+  border-color: var(--v-accent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--v-accent) 40%, transparent),
+    0 0 14px 2px color-mix(in srgb, var(--v-accent) 15%, transparent);
+}
+#app .combination-bars {
+  display: grid;
+  grid-template-columns: 6fr 3fr 1fr;
+  gap: 2px;
+  height: 18px;
+  overflow: hidden;
+  border-radius: 5px;
+}
+#app .combination-bars i { display: block; height: 100%; }
+#app .combination-meta { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+#app .combination-meta b { font-size: 10.5px; font-weight: 600; }
+#app .combination-meta span { color: var(--v-muted); font-family: var(--v-mono); font-size: 8px; letter-spacing: .02em; }
+#app .combination-roles {
+  overflow: hidden;
+  color: var(--v-muted);
+  font-size: 9.5px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .combination-custom {
+  grid-column: 1 / -1;
+  border-style: dashed;
+}
+#app .combination-custom.selected { border-style: solid; }
+
+#app .custom-combination {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface-2);
+}
+#app .custom-role-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+#app .custom-role { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#app .custom-role label { color: var(--v-muted); font-family: var(--v-mono); font-size: 8.5px; letter-spacing: .06em; text-transform: uppercase; }
+#app .custom-role select { width: 100%; min-width: 0; }
+#app .custom-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+#app .custom-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--v-ink-2);
+  font-size: 9.5px;
+}
+#app .custom-swatch i {
+  width: 17px;
+  height: 17px;
+  border: 1px solid rgba(0, 0, 0, .18);
+  border-radius: 50%;
+}
+#app .custom-preview {
+  display: grid;
+  grid-template-columns: 6fr 3fr 1fr;
+  height: 50px;
+  overflow: hidden;
+  border: 1px solid var(--v-line-2);
+  border-radius: 7px;
+}
+#app .custom-preview i { display: block; height: 100%; }
+#app .custom-preview-labels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  color: var(--v-muted);
+  font-family: var(--v-mono);
+  font-size: 8px;
+  letter-spacing: .02em;
+  text-align: center;
+}
+#app .custom-note { margin: 0; color: var(--v-muted); font-size: 10px; line-height: 1.5; }
+
+#app .glow-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+#app .glow-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  text-align: left;
+  cursor: pointer;
+  font-size: 10.5px;
+}
+#app .glow-option:hover { border-color: var(--v-line-2); }
+#app .glow-option.selected { border-color: var(--v-accent); color: var(--v-ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--v-accent) 18%, transparent); }
+#app .glow-dot {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 1px solid var(--v-line-2);
+  border-radius: 50%;
+  background: var(--v-accent-fill);
+}
+#app .glow-option-subtle .glow-dot {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--v-accent) 55%, transparent),
+    0 0 10px color-mix(in srgb, var(--v-accent) 32%, transparent);
+}
+#app .glow-option-enhanced .glow-dot {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--v-accent) 55%, transparent),
+    0 0 20px color-mix(in srgb, var(--v-accent) 48%, transparent);
+}
+#app .glow-note { margin: 8px 0 0; color: var(--v-muted); font-size: 10px; line-height: 1.5; }
+
+/* Glow is deliberately opt-in, layered, and never the only state indicator.
+   Off resolves to transparent/zero-length tokens, so these rules become inert. */
+/* Soft neon halo: a one-pixel containment ring, a tight bloom and a wide
+   falloff. Every layer follows the element's own border-radius, so rounded
+   controls keep rounded light instead of looking like square outlines. */
+#app .rail-button.active,
+#app .rail-button[aria-current="page"],
+#app .settings-nav button.active {
+  /* Keep the halo on the same soft-corner rectangle as its control. */
+  border-radius: var(--v-r-md);
+  box-shadow:
+    0 0 0 var(--glow-ring, 0) var(--glow-purple-soft, transparent),
+    0 0 calc(var(--glow-blur, 0px) * 0.45) 2px var(--glow-purple-soft, transparent),
+    0 0 var(--glow-blur, 0px) 6px color-mix(in srgb, var(--glow-purple) 16%, transparent);
+}
+:root[data-palette="refreshed"][data-glow="subtle"] #app .rail-button.active,
+:root[data-palette="refreshed"][data-glow="enhanced"] #app .rail-button.active {
+  background-image: linear-gradient(90deg, var(--v-mint), color-mix(in srgb, var(--v-mint) 78%, var(--glow-purple) 22%));
+}
+#app .send-btn:not(:disabled):not(.capsule-stop) {
+  box-shadow:
+    var(--v-shadow-em),
+    0 0 0 var(--glow-ring, 0) var(--glow-gold-soft, transparent),
+    0 0 calc(var(--glow-blur, 0px) * 0.45) 2px var(--glow-gold-soft, transparent),
+    0 0 var(--glow-blur, 0px) 5px color-mix(in srgb, var(--glow-gold) 18%, transparent);
+}
+:root[data-palette="refreshed"][data-glow="subtle"] #app .send-btn:not(:disabled):not(.capsule-stop),
+:root[data-palette="refreshed"][data-glow="enhanced"] #app .send-btn:not(:disabled):not(.capsule-stop) {
+  background-image: linear-gradient(135deg, var(--v-accent-fill), color-mix(in srgb, var(--v-accent-fill) 62%, var(--glow-gold) 38%));
+}
+#app .composer-box:focus-within {
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--v-accent) 18%, transparent),
+    0 0 calc(var(--glow-blur, 0px) * 0.55) 2px var(--glow-purple-soft, transparent),
+    0 0 var(--glow-blur, 0px) 7px color-mix(in srgb, var(--glow-purple) 14%, transparent),
+    var(--v-shadow-em);
+}
+#app .stream-block {
+  border-radius: var(--v-r-md);
+  box-shadow:
+    0 0 calc(var(--glow-blur, 0px) * 0.55) 1px var(--glow-teal-soft, transparent),
+    0 0 var(--glow-blur, 0px) 5px color-mix(in srgb, var(--glow-teal) 14%, transparent);
+}
+#app .stream-dot {
+  box-shadow: 0 0 var(--glow-blur, 0) var(--glow-teal-soft, transparent);
+}
+#app .composer-sparkle {
+  filter: drop-shadow(0 0 var(--glow-blur, 0) var(--glow-gold-soft, transparent));
+}
+
+@media (max-width: 700px) {
+  #app .palette-options,
+  #app .custom-role-grid,
+  #app .glow-options { grid-template-columns: 1fr; }
+  #app .combination-grid { grid-template-columns: repeat(auto-fit, minmax(132px, 1fr)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app .palette-option,
+  #app .combination-option,
+  #app .glow-option,
+  #app .send-btn,
+  #app .composer-box { transition: none !important; }
+}

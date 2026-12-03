@@ -1,14 +1,14 @@
 // Phase 3Q-2b — the file row context menu (pure).
 //
 // The menu deliberately offers ONLY actions the application can actually keep.
-// The command surface is ui_tree / ui_file_preview / ui_file_text / ui_file_save,
-// so rename, delete, new file/folder and per-file reveal are absent: showing them
-// disabled or as a promise the backend cannot honour is worse than not showing
-// them at all.
+// The command surface is ui_tree / ui_file_preview / ui_file_text /
+// ui_file_rename / ui_file_save, so delete, new file/folder and per-file reveal
+// stay absent: showing them disabled or as a promise the backend cannot honour
+// is worse than not showing them at all.
 //
 // Path copy is frontend-only (clipboard), so it is safe to offer for any file.
 
-export type FileMenuAction = "open" | "preview" | "copy-relative" | "copy-absolute" | "share";
+export type FileMenuAction = "open" | "preview" | "rename" | "copy-relative" | "copy-absolute" | "share";
 
 export interface FileMenuItem {
   id: FileMenuAction;
@@ -21,6 +21,7 @@ export function fileMenuItems(): FileMenuItem[] {
   return [
     { id: "open", label: "Open in editor" },
     { id: "preview", label: "Preview" },
+    { id: "rename", label: "Rename file…" },
     { id: "copy-relative", label: "Copy relative path" },
     { id: "copy-absolute", label: "Copy absolute path" },
     { id: "share", label: "Share with chat" },

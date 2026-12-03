@@ -9,8 +9,10 @@
 //! `assistant_message` on its own; Rust stores the latest state in WebviewState
 //! and waits with tokio Notify/watch + timeouts. NO polling loops anywhere.
 //!
-//! Navigation guard (B1): `on_navigation` allows only the adapter's allowed
-//! domain + its auth domains; anything else opens in the system browser.
+//! Navigation guard (B1, SEC-001 follow-up): `on_navigation` and the popup
+//! handler allow only the adapter's allowed domain + its auth domains. Anything
+//! else is cancelled inside Neelima with a warning — never handed to the system
+//! browser.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,6 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use tauri::webview::NewWindowResponse;
 use tauri::{Emitter, Manager, Position, Size, State, Webview, WebviewBuilder, WebviewUrl};
 use tokio::sync::Notify;
 
@@ -72,6 +75,7 @@ pub fn error_category(e: &ProviderError) -> &'static str {
         ProviderError::Timeout(_) => "timeout",
         ProviderError::SendFailed(_) => "send_failed",
         ProviderError::NotAuthorized(_) => "not_authorized",
+        ProviderError::PolicyRefused(_) => "outbound_policy",
     }
 }
 
@@ -654,9 +658,10 @@ impl WebProvider {
         &mut self,
         conversation_id: &str,
         task_id: &str,
-        text: &str,
+        text: &crate::outbound::Reviewed,
         first_of_task: bool,
     ) -> Result<(), ProviderError> {
+        let text = text.as_str();
         // One correlation ID per send: Rust generates it, the page echoes it on
         // every push, and on_assistant_message rejects anything else. This is
         // what stops an abandoned round's late completion from being used as
@@ -1238,6 +1243,10 @@ pub enum ProviderError {
     /// 3S-4b-2 post-audit: the Rust-side submission-start decision refused. The
     /// page-side submit RPC was never evaluated, so nothing was transmitted.
     NotAuthorized(String),
+    /// SEC-002 Phase B: the central outbound content policy refused this
+    /// message. No transport was reached, so nothing was transmitted and no
+    /// retry may resend the unreviewed text.
+    PolicyRefused(String),
 }
 
 impl ProviderError {
@@ -1257,6 +1266,8 @@ impl ProviderError {
             ProviderError::Timeout(d) => format!("provider timeout: {d}"),
             ProviderError::SendFailed(d) => format!("send failed: {d}"),
             ProviderError::NotAuthorized(d) => format!("submission refused before sending: {d}"),
+            // Already a complete, sanitized sentence from `outbound::authorize`.
+            ProviderError::PolicyRefused(d) => d.clone(),
         }
     }
 }
@@ -1360,26 +1371,31 @@ pub fn on_login_state(
     url: String,
     reason: String,
 ) {
-    let _ = webview;
     let st: State<'_, Arc<WebviewState>> = app.state();
+    // SEC-001 follow-up: `logged_in` is accepted only from the provider's own
+    // primary origin. The app surface (tauri.localhost / app origins), an auth
+    // hop, or any other page may report loading/signed-out/challenge/unknown,
+    // but can never establish an authenticated provider session.
+    let primary_origin = webview
+        .url()
+        .ok()
+        .map(|current| {
+            app.try_state::<Arc<BridgeHub>>()
+                .map(|hub| hub.primary_origin_allowed(&current))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false);
+    let next = reported_login_state(&state_s, &url, &reason, primary_origin);
+    let (emitted_state, emitted_reason) = match &next {
+        LoginState::LoggedIn { .. } => ("logged_in", String::new()),
+        LoginState::LoggedOut { .. } => ("logged_out", String::new()),
+        LoginState::Loading { reason, .. } => ("loading", reason.clone()),
+        LoginState::Challenge { reason, .. } => ("challenge", reason.clone()),
+        LoginState::Unknown { reason, .. } => ("unknown", reason.clone()),
+    };
     {
         let mut login = st.login.lock().unwrap();
-        *login = match state_s.as_str() {
-            "logged_in" => LoginState::LoggedIn { url: url.clone() },
-            "logged_out" => LoginState::LoggedOut { url: url.clone() },
-            "loading" => LoginState::Loading {
-                reason: reason.clone(),
-                url: url.clone(),
-            },
-            "challenge" => LoginState::Challenge {
-                reason: reason.clone(),
-                url: url.clone(),
-            },
-            _ => LoginState::Unknown {
-                reason: reason.clone(),
-                url: url.clone(),
-            },
-        };
+        *login = next;
     }
     // 3S-4b-3: `provider-login-state` is a Chat surface signal (it can move the
     // provider pane and toast). During a silent authoring run the page's login
@@ -1389,7 +1405,7 @@ pub fn on_login_state(
     if !authoring_page_active(&st) {
         let _ = app.emit(
             "evt",
-            json!({"kind": "provider-login-state", "state": state_s, "url": url, "reason": reason}),
+            json!({"kind": "provider-login-state", "state": emitted_state, "url": url, "reason": emitted_reason}),
         );
     }
     st.login_changed.notify_waiters();
@@ -1733,28 +1749,71 @@ pub async fn mount(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows",
         );
     }
-    let mut builder = builder.on_navigation(move |url| {
-            let s = url.to_string();
-            if let Ok(parsed) = tauri::Url::parse(&s) {
-                if provider_url_allowed(
-                    &parsed,
-                    &adapter_url,
-                    &start_domain,
-                    &auth_list,
-                    false,
-                ) {
-                    return true;
-                }
-                let host = parsed.host_str().unwrap_or(parsed.scheme()).to_string();
-                let _ = open_in_system_browser(&nav_app, &s);
-                let _ = nav_app.emit(
-                    "evt",
-                    json!({"kind": "notify", "level": "warn", "text": format!("Blocked navigation to {host} — opened it in your system browser instead. Only {} and its login pages may load inside the provider pane.", adapter_name)}),
-                );
-                return false;
-            }
-            true
-        });
+    let nav_adapter = adapter_name.clone();
+    let nav_adapter_url = adapter_url.clone();
+    let nav_primary = start_domain.clone();
+    let nav_auth = auth_list.clone();
+    let builder = builder.on_navigation(move |url| {
+        if provider_url_allowed(url, &nav_adapter_url, &nav_primary, &nav_auth, false) {
+            log_navigation("allow", "top", url.host_str().unwrap_or(""), &nav_adapter, "");
+            return true;
+        }
+        let host = url.host_str().unwrap_or(url.scheme()).to_string();
+        log_navigation("deny", "top", &host, &nav_adapter, "not_allowlisted");
+        let _ = nav_app.emit(
+            "evt",
+            json!({
+                "kind": "notify",
+                "level": "warn",
+                "text": format!(
+                    "Blocked navigation to {host}. Only {nav_adapter} and its sign-in pages may load in the provider window — nothing was opened outside Neelima."
+                )
+            }),
+        );
+        false
+    });
+    // SEC-001 follow-up: a popup is a second navigation surface and must obey
+    // the same policy. This build has no governed second webview (no bridge
+    // nonce, no navigation guard), so every request is denied explicitly rather
+    // than left to WebView2's default, which hands the URL to the system
+    // browser. The policy result is recorded so an approved popup flow can be
+    // designed deliberately later.
+    let popup_app = app.clone();
+    let popup_adapter = adapter_name.clone();
+    let popup_adapter_url = adapter_url.clone();
+    let popup_primary = start_domain.clone();
+    let popup_auth = auth_list.clone();
+    let mut builder = builder.on_new_window(move |url, _features| {
+        let host = url.host_str().unwrap_or(url.scheme()).to_string();
+        let policy_allows =
+            provider_url_allowed(&url, &popup_adapter_url, &popup_primary, &popup_auth, false);
+        log_navigation(
+            if policy_allows {
+                "deny_allowed_by_policy"
+            } else {
+                "deny"
+            },
+            "popup",
+            &host,
+            &popup_adapter,
+            if policy_allows {
+                "popup_unsupported"
+            } else {
+                "not_allowlisted"
+            },
+        );
+        let _ = popup_app.emit(
+            "evt",
+            json!({
+                "kind": "notify",
+                "level": "warn",
+                "text": format!(
+                    "Blocked a popup to {host}. Provider popups are never opened outside Neelima."
+                )
+            }),
+        );
+        NewWindowResponse::Deny
+    });
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         builder = builder.data_directory(data_dir_for(app, profile_id)?);
@@ -2470,39 +2529,57 @@ pub fn destroy_if_idle_for_session(
     true
 }
 
-pub fn open_in_system_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> {
-    let parsed = tauri::Url::parse(url).map_err(|_| "invalid external URL".to_string())?;
-    validate_external_url(&parsed)?;
-    let safe_origin = safe_web_origin(&parsed);
-    use tauri_plugin_opener::OpenerExt;
-    app.opener()
-        .open_url(parsed.to_string(), None::<&str>)
-        .map_err(|e| format!("could not open external URL: {e}"))?;
-    let _ = app.emit(
-        "evt",
-        json!({"kind": "notify", "text": format!("Opened {safe_origin} in your system browser.")}),
+/// Provider navigation never leaves the app. Log metadata only — host, surface,
+/// adapter and a reason. Paths, query strings, fragments, cookies and tokens are
+/// never written.
+fn log_navigation(action: &str, surface: &str, host: &str, adapter: &str, reason: &str) {
+    let host = if host.is_empty() { "[none]" } else { host };
+    let reason = if reason.is_empty() { "-" } else { reason };
+    let _ = crate::app_log::write(
+        "provider-nav",
+        &format!("action={action} surface={surface} host={host} adapter={adapter} reason={reason}"),
     );
-    Ok(())
 }
 
-fn validate_external_url(url: &tauri::Url) -> Result<(), String> {
-    if matches!(url.scheme(), "http" | "https") {
-        Ok(())
-    } else {
-        Err(format!(
-            "refusing to open unsupported external URL scheme '{}'",
-            url.scheme()
-        ))
-    }
+/// The app's own UI surface can never prove a provider session exists.
+fn is_app_origin(url: &str) -> bool {
+    let url = url.trim().to_ascii_lowercase();
+    url.starts_with("http://tauri.localhost")
+        || url.starts_with("https://tauri.localhost")
+        || url.starts_with("tauri://localhost")
+        || url.starts_with("app://localhost")
 }
 
-fn safe_web_origin(url: &tauri::Url) -> String {
-    match (url.scheme(), url.host_str()) {
-        ("http" | "https", Some(host)) => {
-            let port = url.port().map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{}://{}{}", url.scheme(), host, port)
-        }
-        _ => "[non-web URL]".into(),
+/// Map a page-reported login state onto the stored posture. `logged_in` needs
+/// BOTH the provider's primary origin and a non-app URL; anything else is
+/// reported honestly as unknown rather than assumed from a loaded page.
+fn reported_login_state(
+    state_s: &str,
+    url: &str,
+    reason: &str,
+    primary_origin: bool,
+) -> LoginState {
+    match state_s {
+        "logged_in" if primary_origin && !is_app_origin(url) => LoginState::LoggedIn {
+            url: url.to_string(),
+        },
+        "logged_in" => LoginState::Unknown {
+            reason: "sign-in cannot be established from this page; only the provider's own chat page can confirm a session".into(),
+            url: url.to_string(),
+        },
+        "logged_out" => LoginState::LoggedOut { url: url.into() },
+        "loading" => LoginState::Loading {
+            reason: reason.into(),
+            url: url.into(),
+        },
+        "challenge" => LoginState::Challenge {
+            reason: reason.into(),
+            url: url.into(),
+        },
+        _ => LoginState::Unknown {
+            reason: reason.into(),
+            url: url.into(),
+        },
     }
 }
 
@@ -2724,35 +2801,72 @@ mod tests {
     }
 
     #[test]
-    fn external_url_policy_is_web_only_and_notice_is_origin_only() {
-        for raw in [
-            "https://example.com/path?token=secret#fragment",
-            "http://example.com/a&b",
-        ] {
-            let parsed = tauri::Url::parse(raw).unwrap();
-            assert!(validate_external_url(&parsed).is_ok());
-            assert_eq!(
-                safe_web_origin(&parsed),
-                format!("{}://{}", parsed.scheme(), parsed.host_str().unwrap())
-            );
-        }
-        for raw in [
-            "file:///C:/secret",
-            "javascript:alert(1)",
-            "mailto:user@example.com",
-            "custom://host/path",
-        ] {
-            let parsed = tauri::Url::parse(raw).unwrap();
-            assert!(
-                validate_external_url(&parsed).is_err(),
-                "unexpectedly accepted {raw}"
-            );
-        }
-        assert!(tauri::Url::parse("not a URL").is_err());
-        let parsed = tauri::Url::parse("https://example.com/path?token=secret#fragment").unwrap();
-        let notice = safe_web_origin(&parsed);
-        assert!(!notice.contains("secret"));
-        assert!(!notice.contains("/path"));
+    fn app_and_auth_surfaces_cannot_report_a_logged_in_session() {
+        assert!(matches!(
+            reported_login_state("logged_in", "http://tauri.localhost", "", true),
+            LoginState::Unknown { .. }
+        ));
+        assert!(matches!(
+            reported_login_state("logged_in", "https://accounts.google.com", "", false),
+            LoginState::Unknown { .. }
+        ));
+        assert!(matches!(
+            reported_login_state("logged_in", "https://chatgpt.com", "", true),
+            LoginState::LoggedIn { .. }
+        ));
+        assert!(matches!(
+            reported_login_state("logged_out", "https://accounts.google.com", "", false),
+            LoginState::LoggedOut { .. }
+        ));
+        assert!(matches!(
+            reported_login_state("challenge", "https://accounts.google.com", "verify", false),
+            LoginState::Challenge { .. }
+        ));
+        assert!(matches!(
+            reported_login_state("unexpected", "https://chatgpt.com", "weird", true),
+            LoginState::Unknown { .. }
+        ));
+    }
+
+    #[test]
+    fn logout_returns_the_provider_to_logged_out() {
+        assert!(matches!(
+            reported_login_state("logged_out", "https://chatgpt.com/", "", true),
+            LoginState::LoggedOut { .. }
+        ));
+    }
+
+    #[test]
+    fn the_youtube_auth_hop_is_outside_the_chatgpt_policy() {
+        let adapter: crate::adapters::Adapter =
+            serde_json::from_str(include_str!("../assets/adapter-chatgpt.json")).unwrap();
+        let primary = adapter.allowed_domain.clone();
+        let check = |raw: &str| {
+            provider_url_allowed(
+                &tauri::Url::parse(raw).unwrap(),
+                &adapter.url,
+                &primary,
+                &adapter.auth_domains,
+                false,
+            )
+        };
+        assert!(check("https://chatgpt.com/"));
+        assert!(check("https://accounts.google.com/o/oauth2/v2/auth"));
+        assert!(!check("https://accounts.youtube.com/accounts/SetSID"));
+        assert!(!check("https://evil.example/"));
+    }
+
+    /// A future change must not reintroduce an external-browser fallback for
+    /// provider navigation or popups. The literal is split so this test's own
+    /// source text can never satisfy the search.
+    #[test]
+    fn provider_navigation_never_leaves_the_app() {
+        let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/webprov.rs"))
+            .unwrap();
+        assert!(!src.contains(concat!("open_in_system", "_browser")));
+        assert!(src.contains(".on_new_window("));
+        assert!(src.contains("NewWindowResponse::Deny"));
+        assert!(!src.contains(concat!("NewWindowResponse::", "Allow")));
     }
 
     /// A4: a bridge failure must never classify as logged out.

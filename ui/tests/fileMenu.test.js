@@ -6,18 +6,19 @@ import { fileMenuItems, absoluteWorkspacePath, menuIndexForKey } from "../src/fi
 
 test("the menu offers only actions the backend actually supports", () => {
   const ids = fileMenuItems().map((item) => item.id);
-  assert.deepEqual(ids, ["open", "preview", "copy-relative", "copy-absolute", "share"]);
+  assert.deepEqual(ids, ["open", "preview", "rename", "copy-relative", "copy-absolute", "share"]);
   const labels = fileMenuItems().map((item) => item.label);
   assert.deepEqual(labels, [
-    "Open in editor", "Preview", "Copy relative path", "Copy absolute path", "Share with chat",
+    "Open in editor", "Preview", "Rename file…", "Copy relative path", "Copy absolute path", "Share with chat",
   ]);
 });
 
-test("rename, delete, create and reveal are not promised", () => {
+test("delete, create and reveal are still not promised", () => {
   const text = fileMenuItems().map((item) => item.label.toLowerCase()).join(" ");
-  for (const absent of ["rename", "delete", "new file", "new folder", "reveal", "move"]) {
+  for (const absent of ["delete", "new file", "new folder", "reveal", "move"]) {
     assert.ok(!text.includes(absent), `${absent} has no backend command, so it must not appear`);
   }
+  assert.ok(text.includes("rename"), "rename is backed by ui_file_rename");
 });
 
 test("absolute paths follow the workspace's own separator", () => {

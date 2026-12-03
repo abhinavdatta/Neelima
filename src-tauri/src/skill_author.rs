@@ -1048,7 +1048,18 @@ pub async fn run(
     emit(&app, &request_id, "preparing", json!({}));
 
     let prompt = authoring_prompt(&description);
-    if let Err(error) = provider.send(&request_id, &request_id, &prompt, true).await {
+    // Phase B: authoring prompts leave the machine like any other task
+    // prompt, so they pass the same outbound policy at `Provider::send`.
+    if let Err(error) = provider
+        .send(
+            &request_id,
+            &request_id,
+            &prompt,
+            true,
+            crate::outbound::SendKind::TaskStart,
+        )
+        .await
+    {
         finish_with(
             &app,
             &slot,
@@ -1434,8 +1445,28 @@ pub async fn run_web(
         "submitting",
         json!({ "provider": provider_name }),
     );
+    // Phase B: this path talks to `WebProvider` directly (it needs the
+    // submission guard), so it must pass the outbound policy explicitly — the
+    // `Reviewed` argument is what makes that impossible to skip.
+    let reviewed = match crate::outbound::authorize(
+        crate::outbound::SendKind::UserFollowUp,
+        &consent.snapshot.prompt,
+    ) {
+        Ok(review) => review.text,
+        Err(reason) => {
+            finish_web(
+                &app,
+                &slot,
+                &request_id,
+                "invalidated",
+                json!({ "reason": "outbound_policy", "message": reason }),
+                &webview_state,
+            );
+            return;
+        }
+    };
     if let Err(error) = provider
-        .send(&request_id, &request_id, &consent.snapshot.prompt, false)
+        .send(&request_id, &request_id, &reviewed, false)
         .await
     {
         if let webprov::ProviderError::NotAuthorized(reason) = &error {

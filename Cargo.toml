@@ -3,7 +3,7 @@ resolver = "2"
 members = ["src-tauri", "spike/src-tauri", "native-host"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.6.20"
 edition = "2021"
 license = "MIT"
 

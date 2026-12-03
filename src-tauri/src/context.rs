@@ -19,12 +19,16 @@
 //! There is no embedding model, no vector store, no index file and no network
 //! call here. The "index" is the in-memory term count of one scan.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::Path;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::sec::policy;
 use crate::settings::{Settings, MAX_CONTEXT_FILES, MAX_CONTEXT_TOKENS, MIN_CONTEXT_TOKENS};
 use crate::workspace::Workspace;
 
@@ -65,6 +69,10 @@ pub struct Skipped {
     pub oversized: usize,
     pub unreadable: usize,
     pub outside: usize,
+    /// Files excluded by the SEC-002 sensitive-file policy. Never rendered and
+    /// never read into a provider prompt; counted so the UI can explain why a
+    /// file the user expected is missing.
+    pub sensitive: usize,
 }
 
 /// The result of one selection pass. `block` is empty when nothing matched, in
@@ -81,41 +89,369 @@ pub struct Selection {
     /// True when matching files were left out (budget, file cap or scan cap).
     pub truncated: bool,
     pub scan_capped: bool,
+    /// Iterator-level directory traversal errors. Any nonzero value makes the
+    /// selection empty so an incomplete scan cannot authorize partial context.
+    pub traversal_errors: usize,
     /// Matching files that did not fit the budget or the file cap.
     pub omitted: usize,
-    /// Files the user removed for this task.
+    /// Files the user removed from project context for this task.
     pub excluded_by_user: usize,
+    /// Files left out of project context because the composer already sends
+    /// them through the editor-context channel. This is a separate reason from
+    /// `excluded_by_user`; a path can be in both sets.
+    pub excluded_editor: usize,
+}
+
+impl Selection {
+    /// Stable digest of the exact excerpts that would be sent. The consent
+    /// token is bound to this value, so a file changing between preview and
+    /// task start invalidates the confirmation instead of silently widening
+    /// what leaves the machine.
+    pub fn digest(&self) -> u64 {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.files.len().hash(&mut hasher);
+        for file in &self.files {
+            file.path.hash(&mut hasher);
+            file.start_line.hash(&mut hasher);
+            file.end_line.hash(&mut hasher);
+            file.bytes.hash(&mut hasher);
+        }
+        self.block.hash(&mut hasher);
+        hasher.finish()
+    }
 }
 
 /// Per-task choices made in the composer. `exclude` can only remove files:
-/// the backend never adds a path the walker did not find.
+/// the backend never adds a path the walker did not find. Automatic context is
+/// OFF unless the user turned it on for this task.
+///
+/// `exclude_editor` is a separate, renderer-reported list of paths that are
+/// already sent through editor context; it is used only to explain why those
+/// paths are not repeated in the project-context excerpts. It never grants
+/// access to a file.
+///
+/// `consent_token` is required for external providers and can only come from
+/// `ConsentStore::approve`, which runs after `ui_context_confirm` shows a native
+/// OS dialog. `ui_context_preview` neither issues nor returns one.
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(default)]
 pub struct Options {
     pub enabled: bool,
     pub exclude: Vec<String>,
+    pub exclude_editor: Vec<String>,
+    pub consent_token: Option<String>,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Options {
-            enabled: true,
+            enabled: false,
             exclude: Vec::new(),
+            exclude_editor: Vec::new(),
+            consent_token: None,
         }
     }
 }
 
 impl Options {
-    /// Clamp an untrusted list from the frontend (bounded count and length).
-    pub fn sanitized(enabled: bool, exclude: Vec<String>) -> Self {
-        let mut exclude: Vec<String> = exclude
+    fn bounded_paths(paths: Vec<String>) -> Vec<String> {
+        let mut paths: Vec<String> = paths
             .into_iter()
             .filter(|p| p.len() <= 512)
             .take(64)
             .collect();
-        exclude.sort();
-        exclude.dedup();
-        Options { enabled, exclude }
+        paths.sort();
+        paths.dedup();
+        paths
+    }
+
+    /// Clamp untrusted lists from the frontend (bounded count and length) and
+    /// reject malformed consent tokens. The editor-context list is kept
+    /// separate so the native dialog can explain the exclusion accurately.
+    pub fn sanitized_with_editor(
+        enabled: bool,
+        exclude: Vec<String>,
+        exclude_editor: Vec<String>,
+    ) -> Self {
+        Options {
+            enabled,
+            exclude: Self::bounded_paths(exclude),
+            exclude_editor: Self::bounded_paths(exclude_editor),
+            consent_token: None,
+        }
+    }
+
+    /// Backwards-compatible wrapper for callers with no editor-context list.
+    pub fn sanitized(enabled: bool, exclude: Vec<String>) -> Self {
+        Self::sanitized_with_editor(enabled, exclude, Vec::new())
+    }
+
+    pub fn with_consent_token(mut self, token: Option<String>) -> Self {
+        self.consent_token = token.filter(|t| {
+            !t.is_empty() && t.len() <= 128 && t.chars().all(|c| c.is_ascii_alphanumeric())
+        });
+        self
+    }
+}
+
+/// One server-issued authorization for a specific provider, workspace and exact
+/// set of excerpts. Single use, short lived. Possession of a token is not an
+/// authenticated identity: it only proves this backend minted it from a
+/// confirmation a human answered for this exact content.
+#[derive(Debug, Clone)]
+struct ConsentBinding {
+    provider: String,
+    workspace_identity: String,
+    /// The source task this approval was raised for, or `None` for a new task.
+    /// Binding the task identity is what prevents a new-task confirmation from
+    /// being spent on a continuation (and vice versa).
+    task: Option<String>,
+    digest: u64,
+    expires: Instant,
+}
+
+/// A confirmation that has been raised and is waiting for an answer.
+///
+/// SEC-002 Phase C (F-01): this is the *only* precursor of a token. Only one may
+/// exist at a time, so two renderer calls cannot stack dialogs or race for the
+/// same approval, and `approve`/`deny` consume it. Nothing in this type is
+/// reachable from the renderer: `begin` is called by the confirm command, and
+/// `approve` is called solely by the native dialog path in `confirm.rs`.
+#[derive(Debug, Clone)]
+struct PendingConsent {
+    id: String,
+    provider: String,
+    workspace_identity: String,
+    task: Option<String>,
+    digest: u64,
+    expires: Instant,
+}
+
+#[derive(Debug, Clone)]
+struct PreviewSelection {
+    provider: String,
+    workspace_identity: String,
+    task: Option<String>,
+    continuation: bool,
+    selection: Selection,
+    expires: Instant,
+}
+
+pub(crate) struct ConsumedPreview {
+    pub provider: String,
+    pub task: Option<String>,
+    pub continuation: bool,
+    pub selection: Selection,
+}
+
+const CONSENT_TTL: Duration = Duration::from_secs(300);
+/// A confirmation nobody answers must not block the next one forever.
+const PENDING_TTL: Duration = Duration::from_secs(180);
+const MAX_CONSENT_TOKENS: usize = 64;
+const PREVIEW_TTL: Duration = Duration::from_secs(300);
+const MAX_PREVIEWS: usize = 16;
+
+/// Two OS-random UUIDs, so the value is not derivable from time, pid or a
+/// counter. Scope note: Phase C does not claim F-05 — the excerpt *digest* is
+/// still a 64-bit hasher, and the dialog is the security property here, not the
+/// token's bytes. Phase F replaces the digest with SHA-256/BLAKE3.
+fn new_token() -> String {
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
+}
+
+#[derive(Default)]
+pub struct ConsentStore {
+    inner: Mutex<Store>,
+}
+
+#[derive(Default)]
+struct Store {
+    pending: Option<PendingConsent>,
+    tokens: HashMap<String, ConsentBinding>,
+    previews: HashMap<String, PreviewSelection>,
+}
+
+impl ConsentStore {
+    /// Raise a confirmation for the exact excerpts the caller selected. Returns
+    /// an id, never a token: nothing can be authorized until a human answers.
+    /// `files` is only a sanity check that there is something to confirm.
+    pub(crate) fn begin(
+        &self,
+        provider: &str,
+        workspace: &Path,
+        task: Option<&str>,
+        digest: u64,
+        files: usize,
+    ) -> Result<String, String> {
+        if files == 0 {
+            return Err("there is no project context to confirm".into());
+        }
+        let mut store = self
+            .inner
+            .lock()
+            .map_err(|_| "the consent store is unavailable".to_string())?;
+        let now = Instant::now();
+        store.tokens.retain(|_, binding| binding.expires > now);
+        store.previews.retain(|_, preview| preview.expires > now);
+        if let Some(pending) = store.pending.as_ref() {
+            if pending.expires > now {
+                return Err(
+                    "another project-context confirmation is already open; answer it first".into(),
+                );
+            }
+        }
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        store.pending = Some(PendingConsent {
+            id: id.clone(),
+            provider: provider.to_string(),
+            workspace_identity: crate::workspace::identity_from_canonical(workspace),
+            task: task.map(str::to_string),
+            digest,
+            expires: now + PENDING_TTL,
+        });
+        Ok(id)
+    }
+
+    /// Mint the single-use token for a pending confirmation.
+    ///
+    /// Only the native confirmation path calls this, and only after the human
+    /// answered affirmatively. The removal and the insert happen under one lock,
+    /// so two concurrent approvals cannot both produce a token for one dialog.
+    pub(crate) fn approve(&self, id: &str) -> Option<String> {
+        let mut store = self.inner.lock().ok()?;
+        let now = Instant::now();
+        // C1-9: verify the id BEFORE removing the entry. Taking first meant a
+        // stale dialog could delete a newer pending confirmation whose id did
+        // not match, leaving the newer dialog unable to approve.
+        match store.pending.as_ref() {
+            Some(pending) if pending.id == id => {}
+            _ => return None,
+        }
+        let pending = store.pending.take()?;
+        if pending.expires <= now {
+            return None;
+        }
+        if store.tokens.len() >= MAX_CONSENT_TOKENS {
+            // Dropping outstanding authorizations is safe: the user simply sees
+            // the confirmation again. An unbounded map is not.
+            store.tokens.clear();
+        }
+        let token = new_token();
+        store.tokens.insert(
+            token.clone(),
+            ConsentBinding {
+                provider: pending.provider,
+                workspace_identity: pending.workspace_identity,
+                task: pending.task,
+                digest: pending.digest,
+                expires: now + CONSENT_TTL,
+            },
+        );
+        Some(token)
+    }
+
+    /// Drop a pending confirmation: an explicit no, a dismissal, a dialog that
+    /// could not be shown or one that never answered. Fails closed.
+    pub(crate) fn deny(&self, id: &str) {
+        if let Ok(mut store) = self.inner.lock() {
+            if store.pending.as_ref().is_some_and(|p| p.id == id) {
+                store.pending = None;
+            }
+        }
+    }
+
+    /// Consume a token only when it matches the provider, workspace, task mode
+    /// and exact excerpt digest. The token is removed on every attempt so it
+    /// cannot be replayed or brute-forced.
+    pub fn consume(
+        &self,
+        token: &str,
+        provider: &str,
+        workspace: &Path,
+        task: Option<&str>,
+        digest: u64,
+    ) -> bool {
+        let Ok(mut store) = self.inner.lock() else {
+            return false;
+        };
+        let Some(binding) = store.tokens.remove(token) else {
+            return false;
+        };
+        binding.provider == provider
+            && binding.workspace_identity == crate::workspace::identity_from_canonical(workspace)
+            && binding.task.as_deref() == task
+            && binding.digest == digest
+            && binding.expires > Instant::now()
+    }
+
+    /// Store the exact Rust-selected block shown in the composer and later
+    /// reused by the native dialog. The renderer receives only this random,
+    /// short-lived lookup key; it cannot submit replacement selection data to
+    /// `ui_context_confirm`.
+    pub(crate) fn store_preview(
+        &self,
+        provider: &str,
+        workspace_identity: &str,
+        task: Option<&str>,
+        continuation: bool,
+        selection: &Selection,
+    ) -> Result<String, String> {
+        if selection.files.is_empty() || selection.block.is_empty() {
+            return Err("there is no project context to preview".into());
+        }
+        let mut store = self.inner.lock().map_err(|_| "the context preview store is unavailable".to_string())?;
+        let now = Instant::now();
+        store.previews.retain(|_, preview| preview.expires > now);
+        if store.previews.len() >= MAX_PREVIEWS {
+            if let Some(oldest) = store.previews.iter().min_by_key(|(_, preview)| preview.expires).map(|(id, _)| id.clone()) {
+                store.previews.remove(&oldest);
+            }
+        }
+        let id = new_token();
+        store.previews.insert(id.clone(), PreviewSelection {
+            provider: provider.to_string(),
+            workspace_identity: workspace_identity.to_string(),
+            task: task.map(str::to_string),
+            continuation,
+            selection: selection.clone(),
+            expires: now + PREVIEW_TTL,
+        });
+        Ok(id)
+    }
+
+    /// Consume a preview once. A workspace switch, expired key, or repeated
+    /// confirmation fails closed.
+    pub(crate) fn consume_preview(
+        &self,
+        id: &str,
+        workspace_identity: &str,
+    ) -> Option<ConsumedPreview> {
+        let mut store = self.inner.lock().ok()?;
+        let preview = store.previews.remove(id)?;
+        if preview.expires <= Instant::now() || preview.workspace_identity != workspace_identity {
+            return None;
+        }
+        Some(ConsumedPreview {
+            provider: preview.provider,
+            task: preview.task,
+            continuation: preview.continuation,
+            selection: preview.selection,
+        })
+    }
+
+    /// Test-only: let the current pending confirmation look expired without
+    /// sleeping for the real 180-second window.
+    #[cfg(test)]
+    fn expire_pending_for_test(&self) {
+        if let Ok(mut store) = self.inner.lock() {
+            if let Some(pending) = store.pending.as_mut() {
+                pending.expires = Instant::now();
+            }
+        }
     }
 }
 
@@ -152,18 +488,21 @@ pub fn select_for(
     kind: Kind,
     options: &Options,
 ) -> Selection {
-    if !options.enabled || !settings.context.enabled {
+    // The caller owns policy: the composer's per-task switch is authoritative
+    // here, and the persisted default is enforced before the agent runs.
+    if !options.enabled {
         return Selection {
             budget_bytes: budget_bytes(settings, kind),
             ..Default::default()
         };
     }
-    select(
+    select_with_editor(
         ws,
         query,
         budget_bytes(settings, kind),
         max_files(settings),
         &options.exclude,
+        &options.exclude_editor,
     )
 }
 
@@ -178,6 +517,22 @@ pub fn select(
     max_files: usize,
     exclude: &[String],
 ) -> Selection {
+    select_with_editor(ws, query, budget, max_files, exclude, &[])
+}
+
+/// Select workspace excerpts, keeping the two exclusion reasons separate.
+/// `exclude` is the user's Project-context veto list; `exclude_editor` is the
+/// set of paths already sent through editor context. Neither list can add a
+/// path; both only remove candidates. The counts are kept separate so the
+/// native dialog never calls an editor-context exclusion a user removal.
+pub fn select_with_editor(
+    ws: &Workspace,
+    query: &str,
+    budget: usize,
+    max_files: usize,
+    exclude: &[String],
+    exclude_editor: &[String],
+) -> Selection {
     let mut sel = Selection {
         budget_bytes: budget,
         ..Default::default()
@@ -187,27 +542,34 @@ pub fn select(
         return sel;
     }
     let exclusions = normalize_exclusions(exclude);
+    let editor_exclusions = normalize_exclusions(exclude_editor);
 
     // ---- bounded scan: paths and sizes only -------------------------------
     let mut candidates: Vec<(String, std::path::PathBuf)> = Vec::new();
     let mut anticipated: usize = 0;
+    // Hidden files are walked so the sensitive-file policy, not the walker's
+    // convenience filter, decides what is eligible. `.git` itself is filtered
+    // by `is_generated` below.
     let walker = ignore::WalkBuilder::new(ws.root())
-        .hidden(true)
+        .hidden(false)
         .git_ignore(true)
         .require_git(false)
         .build();
-    for entry in walker.flatten() {
+    for result in walker {
         if candidates.len() >= MAX_CANDIDATES || anticipated >= MAX_SCAN_BYTES {
             sel.scan_capped = true;
             break;
         }
+        let Some(entry) = record_walk_result(result, &mut sel) else { continue; };
         let path = entry.path();
         if path == ws.root() {
             continue;
         }
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
+        let Some(file_type) = entry.file_type() else {
+            sel.traversal_errors += 1;
             continue;
-        }
+        };
+        if !file_type.is_file() { continue; }
         let rel = ws.display(path);
         if is_generated(&rel) {
             continue;
@@ -220,17 +582,40 @@ pub fn select(
             sel.skipped.binary += 1;
             continue;
         }
-        if is_excluded(&rel, &exclusions) {
-            sel.excluded_by_user += 1;
+        if policy::is_sensitive_rel(&rel) {
+            sel.skipped.sensitive += 1;
             continue;
         }
-        let size = entry.metadata().map(|m| m.len()).unwrap_or(0) as usize;
+        let user_excluded = is_excluded(&rel, &exclusions);
+        let editor_excluded = is_excluded(&rel, &editor_exclusions);
+        if user_excluded || editor_excluded {
+            if user_excluded {
+                sel.excluded_by_user += 1;
+            }
+            if editor_excluded {
+                sel.excluded_editor += 1;
+            }
+            continue;
+        }
+        let size = match entry.metadata() {
+            Ok(metadata) => metadata.len() as usize,
+            Err(_) => {
+                sel.skipped.unreadable += 1;
+                continue;
+            }
+        };
         if size > MAX_FILE_BYTES {
             sel.skipped.oversized += 1;
             continue;
         }
         anticipated = anticipated.saturating_add(size);
         candidates.push((rel, path.to_path_buf()));
+    }
+    if mark_incomplete_selection(&mut sel) {
+        // Do not send a partial selection when a directory could not be
+        // inspected: hidden matching files could make the preview misleading.
+        sel.truncated = true;
+        return sel;
     }
     candidates.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -264,7 +649,20 @@ pub fn select(
             continue;
         }
         scanned = scanned.saturating_add(bytes.len());
-        docs.push(Doc::new(rel, String::from_utf8_lossy(&bytes).into_owned()));
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        // Filename matching is not enough: an ordinary `.rs` or `.md` file can
+        // contain a private key or a token. Classification never logs content.
+        if policy::content_looks_secret(&text) {
+            sel.skipped.sensitive += 1;
+            continue;
+        }
+        docs.push(Doc::new(rel, text));
+    }
+    if mark_incomplete_selection(&mut sel) {
+        // A file that became unreadable between metadata and open makes the
+        // reviewed set incomplete. Fail closed rather than send only a subset.
+        sel.truncated = true;
+        return sel;
     }
     if docs.is_empty() {
         return sel;
@@ -390,6 +788,25 @@ pub fn select(
     sel
 }
 
+fn record_walk_result<T, E>(result: Result<T, E>, selection: &mut Selection) -> Option<T> {
+    match result {
+        Ok(entry) => Some(entry),
+        Err(_) => {
+            selection.traversal_errors += 1;
+            None
+        }
+    }
+}
+
+fn mark_incomplete_selection(selection: &mut Selection) -> bool {
+    if selection.traversal_errors > 0 || selection.skipped.unreadable > 0 {
+        selection.truncated = true;
+        true
+    } else {
+        false
+    }
+}
+
 fn render_block(rendered: &[(String, Excerpt)], budget: usize, sel: &Selection) -> String {
     if rendered.is_empty() {
         return String::new();
@@ -426,10 +843,10 @@ workspace-relative.\n",
         block.push_str("[SCAN LIMIT — only part of the workspace was scanned for this prompt.]\n");
     }
     let s = &sel.skipped;
-    if s.binary + s.oversized + s.unreadable + s.outside > 0 {
+    if s.binary + s.oversized + s.unreadable + s.outside + s.sensitive > 0 {
         block.push_str(&format!(
-            "[SKIPPED — binary {}, oversized {}, unreadable {}, outside workspace {}]\n",
-            s.binary, s.oversized, s.unreadable, s.outside
+            "[SKIPPED — binary {}, oversized {}, unreadable {}, outside workspace {}, sensitive {}]\n",
+            s.binary, s.oversized, s.unreadable, s.outside, s.sensitive
         ));
     }
     block.push_str("[END PROJECT CONTEXT]\n");
@@ -799,6 +1216,54 @@ mod tests {
     }
 
     #[test]
+    fn directory_traversal_errors_are_counted_and_fail_closed() {
+        let mut selection = Selection::default();
+        let error: Result<usize, std::io::Error> = Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "unreadable directory",
+        ));
+        assert!(record_walk_result(error, &mut selection).is_none());
+        assert_eq!(selection.traversal_errors, 1);
+        assert!(mark_incomplete_selection(&mut selection));
+        assert!(selection.files.is_empty());
+        assert!(selection.block.is_empty());
+        assert!(selection.truncated);
+    }
+
+    #[test]
+    fn unreadable_candidate_files_fail_closed_separately_from_scan_caps() {
+        let mut selection = Selection::default();
+        selection.skipped.unreadable = 1;
+        assert!(mark_incomplete_selection(&mut selection));
+        assert_eq!(selection.traversal_errors, 0);
+        assert!(!selection.scan_capped);
+        assert!(selection.files.is_empty());
+    }
+
+    #[test]
+    fn composer_preview_snapshot_is_exact_single_use_and_workspace_bound() {
+        let dir = tmp("preview-snapshot");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let selection = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+        let id = store.store_preview("web:chatgpt", &ws.identity(), None, false, &selection).unwrap();
+        let reviewed = store.consume_preview(&id, &ws.identity()).unwrap();
+        assert_eq!(reviewed.selection.block, selection.block);
+        assert_eq!(reviewed.selection.digest(), selection.digest());
+        assert_eq!(reviewed.provider, "web:chatgpt");
+        assert!(store.consume_preview(&id, &ws.identity()).is_none(), "preview IDs are single-use");
+
+        let other_dir = tmp("preview-snapshot-other");
+        let other = Workspace::open(&other_dir).unwrap();
+        let wrong_workspace_id = store.store_preview("web:chatgpt", &ws.identity(), None, false, &selection).unwrap();
+        assert!(store.consume_preview(&wrong_workspace_id, &other.identity()).is_none());
+        assert!(store.consume_preview(&wrong_workspace_id, &ws.identity()).is_none(), "a workspace mismatch consumes and invalidates the snapshot");
+        fs::remove_dir_all(&dir).ok();
+        fs::remove_dir_all(&other_dir).ok();
+    }
+
+    #[test]
     fn ranks_the_file_that_mentions_the_query_first() {
         let dir = tmp("rank");
         write(
@@ -1020,5 +1485,372 @@ mod tests {
         );
         fs::remove_dir_all(&dir).ok();
         fs::remove_file(&outside).ok();
+    }
+
+    #[test]
+    fn automatic_context_defaults_to_off() {
+        assert!(!Options::default().enabled);
+        assert!(!Settings::default().context.enabled);
+        let dir = tmp("default-off");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select_for(
+            &ws,
+            "token handler",
+            &Settings::default(),
+            Kind::Web,
+            &Options::default(),
+        );
+        assert!(sel.files.is_empty());
+        assert!(sel.block.is_empty());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sensitive_files_are_never_selected_or_rendered() {
+        let dir = tmp("sensitive");
+        write(&dir, "src/auth.rs", "token password handler\n");
+        write(&dir, ".env", "OPENAI_API_KEY=sk-secret-token-value\n");
+        write(&dir, ".env.production", "TOKEN=very-secret-token\n");
+        write(&dir, "secrets.json", "{\"token\":\"secret\"}\n");
+        write(&dir, "credentials.json", "{\"token\":\"secret\"}\n");
+        write(&dir, ".npmrc", "//registry/:_authToken=secret-token\n");
+        write(&dir, ".ssh/id_rsa", "token password secret\n");
+        write(&dir, ".aws/credentials", "aws_secret_access_key = secret\n");
+        write(&dir, "config/service-account.json", "{\"token\":\"secret\"}\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token password secret", 64 * 1024, 12, &[]);
+        assert_eq!(
+            sel.files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>(),
+            vec!["src/auth.rs"]
+        );
+        assert!(sel.skipped.sensitive >= 8, "{:?}", sel.skipped);
+        for secret_path in [
+            ".env",
+            "secrets.json",
+            "credentials.json",
+            ".npmrc",
+            "id_rsa",
+            "service-account.json",
+        ] {
+            assert!(!sel.block.contains(secret_path), "{secret_path} leaked");
+        }
+        assert!(!sel.block.contains("sk-secret-token-value"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn secret_content_under_an_ordinary_name_is_not_selected() {
+        let dir = tmp("sensitive-content");
+        write(&dir, "src/auth.rs", "token handler\n");
+        write(
+            &dir,
+            "src/config.rs",
+            "const KEY: &str = \"AKIAIOSFODNN7EXAMPLE\";\n",
+        );
+        write(&dir, "notes.md", "-----BEGIN PRIVATE KEY-----\nabc\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "key handler", 64 * 1024, 8, &[]);
+        assert_eq!(sel.files.len(), 1);
+        assert_eq!(sel.files[0].path, "src/auth.rs");
+        assert_eq!(sel.skipped.sensitive, 2);
+        assert!(!sel.block.contains("AKIAIOSFODNN7EXAMPLE"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Drive the real path: raise a confirmation, then approve it. There is no
+    /// `issue` any more — Phase C removed the only way to mint a token without
+    /// a pending confirmation.
+    fn confirm(store: &ConsentStore, provider: &str, ws: &Workspace, digest: u64) -> String {
+        confirm_task(store, provider, ws, None, digest)
+    }
+
+    fn confirm_task(
+        store: &ConsentStore,
+        provider: &str,
+        ws: &Workspace,
+        task: Option<&str>,
+        digest: u64,
+    ) -> String {
+        let id = store
+            .begin(provider, ws.root(), task, digest, 1)
+            .expect("a confirmation can be raised");
+        store.approve(&id).expect("an approved confirmation mints a token")
+    }
+
+    #[test]
+    fn consent_tokens_bind_provider_workspace_and_exact_content_once() {
+        let dir = tmp("consent");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        assert!(!sel.files.is_empty());
+        let store = ConsentStore::default();
+        let token = confirm(&store, "web:chatgpt", &ws, sel.digest());
+        assert!(store.consume(&token, "web:chatgpt", ws.root(), None, sel.digest()));
+        assert!(
+            !store.consume(&token, "web:chatgpt", ws.root(), None, sel.digest()),
+            "tokens are single use"
+        );
+
+        let token = confirm(&store, "web:chatgpt", &ws, sel.digest());
+        assert!(!store.consume(&token, "web:claude", ws.root(), None, sel.digest()));
+        let token = confirm(&store, "web:chatgpt", &ws, sel.digest());
+        assert!(!store.consume(&token, "web:chatgpt", ws.root(), None, sel.digest() ^ 1));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn no_token_exists_before_a_human_answers() {
+        let dir = tmp("pending");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+        let id = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        // Raising the confirmation grants nothing: any token the caller could
+        // guess is unknown, and the pending id is not a token.
+        assert!(!store.consume(&id, "web:chatgpt", ws.root(), None, sel.digest()));
+        assert!(!store.consume("0000", "web:chatgpt", ws.root(), None, sel.digest()));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn one_approval_yields_one_token_and_cannot_be_replayed() {
+        let dir = tmp("replay");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+        let id = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        let first = store.approve(&id).expect("first approval succeeds");
+        assert!(
+            store.approve(&id).is_none(),
+            "a consumed confirmation cannot mint a second token"
+        );
+        assert!(store.consume(&first, "web:chatgpt", ws.root(), None, sel.digest()));
+        assert!(
+            !store.consume(&first, "web:chatgpt", ws.root(), None, sel.digest()),
+            "the minted token is single use"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_denied_or_unknown_confirmation_mints_nothing() {
+        let dir = tmp("denied");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+        let id = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        store.deny(&id);
+        assert!(store.approve(&id).is_none(), "a denied request is gone");
+        assert!(store
+            .approve("not-a-request-id")
+            .is_none(),
+            "approving an unknown id mints nothing");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_second_confirmation_is_refused_while_one_is_open() {
+        let dir = tmp("concurrent");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+        let first = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        let second = store.begin("web:chatgpt", ws.root(), None, sel.digest(), 1);
+        assert!(second.is_err(), "only one dialog may be pending");
+        // The original request is untouched by the refusal and still works.
+        assert!(store.approve(&first).is_some());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn approval_binds_task_identity_and_mode() {
+        let dir = tmp("task-binding");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+
+        let token = confirm_task(&store, "web:chatgpt", &ws, Some("task-a"), sel.digest());
+        assert!(
+            !store.consume(&token, "web:chatgpt", ws.root(), Some("task-b"), sel.digest()),
+            "a token confirmed for task A cannot continue task B"
+        );
+
+        let token = confirm_task(&store, "web:chatgpt", &ws, Some("task-a"), sel.digest());
+        assert!(
+            !store.consume(&token, "web:chatgpt", ws.root(), None, sel.digest()),
+            "a continuation approval cannot start a new task"
+        );
+
+        let token = confirm_task(&store, "web:chatgpt", &ws, None, sel.digest());
+        assert!(
+            !store.consume(&token, "web:chatgpt", ws.root(), Some("task-a"), sel.digest()),
+            "a new-task approval cannot be spent on a continuation"
+        );
+
+        let token = confirm_task(&store, "web:chatgpt", &ws, Some("task-a"), sel.digest());
+        assert!(
+            store.consume(&token, "web:chatgpt", ws.root(), Some("task-a"), sel.digest()),
+            "the same task mode consumes the approval"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_stale_dialog_cannot_destroy_a_newer_pending_confirmation() {
+        let dir = tmp("stale-pending");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = ConsentStore::default();
+        let stale = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        store.expire_pending_for_test();
+        let fresh = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .expect("an expired pending entry is replaced");
+
+        assert!(
+            store.approve(&stale).is_none(),
+            "the stale dialog must not mint a token"
+        );
+        assert!(
+            store.approve(&fresh).is_some(),
+            "the newer pending confirmation must survive the stale answer"
+        );
+
+        let stale = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        store.expire_pending_for_test();
+        let fresh = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        store.deny(&stale);
+        assert!(
+            store.approve(&fresh).is_some(),
+            "a stale denial must not remove the newer pending confirmation"
+        );
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn concurrent_approvals_of_one_confirmation_mint_at_most_one_token() {
+        let dir = tmp("concurrent-approve");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = std::sync::Arc::new(ConsentStore::default());
+        let id = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        let one = {
+            let store = store.clone();
+            let id = id.clone();
+            std::thread::spawn(move || store.approve(&id))
+        };
+        let two = {
+            let store = store.clone();
+            let id = id.clone();
+            std::thread::spawn(move || store.approve(&id))
+        };
+        let tokens: Vec<String> = [one.join().unwrap(), two.join().unwrap()]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(tokens.len(), 1, "one pending confirmation mints one token");
+        assert!(store.consume(
+            &tokens[0],
+            "web:chatgpt",
+            ws.root(),
+            None,
+            sel.digest()
+        ));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn concurrent_approvals_for_different_ids_cannot_both_succeed() {
+        let dir = tmp("concurrent-different");
+        write(&dir, "src/auth.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select(&ws, "token handler", 4096, 4, &[]);
+        let store = std::sync::Arc::new(ConsentStore::default());
+        let id = store
+            .begin("web:chatgpt", ws.root(), None, sel.digest(), 1)
+            .unwrap();
+        let other = "not-the-pending-id".to_string();
+        let one = {
+            let store = store.clone();
+            let id = id.clone();
+            std::thread::spawn(move || store.approve(&id))
+        };
+        let two = {
+            let store = store.clone();
+            std::thread::spawn(move || store.approve(&other))
+        };
+        let tokens: Vec<String> = [one.join().unwrap(), two.join().unwrap()]
+            .into_iter()
+            .flatten()
+            .collect();
+        assert_eq!(tokens.len(), 1, "only the one pending id can be approved");
+        assert!(store.consume(&tokens[0], "web:chatgpt", ws.root(), None, sel.digest()));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn editor_exclusions_are_not_reported_as_user_removals() {
+        let dir = tmp("exclude-editor");
+        write(&dir, "src/keep.rs", "token handler\n");
+        write(&dir, "src/drop.rs", "token handler\n");
+        write(&dir, "src/editor.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let sel = select_with_editor(
+            &ws,
+            "token handler",
+            4096,
+            8,
+            &["src/drop.rs".into()],
+            &["src/editor.rs".into()],
+        );
+        assert_eq!(sel.excluded_by_user, 1);
+        assert_eq!(sel.excluded_editor, 1);
+        assert_eq!(sel.files.len(), 1);
+        assert_eq!(sel.files[0].path, "src/keep.rs");
+        assert!(!sel.block.contains("src/drop.rs"));
+        assert!(!sel.block.contains("src/editor.rs"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn selection_digest_changes_when_excerpts_change() {
+        let dir = tmp("digest");
+        write(&dir, "src/a.rs", "token handler\n");
+        let ws = Workspace::open(&dir).unwrap();
+        let first = select(&ws, "token handler", 4096, 4, &[]);
+        let second = select(&ws, "token handler", 4096, 4, &[]);
+        assert_eq!(first.digest(), second.digest());
+        write(&dir, "src/a.rs", "token handler changed\n");
+        let third = select(&ws, "token handler", 4096, 4, &[]);
+        assert_ne!(first.digest(), third.digest());
+        fs::remove_dir_all(&dir).ok();
     }
 }

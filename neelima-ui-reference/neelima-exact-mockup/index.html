@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-style="material_you" data-theme="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neelima — UI Theme Mockup</title><link rel="stylesheet" href="css/neelima.css">
+</head>
+<body>
+<div class="desktop-window">
+  <aside class="sidebar">
+    <div class="rail-column">
+      <nav class="rail-nav" aria-label="Main navigation">
+        <button class="rail-button rail-logo active" data-view="home"><span class="rail-logo-mark">N</span><span class="rail-label">Home</span></button>
+        <button class="rail-button" data-view="project"><span class="glyph">▰</span><span class="rail-label">Project</span></button>
+        <button class="rail-button" data-view="browser"><span class="glyph">◎</span><span class="rail-label">Browser</span></button>
+        <button class="rail-button" data-view="search"><span class="glyph">⌕</span><span class="rail-label">Search</span></button>
+        <button class="rail-button" data-view="tools"><span class="glyph">▦</span><span class="rail-label">Tools</span></button>
+        <button class="rail-button" data-view="tasks"><span class="glyph">◷</span><span class="rail-label">Tasks</span></button>
+      </nav>
+      <footer class="rail-footer"><button class="rail-button rail-settings" id="openSettings"><span class="glyph">⚙</span><span class="rail-label">Settings</span></button></footer>
+    </div>
+  </aside>
+  <main class="main-panel">
+    <header class="titlebar">
+      <div class="topbar-left"><span class="titlebar-brand"><span class="titlebar-mark">N</span><b>Neelima</b></span></div>
+      <div class="topbar-context">New task</div>
+      <div class="topbar-right"><button class="window-button" title="Terminal">⌘</button><i class="topbar-separator"></i><button class="window-button">—</button><button class="window-button">□</button><button class="window-button window-close">×</button></div>
+    </header>
+    <section class="content" id="content">
+      <section class="welcome">
+        <div class="welcome-hero"><div class="welcome-mark">N</div><h1>How can I help you today?</h1><p class="welcome-subtitle">Start a task, explore your workspace, or ask Neelima anything.</p>
+          <div class="quick-actions"><button class="quick-action" data-prompt="Help me plan a task">＋ <span>New task</span></button><button class="quick-action" data-prompt="Explore my project files">▤ <span>Explore files</span></button><button class="quick-action" data-prompt="Review my recent tasks">◷ <span>Recent tasks</span></button></div>
+        </div>
+      </section>
+      <section class="chat-area"><div class="chat-empty-note">Your conversation will appear here.</div></section>
+      <div class="composer-wrap"><div class="composer-box"><textarea id="prompt" rows="1" placeholder="Ask Neelima anything…"></textarea><div class="composer-toolbar"><div class="composer-left"><button class="composer-tool">＋ <span>Attach</span></button><button class="composer-tool">▣ <span>Context</span></button><span class="composer-mode">Coding</span></div><button class="send-button" id="send">↑</button></div></div><div class="composer-hint">Neelima can make mistakes. Review important changes before applying them.</div></div>
+    </section>
+    <footer class="status-bar"><div class="status-left"><span class="status-dot"></span><span>Ready</span><span class="status-divider"></span><span>Local workspace</span></div><div class="status-right"><span>Connected</span><span class="status-dot"></span></div></footer>
+  </main>
+</div>
+<div class="settings-backdrop" id="settingsBackdrop" hidden>
+  <section class="settings-modal" role="dialog" aria-modal="true" aria-label="Settings">
+    <aside class="settings-sidebar"><div class="settings-heading">Settings</div><nav class="settings-nav"><button class="settings-nav-item active">◐ <span>Appearance</span></button><button class="settings-nav-item">◈ <span>Providers</span></button><button class="settings-nav-item">⌘ <span>Tools</span></button><button class="settings-nav-item">▤ <span>Workspace</span></button><button class="settings-nav-item">♧ <span>Skills</span></button><button class="settings-nav-item">ⓘ <span>About</span></button></nav><div class="settings-local-note">● Settings are stored locally</div></aside>
+    <div class="settings-main"><div class="settings-topline"><span>Preferences <b>/</b> Appearance</span><button class="close-settings" id="closeSettings">×</button></div><div class="settings-panel"><div class="eyebrow">INTERFACE</div><h2>Appearance</h2><p class="settings-intro">Choose the look and feel of Neelima.</p>
+      <div class="appearance-tabs"><button class="appearance-tab">Mode</button><button class="appearance-tab active">Themes</button></div>
+      <div class="settings-copy"><h3>Visual theme</h3><p>Choose a design language independently of Light, Dark, Pure dark, System, or Custom mode.</p></div>
+      <div class="theme-style-grid">
+        <article class="theme-style-card selected" data-theme-card="material_you"><div class="theme-card-preview preview-my"><div class="mini-rail"><i></i><i></i><i></i></div><div class="mini-window"><div class="mini-top"></div><div class="mini-assistant"></div><div class="mini-user"></div><div class="mini-composer"></div></div></div><div class="theme-card-copy"><div><h3>Material You + Soft Aero</h3><p>Tonal surfaces, expressive shapes and soft elevation.</p></div><span class="active-label">Active</span></div><div class="theme-card-actions"><button class="preview-theme" data-preview="material_you">Preview</button><button class="use-theme selected-use" data-use="material_you">Selected</button></div></article>
+        <article class="theme-style-card" data-theme-card="material_ui"><div class="theme-card-preview preview-mui"><div class="mini-rail"><i></i><i></i><i></i></div><div class="mini-window"><div class="mini-top"></div><div class="mini-assistant"></div><div class="mini-user"></div><div class="mini-composer"></div></div></div><div class="theme-card-copy"><div><h3>Material UI</h3><p>Structured components, crisp surfaces and clear hierarchy.</p></div></div><div class="theme-card-actions"><button class="preview-theme" data-preview="material_ui">Preview</button><button class="use-theme" data-use="material_ui">Use this theme</button></div></article>
+        <article class="theme-style-card" data-theme-card="liquid_glass"><div class="theme-card-preview preview-liquid"><div class="liquid-orb orb-a"></div><div class="liquid-orb orb-b"></div><div class="mini-rail"><i></i><i></i><i></i></div><div class="mini-window"><div class="mini-top"></div><div class="mini-assistant"></div><div class="mini-user"></div><div class="mini-composer"></div></div></div><div class="theme-card-copy"><div><h3>Liquid Glass</h3><p>Layered translucent materials, luminous edges and depth.</p></div></div><div class="theme-card-actions"><button class="preview-theme" data-preview="liquid_glass">Preview</button><button class="use-theme" data-use="liquid_glass">Use this theme</button></div></article>
+      </div><p class="theme-note">Preview changes the temporary appearance. “Use this theme” changes the unsaved selection; Save settings persists it.</p>
+      <div class="settings-footer"><span>Unsaved changes</span><div><button class="cancel-settings" id="cancelSettings">Cancel</button><button class="save-settings" id="saveSettings">Save settings</button></div></div>
+    </div></div>
+  </section>
+</div>
+<script src="js/neelima.js"></script>
+</body></html>

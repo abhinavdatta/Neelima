@@ -13,15 +13,38 @@ export interface ContextFile {
 
 export interface ContextPreview {
   enabled: boolean;
+  external?: boolean;
+  /** A native confirmation would be needed before this could be sent. */
+  confirmation_required?: boolean;
+  /** Opaque Rust-owned selection snapshot, consumed by native confirmation. */
+  preview_id?: string | null;
+  /** Always null since SEC-002 Phase C: only `ui_context_confirm` mints one. */
+  consent_token?: string | null;
   budget_bytes: number;
   bytes: number;
   considered: number;
   truncated: boolean;
   scan_capped: boolean;
+  traversal_errors?: number;
   omitted: number;
   excluded_by_user: number;
-  skipped: { binary: number; oversized: number; unreadable: number; outside: number };
+  /** Paths left out of the project-context excerpts because editor context
+   * already carries them; not the same as the user's Project-context vetoes. */
+  excluded_editor?: number;
+  skipped: { binary: number; oversized: number; unreadable: number; outside: number; sensitive?: number };
   files: ContextFile[];
+}
+
+export function contextPreviewRequestKey(input: {
+  prompt: string;
+  provider: string;
+  workspace: string;
+  exclude: string[];
+  excludeEditor: string[];
+  taskId: string | null;
+  enabled: boolean;
+}): string {
+  return JSON.stringify(input);
 }
 
 export function formatBytes(bytes: number): string {
@@ -81,14 +104,17 @@ export function contextCaveat(preview: ContextPreview | null): string {
   const notes: string[] = [];
   if (preview.omitted > 0) notes.push(`${preview.omitted} matching file(s) omitted for budget`);
   if (preview.scan_capped) notes.push("workspace scan limit reached");
+  if ((preview.traversal_errors ?? 0) > 0) notes.push(`${preview.traversal_errors} directory traversal error(s); context unavailable`);
   const s = preview.skipped;
   const skipped = [
     s.binary ? `${s.binary} binary` : "",
     s.oversized ? `${s.oversized} oversized` : "",
     s.unreadable ? `${s.unreadable} unreadable` : "",
     s.outside ? `${s.outside} outside workspace` : "",
+    s.sensitive ? `${s.sensitive} sensitive` : "",
   ].filter(Boolean);
   if (skipped.length) notes.push(`skipped ${skipped.join(", ")}`);
   if (preview.excluded_by_user > 0) notes.push(`${preview.excluded_by_user} excluded by you`);
+  if ((preview.excluded_editor ?? 0) > 0) notes.push(`${preview.excluded_editor} excluded via editor context`);
   return notes.join(" · ");
 }

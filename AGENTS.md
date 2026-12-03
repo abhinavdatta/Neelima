@@ -1,0 +1,21 @@
+# Repository rules
+
+## Commit identity and attribution
+
+- Every commit is authored and committed by
+  `Abhinav Datta <abhi07janamaddi@gmail.com>`.
+- Do not add assistant, tool or vendor attribution to a commit: no
+  "generated with …" line, no `Co-Authored-By` trailer for an agent, bot or
+  service, and no other name, handle, link or email address in the message.
+- Do not name any other person, bot, service account or tool as author,
+  committer, reviewer or co-author. Configure this repository with
+  `user.name = Abhinav Datta` and `user.email = abhi07janamaddi@gmail.com`.
+- History was rewritten on 2026-11-23 to strip such attribution from the two
+  local checkpoint commits. Keep new commits clean and never reintroduce it.
+
+## Audit, review and report documents
+
+- Audit reports, security and privacy reviews, decision records and change logs
+  attribute work only to the repository owner.
+- Do not credit findings, reviews or generated text to an AI tool, vendor or any
+  other identity, and do not add tool names, handles or addresses to them.

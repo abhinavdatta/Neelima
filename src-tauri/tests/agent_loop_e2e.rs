@@ -317,9 +317,11 @@ fn harness_full(
             conversation_id: task_id,
             prompt,
             skill_context,
-            // Context stays enabled: with no lexical match the block is empty, so
-            // these tests also prove the prompt is unchanged from Step 2.
-            context: neelima_lib::context::Options::default(),
+            // SEC-002: automatic context is opt-in, so this test explicitly
+            // enables it; with no lexical match the block is empty, which also
+            // proves the prompt is unchanged from Step 2.
+            context: neelima_lib::context::Options::sanitized(true, Vec::new()),
+            context_selection: None,
             provider,
             ws,
             settings: Settings {

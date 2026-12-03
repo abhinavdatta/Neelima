@@ -58,6 +58,8 @@ const entry = `
 import { options } from "preact";
 options.debounceRendering = (fn) => fn();
 export { Sidebar } from "./src/components/Sidebar.tsx";
+export { GlobalContextMenu } from "./src/components/GlobalContextMenu.tsx";
+export { ContextMenu } from "./src/components/ContextMenu.tsx";
 export { TitleBar } from "./src/components/TitleBar.tsx";
 export { getState, setState } from "./src/store.ts";
 export { h, render } from "preact";
@@ -134,7 +136,8 @@ function mountShell(bundle) {
   const root = globalThis.document.createElement("div");
   globalThis.document.body.appendChild(root);
   mountedRoots.push(root);
-  bundle.render(bundle.h("div", null, bundle.h(bundle.TitleBar), bundle.h(bundle.Sidebar)), root);
+  bundle.render(bundle.h(bundle.GlobalContextMenu, null,
+    bundle.h("div", null, bundle.h(bundle.TitleBar), bundle.h(bundle.Sidebar))), root);
   return root;
 }
 
@@ -186,11 +189,157 @@ test("the rail shows labels and marks the current view", async () => {
       ["Home", "Project", "Browser", "Search", "Tools", "Tasks", "Settings"],
     );
 
+    const primaryNavigation = qa(".rail-nav")[0];
+    const railFooter = qa(".rail-footer")[0];
+    assert.ok(primaryNavigation && railFooter, "primary navigation and footer are separate rail regions");
+    assert.equal(primaryNavigation.parentElement, railFooter.parentElement, "navigation and footer are sibling regions");
+    assert.equal(railFooter.querySelector('[aria-label="Open Settings"]') != null, true, "Settings stays in the footer region");
+
+    assert.equal(byLabel("Neelima home").getAttribute("aria-current"), "page", "Home is current on the chat view");
+
     bundle.setState({ view: "search" });
     await until("Search is current", () => assert.equal(byLabel("Search").getAttribute("aria-current"), "page"));
+    assert.equal(byLabel("Neelima home").getAttribute("aria-current"), null);
 
     bundle.setState({ view: "chat" });
     await until("Search is no longer current", () => assert.equal(byLabel("Search").getAttribute("aria-current"), null));
+    assert.equal(byLabel("Neelima home").getAttribute("aria-current"), "page", "Home returns to current on chat");
+
+    bundle.setState({ view: "chat", openTask: { id: "t1", title: "History" } });
+    await until("Home is not current while previewing a task", () => assert.equal(byLabel("Neelima home").getAttribute("aria-current"), null));
+  });
+});
+
+test("app-wide right click offers navigation, preserves edit menus, and opens Resource Monitor", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    setWidth(1280);
+    resetState(bundle);
+    const task = { id: "t1", title: "Keep this task", started_ms: 1, workspace: "ws", provider: "test", status: "running" };
+    bundle.setState({ tasks: [task], openTask: task, entries: [{ type: "user", content: "preserve me" }] });
+    mountShell(bundle);
+    await sleep(30);
+    byLabel("Neelima home").focus();
+
+    const rail = q(".rail-column");
+    const rightClick = new globalThis.window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
+    });
+    assert.equal(rail.dispatchEvent(rightClick), false, "app shell prevents the native menu on non-editable surfaces");
+    await until("global context menu opens", () => assert.ok(q('[role="menu"][aria-label="Neelima actions"]')));
+    assert.deepEqual(qa('.app-context-menu [role="menuitem"]').map((item) => item.textContent), ["Home", "Project…", "Project files", "Resource Monitor", "Console Logs", "Browser", "Search", "Tools & marketplace", "Settings"]);
+    await until("first navigation item owns focus", () => assert.equal(globalThis.document.activeElement, qa('.app-context-menu [role="menuitem"]')[0]));
+
+    globalThis.document.activeElement.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    await until("keyboard navigation advances", () => assert.equal(globalThis.document.activeElement, qa('.app-context-menu [role="menuitem"]')[1]));
+    globalThis.document.activeElement.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until("Escape dismisses navigation menu", () => assert.equal(q('[role="menu"][aria-label="Neelima actions"]'), null));
+    await until("Escape restores focus to the prior rail control", () => assert.equal(globalThis.document.activeElement, byLabel("Neelima home")));
+
+    const titlebar = q(".titlebar");
+    const titlebarMenu = new globalThis.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 340, clientY: 84 });
+    assert.equal(titlebar.dispatchEvent(titlebarMenu), false, "the same action menu is available outside the navigation rail");
+    await until("right click on the titlebar opens the global menu", () => assert.ok(q(".app-context-menu")));
+    assert.equal(qa(".app-context-menu").length, 1, "one shared menu is mounted at a time");
+    globalThis.document.body.dispatchEvent(new globalThis.window.MouseEvent("pointerdown", { bubbles: true }));
+    await until("outside press dismisses titlebar menu", () => assert.equal(q(".app-context-menu"), null));
+
+    rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
+    }));
+    await until("menu reopens", () => assert.ok(q(".app-context-menu")));
+    globalThis.document.body.dispatchEvent(new globalThis.window.MouseEvent("pointerdown", { bubbles: true }));
+    await until("outside press dismisses navigation menu", () => assert.equal(q(".app-context-menu"), null));
+
+    byLabel("Neelima home").dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
+    await until("Shift+F10 opens app context menu", () => assert.ok(q(".app-context-menu")));
+    globalThis.document.activeElement.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    await until("keyboard-opened menu dismisses", () => assert.equal(q(".app-context-menu"), null));
+
+    const input = globalThis.document.createElement("input");
+    q("#app").appendChild(input);
+    const inputMenu = new globalThis.window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 12, clientY: 12 });
+    assert.equal(input.dispatchEvent(inputMenu), true, "editable fields keep the native context menu");
+    assert.equal(q(".app-context-menu"), null);
+    input.remove();
+
+    rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
+    }));
+    await until("menu reopens for Project", () => assert.ok(q(".app-context-menu")));
+    const project = qa('.app-context-menu [role="menuitem"]').find((item) => item.textContent === "Project…");
+    assert.ok(project);
+    project.click();
+    await until("Project invokes the existing folder picker", () => assert.ok(globalThis.__shellStub.calls.some((call) => call.name === "pickWorkspace")));
+
+    rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
+    }));
+    await until("menu reopens for Console Logs", () => assert.ok(q(".app-context-menu")));
+    const consoleLogs = qa('.app-context-menu [role="menuitem"]').find((item) => item.textContent === "Console Logs");
+    assert.ok(consoleLogs);
+    consoleLogs.click();
+    await until("Console Logs route opens", () => assert.equal(bundle.getState().view, "console-logs"));
+    assert.equal(bundle.getState().openTask?.id, "t1");
+    assert.equal(bundle.getState().activeWorkspacePath, "C:\\work\\proj");
+
+    rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
+    }));
+    await until("menu reopens for Resource Monitor", () => assert.ok(q(".app-context-menu")));
+    const taskManager = qa('.app-context-menu [role="menuitem"]').find((item) => item.textContent === "Resource Monitor");
+    assert.ok(taskManager);
+    taskManager.click();
+    await until("Resource Monitor route opens", () => assert.equal(bundle.getState().view, "task-manager"));
+    assert.equal(bundle.getState().openTask?.id, "t1");
+    assert.equal(bundle.getState().activeWorkspacePath, "C:\\work\\proj");
+    assert.equal(bundle.getState().entries[0]?.content, "preserve me");
+    assert.equal(globalThis.document.querySelector('.rail-button[aria-label="Task Manager"]'), null, "Task Manager is available from the right-click menu only");
+
+    byLabel("Projects and recent tasks").click();
+    const viewAllTasks = qa(".rail-view-all")[0];
+    assert.ok(viewAllTasks, "execution history remains available from the Tasks panel");
+    viewAllTasks.click();
+    await until("Tasks still opens execution history", () => assert.equal(bundle.getState().view, "tasks"));
+  });
+});
+
+test("shared context menu skips disabled actions and retains theme-independent semantics", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    let selected = 0;
+    const root = globalThis.document.createElement("div");
+    globalThis.document.body.appendChild(root);
+    mountedRoots.push(root);
+
+    for (const theme of ["dark", "light"]) {
+      const before = selected;
+      globalThis.document.documentElement.dataset.theme = theme;
+      bundle.render(bundle.h(bundle.ContextMenu, {
+        x: 5000,
+        y: 5000,
+        label: "Test actions",
+        onClose: () => {},
+        items: [
+          { id: "disabled", label: "Unavailable", disabled: true, onSelect: () => { selected += 10; } },
+          { id: "open", label: "Open", onSelect: () => { selected += 1; } },
+        ],
+      }), root);
+      await until(`${theme} menu renders`, () => assert.ok(q('[role="menu"][aria-label="Test actions"]')));
+      assert.equal(qa('[role="menuitem"]')[0].disabled, true);
+      assert.equal(globalThis.document.activeElement, qa('[role="menuitem"]')[1]);
+      assert.equal(q('[role="menu"]').style.left, "1016px", "menu is clamped inside the window");
+      qa('[role="menuitem"]')[0].click();
+      assert.equal(selected, before, "disabled actions cannot execute");
+      const activeButton = globalThis.document.activeElement;
+      activeButton.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      activeButton.click(); // jsdom does not synthesize the native button click from Enter.
+      await until(`${theme} action activates by keyboard`, () => assert.equal(selected, before + 1));
+      q('[role="menu"]').focus();
+      q('[role="menu"]').dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await until(`${theme} focused menu activates its selected item`, () => assert.equal(selected, before + 2));
+      bundle.render(null, root);
+    }
   });
 });
 
@@ -328,20 +477,20 @@ test("folder options behave as a keyboard menu with Escape and outside dismissal
     assert.equal(trigger.getAttribute("aria-haspopup"), "menu");
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
     trigger.click();
-    await until("popover opens", () => assert.ok(q(".pi-menu-pop")));
+    await until("popover opens", () => assert.ok(q(".folder-actions-menu")));
     await until("trigger reports expanded", () => assert.equal(trigger.getAttribute("aria-expanded"), "true"));
 
-    const popover = q(".pi-menu-pop");
+    const popover = q(".folder-actions-menu");
     assert.equal(popover.getAttribute("role"), "menu");
     assert.equal(popover.getAttribute("aria-label"), "Options for proj");
     assert.deepEqual(
-      qa('.pi-menu-pop [role="menuitem"]').map((el) => el.textContent),
+      qa('.folder-actions-menu [role="menuitem"]').map((el) => el.textContent),
       ["Rename", "Open in Explorer", "Remove from list"],
     );
     // Compare against the live list every time: Preact may replace a node
     // between renders, so identity of a captured reference proves nothing.
     const focusedItem = () => {
-      const live = qa('.pi-menu-pop [role="menuitem"]');
+      const live = qa('.folder-actions-menu [role="menuitem"]');
       const index = live.indexOf(globalThis.document.activeElement);
       return index >= 0 ? live[index].textContent : null;
     };
@@ -357,15 +506,42 @@ test("folder options behave as a keyboard menu with Escape and outside dismissal
     await until("End moves to the last item", () => assert.equal(focusedItem(), "Remove from list"));
 
     press("Escape");
-    await until("Escape closes the popover", () => assert.equal(q(".pi-menu-pop"), null));
+    await until("Escape closes the popover", () => assert.equal(q(".folder-actions-menu"), null));
     await until("focus returns to the trigger", () => assert.equal(globalThis.document.activeElement, byLabel("Options for proj")));
     // Escape must not also close the rail panel that owns the popover.
     assert.ok(panel(), "the surrounding rail panel stays open");
 
     byLabel("Options for proj").click();
-    await until("popover reopens", () => assert.ok(q(".pi-menu-pop")));
+    await until("popover reopens", () => assert.ok(q(".folder-actions-menu")));
     globalThis.document.body.dispatchEvent(new globalThis.window.MouseEvent("pointerdown", { bubbles: true }));
-    await until("outside press closes the popover", () => assert.equal(q(".pi-menu-pop"), null));
+    await until("outside press closes the popover", () => assert.equal(q(".folder-actions-menu"), null));
+  });
+});
+
+test("task actions use the shared menu and keep the delete confirmation", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    setWidth(1280);
+    resetState(bundle);
+    const task = { id: "t1", title: "Fix parser", started_ms: 1, workspace: "ws", provider: "test", status: "done" };
+    bundle.setState({ tasks: [task] });
+    mountShell(bundle);
+    await sleep(30);
+    byLabel("Projects and recent tasks").click();
+    await until("history panel opens", () => assert.ok(panel()));
+
+    const trigger = byLabel("Options for Fix parser");
+    assert.ok(trigger);
+    trigger.click();
+    await until("task action menu opens", () => assert.ok(q(".task-actions-menu")));
+    assert.deepEqual(qa('.task-actions-menu [role="menuitem"]').map((item) => item.textContent), ["Rename", "Delete"]);
+    assert.equal(qa('.task-actions-menu [role="menuitem"]')[1].classList.contains("is-destructive"), true);
+    qa('.task-actions-menu [role="menuitem"]')[1].click();
+    await until("delete asks for confirmation", () => assert.ok(q('[role="dialog"]')));
+    assert.match(q('[role="dialog"]').textContent, /permanently removes the task and its transcript/);
+    qa('[role="dialog"] button').find((button) => button.textContent === "Cancel").click();
+    await until("delete confirmation cancels safely", () => assert.equal(q('[role="dialog"]'), null));
+    assert.ok(panel(), "the task panel remains open");
   });
 });
 

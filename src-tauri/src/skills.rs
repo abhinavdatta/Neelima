@@ -5,6 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Component, Path, PathBuf},
+    sync::{Mutex, MutexGuard},
     time::Duration,
 };
 use tauri::Url;
@@ -31,6 +32,35 @@ impl Drop for CleanupDir {
     }
 }
 
+/// Removes a temporary file unless the atomic rename has already consumed it.
+struct CleanupFile(PathBuf);
+impl Drop for CleanupFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Serialises every in-process mutation of a skills library: install/update
+/// replacement, local create/save, enable/disable, uninstall and startup
+/// recovery. Install downloads happen before this lock is taken, so no network
+/// I/O is held under it.
+///
+/// This is a single process-wide lock rather than per-root: skill mutations are
+/// rare and serialising app and workspace libraries removes any lock-order
+/// question. It cannot protect against another process (or the user) editing
+/// the same directory outside Neelima; the immediate pre-rename revalidation
+/// only narrows that external window and is not a substitute for OS locking.
+static SKILL_LIBRARY_LOCK: Mutex<()> = Mutex::new(());
+
+/// A panic while mutating leaves staging/backup state that startup recovery is
+/// designed to inspect, so the lock is recovered rather than poisoning every
+/// later operation in the session.
+fn lock_skill_library() -> MutexGuard<'static, ()> {
+    SKILL_LIBRARY_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillFile {
     pub path: String,
@@ -48,6 +78,11 @@ pub struct SkillPreview {
     pub files: Vec<SkillFile>,
     pub skill_md: String,
     pub installed: bool,
+    /// Effective origin of the already-installed skill with this ID, when one
+    /// exists. `None` means a fresh install. This is derived by the backend
+    /// from the installed manifest; the UI must not infer it from GitHub data.
+    #[serde(default)]
+    pub installed_origin: Option<String>,
 }
 /// Where a skill came from. The manifest value is written by the backend only;
 /// legacy manifests without one are inferred from `source_repo`, and anything
@@ -554,13 +589,32 @@ fn hash(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
+/// Only a strict `https://github.com/OWNER/REPO` root counts as repository
+/// provenance. Empty, malformed or nested values are not a usable upstream.
+fn valid_github_provenance(source_repo: &str) -> bool {
+    parse_repo(&format!("https://github.com/{source_repo}")).is_ok()
+}
+
 fn effective_origin(declared: Option<&str>, source_repo: &str) -> SkillOrigin {
     match declared {
-        Some(raw) => SkillOrigin::parse(raw).unwrap_or(SkillOrigin::Unknown),
+        Some(raw) => match SkillOrigin::parse(raw) {
+            Some(SkillOrigin::Local) => SkillOrigin::Local,
+            // A declared GitHub origin is only credible when the manifest also
+            // carries a valid repository. Otherwise the claim cannot be
+            // verified and must not make the skill updatable or replaceable.
+            Some(SkillOrigin::Github) => {
+                if valid_github_provenance(source_repo) {
+                    SkillOrigin::Github
+                } else {
+                    SkillOrigin::Unknown
+                }
+            }
+            _ => SkillOrigin::Unknown,
+        },
         // Pre-v2 manifests: only a well-formed OWNER/REPO can be proven GitHub.
         // Empty or malformed provenance must not become local ownership.
         None => {
-            if parse_repo(&format!("https://github.com/{source_repo}")).is_ok() {
+            if valid_github_provenance(source_repo) {
                 SkillOrigin::Github
             } else {
                 SkillOrigin::Unknown
@@ -683,7 +737,23 @@ pub async fn preview(
         front_name
     };
     let id = slug(&name)?;
-    let installed = target_root.join(&id).join(".neelima-skill.json").is_file();
+    let manifest_path = target_root.join(&id).join(".neelima-skill.json");
+    let installed = manifest_path.is_file();
+    let installed_origin = if installed {
+        Some(
+            fs::read(&manifest_path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<Manifest>(&bytes).ok())
+                // Unreadable or invalid metadata cannot be trusted, so it is
+                // reported as unknown rather than as an updatable GitHub skill.
+                .map(|m| effective_origin(m.origin.as_deref(), &m.source_repo))
+                .unwrap_or(SkillOrigin::Unknown)
+                .as_str()
+                .to_string(),
+        )
+    } else {
+        None
+    };
     Ok(SkillPreview {
         repo: remote.repo_text,
         branch: remote.branch,
@@ -702,6 +772,7 @@ pub async fn preview(
             .collect(),
         skill_md,
         installed,
+        installed_origin,
     })
 }
 
@@ -738,6 +809,42 @@ pub async fn install(
     install_downloaded(pre, root, replace, &remote, downloaded)
 }
 
+/// Read and validate the skill a replacement would overwrite. Shared by the
+/// initial check and the immediate pre-rename revalidation so both use exactly
+/// the same manifest, ID and provenance rules.
+fn checked_replacement_target(target: &Path, id: &str) -> Result<Manifest, String> {
+    if fs::symlink_metadata(target)
+        .map_err(|e| e.to_string())?
+        .file_type()
+        .is_symlink()
+    {
+        return Err("refusing to replace a symlink".into());
+    }
+    let manifest_path = secure_file_under(target, ".neelima-skill.json")
+        .map_err(|_| "existing folder is not a safe Neelima-managed skill".to_string())?;
+    let manifest: Manifest = serde_json::from_slice(
+        &fs::read(manifest_path)
+            .map_err(|_| "existing folder is not a Neelima-managed skill".to_string())?,
+    )
+    .map_err(|_| "existing skill metadata is invalid".to_string())?;
+    if manifest.id != id {
+        return Err("existing skill metadata ID does not match its folder".into());
+    }
+    // Installation is a second route to replacement. Without this check a
+    // GitHub install could overwrite a local or unknown-origin skill whose ID
+    // matches, bypassing `ensure_updatable` on the update path. The decision
+    // uses the manifest on disk, never caller-supplied data.
+    match effective_origin(manifest.origin.as_deref(), &manifest.source_repo) {
+        SkillOrigin::Github => Ok(manifest),
+        SkillOrigin::Local => {
+            Err("Cannot replace a local skill from GitHub. It is owned by this device; edit it in place, or uninstall it first.".into())
+        }
+        SkillOrigin::Unknown => {
+            Err("Cannot replace this skill from GitHub: its manifest has no trustworthy source. Uninstall it first if you want the GitHub version.".into())
+        }
+    }
+}
+
 fn install_downloaded(
     pre: &SkillPreview,
     root: &Path,
@@ -745,6 +852,9 @@ fn install_downloaded(
     remote: &RemoteSkill,
     downloaded: Vec<(RemoteFile, Vec<u8>)>,
 ) -> Result<InstalledSkill, String> {
+    // Every in-process mutator takes this lock. Downloads finished in `install`
+    // before we get here, so the lock is never held across network I/O.
+    let _library = lock_skill_library();
     let id = slug(&pre.name)?;
     safe_skill_id(&id)?;
     let root = safe_mkdir_chain(root, Path::new(""))?;
@@ -755,24 +865,7 @@ fn install_downloaded(
                 "Skill already exists. Review the update diff and confirm replacement.".into(),
             );
         }
-        if fs::symlink_metadata(&target)
-            .map_err(|e| e.to_string())?
-            .file_type()
-            .is_symlink()
-        {
-            return Err("refusing to replace a symlink".into());
-        }
-        let manifest_path = secure_file_under(&target, ".neelima-skill.json")
-            .map_err(|_| "existing folder is not a safe Neelima-managed skill".to_string())?;
-        let manifest: Manifest = serde_json::from_slice(
-            &fs::read(manifest_path)
-                .map_err(|_| "existing folder is not a Neelima-managed skill".to_string())?,
-        )
-        .map_err(|_| "existing skill metadata is invalid".to_string())?;
-        if manifest.id != id {
-            return Err("existing skill metadata ID does not match its folder".into());
-        }
-        Some(manifest)
+        Some(checked_replacement_target(&target, &id)?)
     } else {
         None
     };
@@ -856,6 +949,15 @@ fn install_downloaded(
         serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    if old_manifest.is_some() {
+        if !target.exists() {
+            return Err("The installed skill changed during installation. Nothing was replaced; retry from a fresh preview.".into());
+        }
+        // Revalidate immediately before the swap while holding the same lock.
+        // This narrows the external-writer window and guarantees the swap only
+        // proceeds for the GitHub skill whose provenance was checked.
+        checked_replacement_target(&target, &id)?;
+    }
     let backup = root.join(format!(".backup-{}", uuid::Uuid::new_v4().simple()));
     if target.exists() {
         fs::rename(&target, &backup).map_err(|e| e.to_string())?;
@@ -896,6 +998,7 @@ fn copy_regular_tree(src: &Path, dst: &Path) -> Result<(), String> {
 }
 
 pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
+    let _library = lock_skill_library();
     safe_skill_id(id)?;
     let path = root.join(id);
     reject_link(&path)?;
@@ -914,6 +1017,7 @@ pub fn set_enabled(root: &Path, id: &str, enabled: bool) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 pub fn uninstall(root: &Path, id: &str) -> Result<(), String> {
+    let _library = lock_skill_library();
     safe_skill_id(id)?;
     let path = root.join(id);
     reject_link(&path)?;
@@ -1042,6 +1146,206 @@ fn write_local_bundle(
     Ok(hashes)
 }
 
+/// Read every regular file under a skill directory for detach validation.
+/// This is deliberately stricter than the remote importer: detach is only
+/// allowed when the complete tree can be represented by the local editor.
+fn read_local_tree_for_detach(
+    root: &Path,
+    dir: &Path,
+    files: &mut BTreeMap<String, String>,
+    total: &mut usize,
+) -> Result<(), String> {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| format!("could not read skill directory {}: {e}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let before_files = files.len();
+    for entry in entries {
+        let path = entry.path();
+        let rel_path = path
+            .strip_prefix(root)
+            .map_err(|_| "skill path escaped its directory".to_string())?;
+        let rel = rel_path
+            .to_str()
+            .ok_or_else(|| format!("{}: file names must be valid UTF-8", rel_path.display()))?
+            .replace('\\', "/");
+        let meta = fs::symlink_metadata(&path).map_err(|e| format!("{rel}: {e}"))?;
+        let ty = meta.file_type();
+        if ty.is_symlink() || is_reparse_point(&meta) {
+            return Err(format!(
+                "{rel}: symlinks and reparse points cannot be detached to a local skill"
+            ));
+        }
+        if ty.is_dir() {
+            read_local_tree_for_detach(root, &path, files, total)?;
+            continue;
+        }
+        if !ty.is_file() {
+            return Err(format!(
+                "{rel}: only regular files and directories can be detached to a local skill"
+            ));
+        }
+        if rel == ".neelima-skill.json" {
+            continue;
+        }
+        let cap = if rel == "SKILL.md" {
+            MAX_LOCAL_SKILL_MD
+        } else {
+            MAX_LOCAL_FILE
+        };
+        if meta.len() > cap as u64 {
+            return Err(format!(
+                "{rel}: file exceeds the {} KiB limit for a local skill",
+                cap / 1024
+            ));
+        }
+        if !local_file_allowed(&rel) {
+            return Err(format!(
+                "{rel}: only Markdown, text, JSON, YAML and CSV files can be detached to a local skill"
+            ));
+        }
+        if files.len() >= MAX_LOCAL_FILES {
+            return Err(format!(
+                "A local skill can contain at most {MAX_LOCAL_FILES} files."
+            ));
+        }
+        let bytes = fs::read(&path).map_err(|e| format!("{rel}: {e}"))?;
+        if bytes.len() > cap {
+            return Err(format!(
+                "{rel}: file exceeds the {} KiB limit for a local skill",
+                cap / 1024
+            ));
+        }
+        let content =
+            String::from_utf8(bytes).map_err(|_| format!("{rel}: file is not valid UTF-8 text"))?;
+        *total = total
+            .checked_add(content.len())
+            .ok_or("skill is too large")?;
+        if *total > MAX_LOCAL_TOTAL {
+            return Err(format!(
+                "A local skill can contain at most {} KiB of text.",
+                MAX_LOCAL_TOTAL / 1024
+            ));
+        }
+        files.insert(rel, content);
+    }
+    if dir != root && files.len() == before_files {
+        let rel_dir = dir
+            .strip_prefix(root)
+            .unwrap_or(dir)
+            .to_string_lossy()
+            .replace('\\', "/");
+        return Err(format!(
+            "{rel_dir}: empty directories cannot be represented by the local editor"
+        ));
+    }
+    Ok(())
+}
+
+/// Write the detached manifest through a same-directory temporary file and one
+/// replace-existing rename. The guard removes the temporary file on every
+/// failure path; a successful rename consumes it.
+fn replace_manifest_atomically(
+    root: &Path,
+    id: &str,
+    manifest_path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let temp = root.join(format!(
+        ".detach-{id}-{}.json",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let _cleanup = CleanupFile(temp.clone());
+    {
+        use std::io::Write;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|e| format!("could not create temporary detached metadata: {e}"))?;
+        file.write_all(bytes)
+            .map_err(|e| format!("could not write temporary detached metadata: {e}"))?;
+        file.sync_all()
+            .map_err(|e| format!("could not flush temporary detached metadata: {e}"))?;
+    }
+    #[cfg(test)]
+    if take_detach_failure(root) {
+        return Err("injected detach failure before manifest commit".into());
+    }
+    fs::rename(&temp, manifest_path)
+        .map_err(|e| format!("could not commit detached skill metadata: {e}"))?;
+    Ok(())
+}
+
+/// Transfer ownership of an installed GitHub skill to the local library without
+/// moving or rewriting any skill file. The manifest is the only ownership
+/// record; replacing it atomically is the commit point.
+pub fn detach_to_local(root: &Path, id: &str) -> Result<(), String> {
+    let _library = lock_skill_library();
+    safe_skill_id(id)?;
+    let target = root.join(id);
+    let meta = fs::symlink_metadata(&target)
+        .map_err(|_| "installed skill not found".to_string())?;
+    if meta.file_type().is_symlink() || is_reparse_point(&meta) {
+        return Err("refusing to detach a symlinked or reparse-point skill path".into());
+    }
+    if !meta.is_dir() {
+        return Err("installed skill is not a directory".into());
+    }
+    let manifest_path = secure_file_under(&target, ".neelima-skill.json")
+        .map_err(|_| "existing folder is not a Neelima-managed skill".to_string())?;
+    let old: Manifest = serde_json::from_slice(
+        &fs::read(&manifest_path)
+            .map_err(|_| "existing folder is not a Neelima-managed skill".to_string())?,
+    )
+    .map_err(|_| "installed skill metadata is invalid".to_string())?;
+    if old.id != id {
+        return Err("installed skill metadata does not match its folder".into());
+    }
+    match effective_origin(old.origin.as_deref(), &old.source_repo) {
+        SkillOrigin::Github => {}
+        SkillOrigin::Local => {
+            return Err("Only GitHub skills can be detached; this skill is already local.".into())
+        }
+        SkillOrigin::Unknown => {
+            return Err(
+                "Cannot detach this skill: its manifest has no trustworthy GitHub source.".into(),
+            )
+        }
+    }
+    validate_no_links(&target)?;
+    let mut files = BTreeMap::new();
+    let mut total = 0usize;
+    read_local_tree_for_detach(&target, &target, &mut files, &mut total)?;
+    validate_local_bundle(&files)?;
+    let skill_md = files
+        .get("SKILL.md")
+        .ok_or_else(|| "A local skill needs a SKILL.md file.".to_string())?;
+    let hashes: BTreeMap<String, u64> = files
+        .iter()
+        .map(|(path, content)| (path.clone(), hash(content.as_bytes())))
+        .collect();
+    let current = old.updated_at.unwrap_or(0);
+    let next = current
+        .checked_add(1)
+        .ok_or_else(|| "skill revision cannot be advanced".to_string())?;
+    let now = crate::history::now_ms();
+    let updated_at = now.max(next);
+    let manifest = local_manifest(
+        id,
+        skill_md,
+        hashes,
+        old.enabled,
+        old.installed_at.or(Some(now)),
+        updated_at,
+    );
+    let bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let _: Manifest = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("could not validate detached skill metadata: {e}"))?;
+    replace_manifest_atomically(root, id, &manifest_path, &bytes)
+}
+
 fn reload_local(root: &Path, id: &str) -> Result<InstalledSkill, String> {
     installed(root, "app")?
         .into_iter()
@@ -1050,13 +1354,67 @@ fn reload_local(root: &Path, id: &str) -> Result<InstalledSkill, String> {
 }
 
 #[cfg(test)]
-static FAIL_LOCAL_AFTER_BACKUP: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static FAIL_LOCAL_AFTER_BACKUP: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Test-only failure injection is keyed by the library root. Multiple tests
+/// may inject for different roots at the same time, so pending roots are kept
+/// as a set: one test's injection can never overwrite or consume another's.
+#[cfg(test)]
+fn inject_local_save_failure(root: &Path) {
+    let mut pending = FAIL_LOCAL_AFTER_BACKUP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !pending.iter().any(|candidate| candidate == root) {
+        pending.push(root.to_path_buf());
+    }
+}
+
+#[cfg(test)]
+fn take_local_save_failure(root: &Path) -> bool {
+    let mut pending = FAIL_LOCAL_AFTER_BACKUP
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(index) = pending.iter().position(|candidate| candidate == root) {
+        pending.remove(index);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(test)]
+static FAIL_DETACH_BEFORE_COMMIT: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Detach failure injection is root-scoped for the same reason as the local
+/// save injection: tests in one library must never consume another's failure.
+#[cfg(test)]
+fn inject_detach_failure(root: &Path) {
+    let mut pending = FAIL_DETACH_BEFORE_COMMIT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !pending.iter().any(|candidate| candidate == root) {
+        pending.push(root.to_path_buf());
+    }
+}
+
+#[cfg(test)]
+fn take_detach_failure(root: &Path) -> bool {
+    let mut pending = FAIL_DETACH_BEFORE_COMMIT
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(index) = pending.iter().position(|candidate| candidate == root) {
+        pending.remove(index);
+        true
+    } else {
+        false
+    }
+}
 
 pub fn create_local(
     root: &Path,
     files: &BTreeMap<String, String>,
 ) -> Result<InstalledSkill, String> {
+    let _library = lock_skill_library();
     validate_local_bundle(files)?;
     let (name, _) = parse_frontmatter(&files["SKILL.md"]);
     let id = slug(&name)?;
@@ -1091,6 +1449,7 @@ pub fn save_local(
     files: &BTreeMap<String, String>,
     expected_updated_at: u64,
 ) -> Result<InstalledSkill, String> {
+    let _library = lock_skill_library();
     safe_skill_id(id)?;
     validate_local_bundle(files)?;
     let target = root.join(id);
@@ -1139,7 +1498,7 @@ pub fn save_local(
         backed_up = true;
     }
     #[cfg(test)]
-    if FAIL_LOCAL_AFTER_BACKUP.swap(false, std::sync::atomic::Ordering::SeqCst) {
+    if take_local_save_failure(root) {
         let _ = fs::remove_dir_all(&stage);
         if backed_up {
             let _ = fs::rename(&backup, &target);
@@ -1173,6 +1532,7 @@ pub fn save_local(
 /// Returns human-readable notes for the startup warnings/log; an empty Vec means
 /// there was nothing to recover and nothing ambiguous.
 pub fn recover_local_library(root: &Path) -> Result<Vec<String>, String> {
+    let _library = lock_skill_library();
     if !root.exists() {
         return Ok(vec![]);
     }
@@ -1307,12 +1667,25 @@ pub fn read_local_file(root: &Path, id: &str, path: &str) -> Result<String, Stri
     String::from_utf8(bytes).map_err(|_| format!("{path}: file is not valid UTF-8 text"))
 }
 
+#[cfg(windows)]
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0000_0400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_meta: &fs::Metadata) -> bool {
+    false
+}
+
 fn validate_no_links(root: &Path) -> Result<(), String> {
     for ent in fs::read_dir(root).map_err(|e| e.to_string())? {
         let ent = ent.map_err(|e| e.to_string())?;
-        let ty = ent.file_type().map_err(|e| e.to_string())?;
-        if ty.is_symlink() {
-            return Err("skill folder contains a symlink; refusing recursive operation".into());
+        let meta = fs::symlink_metadata(ent.path()).map_err(|e| e.to_string())?;
+        let ty = meta.file_type();
+        if ty.is_symlink() || is_reparse_point(&meta) {
+            return Err("skill folder contains a symlink or reparse point; refusing recursive operation".into());
         }
         if ty.is_dir() {
             validate_no_links(&ent.path())?;
@@ -1321,11 +1694,10 @@ fn validate_no_links(root: &Path) -> Result<(), String> {
     Ok(())
 }
 fn reject_link(path: &Path) -> Result<(), String> {
-    if fs::symlink_metadata(path)
-        .map(|m| m.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err("refusing symlink skill path".into());
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() || is_reparse_point(&meta) {
+            return Err("refusing symlink or reparse-point skill path".into());
+        }
     }
     Ok(())
 }
@@ -1672,6 +2044,7 @@ mod tests {
             ],
             skill_md: skill_md.into(),
             installed: false,
+            installed_origin: None,
         };
         let files = vec![
             (remote.files[0].clone(), md.as_bytes().to_vec()),
@@ -1831,6 +2204,321 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    fn github_replacement_preview() -> (SkillPreview, RemoteSkill, Vec<(RemoteFile, Vec<u8>)>) {
+        let md = "---\nname: Sample\ndescription: From GitHub\n---\nUpstream body";
+        let help = "upstream";
+        let remote = RemoteSkill {
+            repo: Repo {
+                owner: "acme".into(),
+                name: "demo".into(),
+            },
+            repo_text: "acme/demo".into(),
+            branch: "main".into(),
+            path: "skills/sample".into(),
+            license: "MIT".into(),
+            files: vec![
+                RemoteFile {
+                    path: "SKILL.md".into(),
+                    size: md.len(),
+                },
+                RemoteFile {
+                    path: "references/guide.md".into(),
+                    size: help.len(),
+                },
+            ],
+        };
+        let preview = SkillPreview {
+            repo: "acme/demo".into(),
+            branch: "main".into(),
+            path: "skills/sample".into(),
+            id: "sample".into(),
+            name: "Sample".into(),
+            description: "From GitHub".into(),
+            license: "MIT".into(),
+            files: vec![
+                SkillFile {
+                    path: "SKILL.md".into(),
+                    size: md.len(),
+                },
+                SkillFile {
+                    path: "references/guide.md".into(),
+                    size: help.len(),
+                },
+            ],
+            skill_md: md.into(),
+            installed: true,
+            installed_origin: Some("github".into()),
+        };
+        let files = vec![
+            (remote.files[0].clone(), md.as_bytes().to_vec()),
+            (remote.files[1].clone(), help.as_bytes().to_vec()),
+        ];
+        (preview, remote, files)
+    }
+
+    fn root_entry_names(root: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// The install command is a second route to replacement. A matching ID is
+    /// not enough: only a GitHub-origin skill may be replaced, and the check
+    /// must leave every existing file and the install root untouched.
+    #[test]
+    fn github_install_cannot_replace_a_local_skill() {
+        let root = std::env::temp_dir().join(format!(
+            "neelima-skill-replace-local-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut manifest = legacy_manifest("");
+        manifest["schema"] = 2.into();
+        manifest["origin"] = "local".into();
+        write_origin_fixture(&root, manifest);
+        let manifest_path = root.join("sample/.neelima-skill.json");
+        let before_manifest = fs::read(&manifest_path).unwrap();
+        let before_listing = root_entry_names(&root);
+        let before = installed(&root, "app").unwrap();
+        let (preview, remote, files) = github_replacement_preview();
+
+        let error = install_downloaded(&preview, &root, true, &remote, files).unwrap_err();
+        assert!(error.contains("local skill"), "{error}");
+        assert_eq!(fs::read(&manifest_path).unwrap(), before_manifest);
+        assert_eq!(
+            fs::read_to_string(root.join("sample/SKILL.md")).unwrap(),
+            ORIGIN_SKILL_MD
+        );
+        assert_eq!(root_entry_names(&root), before_listing);
+        let after = installed(&root, "app").unwrap();
+        assert_eq!(after[0].origin, "local");
+        assert!(!after[0].can_update);
+        assert_eq!(after[0].updated_at, before[0].updated_at);
+        assert_eq!(after[0].installed_at, before[0].installed_at);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Unknown and malformed provenance must fail closed. A legacy manifest
+    /// with an unusable `source_repo` is unknown, not GitHub, and a value this
+    /// build does not recognise is unknown even when the repo looks valid.
+    #[test]
+    fn github_install_cannot_replace_unknown_or_malformed_provenance() {
+        let cases = [
+            ("declared", {
+                let mut m = legacy_manifest("acme/demo");
+                m["schema"] = 2.into();
+                m["origin"] = "future-source".into();
+                m
+            }),
+            ("legacy", legacy_manifest("not a repo")),
+        ];
+        for (tag, manifest) in cases {
+            let root = std::env::temp_dir().join(format!(
+                "neelima-skill-replace-unknown-{tag}-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            write_origin_fixture(&root, manifest);
+            let manifest_path = root.join("sample/.neelima-skill.json");
+            let before_manifest = fs::read(&manifest_path).unwrap();
+            let before_listing = root_entry_names(&root);
+            let before = installed(&root, "app").unwrap();
+            assert_eq!(before[0].origin, "unknown", "case {tag}");
+            let (preview, remote, files) = github_replacement_preview();
+
+            let error =
+                install_downloaded(&preview, &root, true, &remote, files).unwrap_err();
+            assert!(error.contains("no trustworthy source"), "{tag}: {error}");
+            assert_eq!(fs::read(&manifest_path).unwrap(), before_manifest, "case {tag}");
+            assert_eq!(
+                fs::read_to_string(root.join("sample/SKILL.md")).unwrap(),
+                ORIGIN_SKILL_MD,
+                "case {tag}"
+            );
+            assert_eq!(root_entry_names(&root), before_listing, "case {tag}");
+            let after = installed(&root, "app").unwrap();
+            assert_eq!(after[0].origin, "unknown", "case {tag}");
+            assert!(!after[0].can_update, "case {tag}");
+            assert_eq!(after[0].updated_at, before[0].updated_at, "case {tag}");
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    fn tree_snapshot(root: &Path) -> BTreeMap<String, Vec<u8>> {
+        fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+            for entry in fs::read_dir(dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                let rel = path
+                    .strip_prefix(base)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                if entry.file_type().unwrap().is_dir() {
+                    walk(base, &path, out);
+                } else {
+                    out.insert(rel, fs::read(&path).unwrap());
+                }
+            }
+        }
+        let mut out = BTreeMap::new();
+        walk(root, root, &mut out);
+        out
+    }
+
+    /// A declared GitHub origin without a usable repository cannot be proven,
+    /// so it is Unknown and must not be replaceable. This closes the gap where
+    /// `origin: "github"` alone made a manifest eligible.
+    #[test]
+    fn github_origin_requires_valid_repository_provenance() {
+        for (tag, repo) in [
+            ("empty", ""),
+            ("malformed", "not a repo"),
+            ("nested", "acme/demo/extra"),
+        ] {
+            let root = std::env::temp_dir().join(format!(
+                "neelima-skill-replace-bad-github-{tag}-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            let mut manifest = legacy_manifest(repo);
+            manifest["schema"] = 2.into();
+            manifest["origin"] = "github".into();
+            write_origin_fixture(&root, manifest);
+            let manifest_path = root.join("sample/.neelima-skill.json");
+            let before_manifest = fs::read(&manifest_path).unwrap();
+            let before_listing = root_entry_names(&root);
+            let before = installed(&root, "app").unwrap();
+            assert_eq!(before[0].origin, "unknown", "case {tag}");
+            assert!(!before[0].can_update, "case {tag}");
+            assert!(ensure_updatable(&before[0]).is_err(), "case {tag}");
+            let (preview, remote, files) = github_replacement_preview();
+
+            let error =
+                install_downloaded(&preview, &root, true, &remote, files).unwrap_err();
+            assert!(error.contains("no trustworthy source"), "{tag}: {error}");
+            assert_eq!(fs::read(&manifest_path).unwrap(), before_manifest, "case {tag}");
+            assert_eq!(
+                fs::read_to_string(root.join("sample/SKILL.md")).unwrap(),
+                ORIGIN_SKILL_MD,
+                "case {tag}"
+            );
+            assert_eq!(root_entry_names(&root), before_listing, "case {tag}");
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    /// Legacy manifests have no `origin`, but a valid repository still proves
+    /// GitHub. That compatibility must survive the stricter declared-origin
+    /// rule: the skill is updatable and can be replaced normally.
+    #[test]
+    fn legacy_originless_manifest_with_valid_repo_can_still_be_replaced() {
+        let root = std::env::temp_dir().join(format!(
+            "neelima-skill-replace-legacy-valid-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        write_origin_fixture(&root, legacy_manifest("acme/demo"));
+        let before = installed(&root, "app").unwrap();
+        assert_eq!(before[0].origin, "github");
+        assert!(before[0].can_update);
+        let (preview, remote, files) = github_replacement_preview();
+
+        let updated = install_downloaded(&preview, &root, true, &remote, files).unwrap();
+        assert_eq!(updated.origin, "github");
+        assert_eq!(updated.source_repo, "acme/demo");
+        assert_eq!(
+            fs::read_to_string(root.join("sample/SKILL.md")).unwrap(),
+            preview.skill_md
+        );
+        let written: Manifest = serde_json::from_slice(
+            &fs::read(root.join("sample/.neelima-skill.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written.schema, 2);
+        assert_eq!(written.origin.as_deref(), Some("github"));
+        assert_eq!(written.source_repo, "acme/demo");
+        assert_eq!(
+            root_entry_names(&root)
+                .into_iter()
+                .filter(|name| name.starts_with(".backup-") || name.starts_with(".install-"))
+                .count(),
+            0
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Malformed JSON and a manifest missing required provenance are rejected
+    /// before staging. Both the skill folder and the install root stay as they
+    /// were found.
+    #[test]
+    fn malformed_manifests_are_rejected_without_changes() {
+        let missing_repo = {
+            let mut m = legacy_manifest("");
+            m.as_object_mut().unwrap().remove("source_repo");
+            m["schema"] = 2.into();
+            m["origin"] = "github".into();
+            serde_json::to_vec_pretty(&m).unwrap()
+        };
+        let cases = [
+            ("invalid-json", b"{ not valid json".to_vec(), "metadata is invalid"),
+            ("missing-source-repo", missing_repo, "metadata is invalid"),
+        ];
+        for (tag, manifest_bytes, expected) in cases {
+            let root = std::env::temp_dir().join(format!(
+                "neelima-skill-replace-malformed-{tag}-{}",
+                uuid::Uuid::new_v4().simple()
+            ));
+            let dir = root.join("sample");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("SKILL.md"), ORIGIN_SKILL_MD).unwrap();
+            fs::write(dir.join(".neelima-skill.json"), &manifest_bytes).unwrap();
+            let before_listing = root_entry_names(&root);
+            let before_tree = tree_snapshot(&root);
+            let (preview, remote, files) = github_replacement_preview();
+
+            let error =
+                install_downloaded(&preview, &root, true, &remote, files).unwrap_err();
+            assert!(error.contains(expected), "{tag}: {error}");
+            assert_eq!(tree_snapshot(&root), before_tree, "case {tag}");
+            assert_eq!(root_entry_names(&root), before_listing, "case {tag}");
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    /// Rejection must not disturb writer state that belongs to another skill.
+    #[test]
+    fn rejected_replacement_preserves_an_unrelated_backup() {
+        let root = std::env::temp_dir().join(format!(
+            "neelima-skill-replace-backup-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let mut manifest = legacy_manifest("");
+        manifest["schema"] = 2.into();
+        manifest["origin"] = "local".into();
+        write_origin_fixture(&root, manifest);
+        let backup = root.join(".backup-existing");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("notes.md"), "keep this backup").unwrap();
+        let before_tree = tree_snapshot(&root);
+        let before_listing = root_entry_names(&root);
+        let (preview, remote, files) = github_replacement_preview();
+
+        let error = install_downloaded(&preview, &root, true, &remote, files).unwrap_err();
+        assert!(error.contains("local skill"), "{error}");
+        assert_eq!(tree_snapshot(&root), before_tree);
+        assert_eq!(root_entry_names(&root), before_listing);
+        assert_eq!(
+            fs::read_to_string(backup.join("notes.md")).unwrap(),
+            "keep this backup"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
     const LOCAL_MD: &str =
         "---\nname: Local Sample\ndescription: Hand-written\n---\nInitial body";
 
@@ -1975,7 +2663,7 @@ mod tests {
         .unwrap();
         let before_manifest = fs::read(root.join("local-sample/.neelima-skill.json")).unwrap();
         let before_notes = fs::read(root.join("local-sample/notes.md")).unwrap();
-        FAIL_LOCAL_AFTER_BACKUP.store(true, std::sync::atomic::Ordering::SeqCst);
+        inject_local_save_failure(&root);
         let result = save_local(
             &root,
             "local-sample",
@@ -2008,6 +2696,95 @@ mod tests {
         );
         assert_eq!(installed(&root, "app").unwrap().len(), 1);
         let _ = fs::remove_dir_all(root);
+    }
+
+    /// The rollback injection is scoped to one library root. Two saves start
+    /// together; the unrelated skill must complete normally and leave the
+    /// injection available for the intended skill, which must still roll back.
+    #[test]
+    fn local_save_failure_injection_is_scoped_to_its_root() {
+        let injected_root = local_root("inject-target");
+        let unrelated_root = local_root("inject-other");
+        let target = create_local(
+            &injected_root,
+            &local_bundle(&[("SKILL.md", LOCAL_MD), ("notes.md", "keep target")]),
+        )
+        .unwrap();
+        let unrelated = create_local(
+            &unrelated_root,
+            &local_bundle(&[("SKILL.md", LOCAL_MD), ("notes.md", "keep other")]),
+        )
+        .unwrap();
+        let target_revision = target.updated_at.unwrap();
+        let unrelated_revision = unrelated.updated_at.unwrap();
+        inject_local_save_failure(&injected_root);
+
+        let barrier = std::sync::Barrier::new(2);
+        let (injected_result, unrelated_result) = std::thread::scope(|scope| {
+            let injected = scope.spawn(|| {
+                barrier.wait();
+                save_local(
+                    &injected_root,
+                    "local-sample",
+                    &local_bundle(&[(
+                        "SKILL.md",
+                        "---\nname: Local Sample\ndescription: Hand-written\n---\nInjected body",
+                    )]),
+                    target_revision,
+                )
+            });
+            let unrelated = scope.spawn(|| {
+                barrier.wait();
+                save_local(
+                    &unrelated_root,
+                    "local-sample",
+                    &local_bundle(&[(
+                        "SKILL.md",
+                        "---\nname: Local Sample\ndescription: Hand-written\n---\nUnrelated body",
+                    )]),
+                    unrelated_revision,
+                )
+            });
+            let injected_result = match injected.join() {
+                Ok(result) => result,
+                Err(_) => panic!("injected save worker panicked"),
+            };
+            let unrelated_result = match unrelated.join() {
+                Ok(result) => result,
+                Err(_) => panic!("unrelated save worker panicked"),
+            };
+            (injected_result, unrelated_result)
+        });
+
+        assert!(
+            injected_result.is_err(),
+            "the injected save still rolls back when another root saves concurrently"
+        );
+        let unrelated = unrelated_result.unwrap_or_else(|error| {
+            panic!("an unrelated concurrent save must not consume the injection: {error}")
+        });
+        assert_eq!(unrelated.id, "local-sample");
+        assert!(
+            fs::read_to_string(injected_root.join("local-sample/SKILL.md"))
+                .unwrap()
+                .contains("Initial body"),
+            "the injected skill keeps its original bytes"
+        );
+        assert!(
+            fs::read_to_string(unrelated_root.join("local-sample/SKILL.md"))
+                .unwrap()
+                .contains("Unrelated body"),
+            "the unrelated skill saves normally"
+        );
+        assert!(
+            !fs::read_dir(&injected_root).unwrap().any(|entry| {
+                let name = entry.unwrap().file_name().to_string_lossy().to_string();
+                name.starts_with(".local-stage-") || name.starts_with(".backup-")
+            }),
+            "the injected rollback leaves no staging or backup directories"
+        );
+        let _ = fs::remove_dir_all(injected_root);
+        let _ = fs::remove_dir_all(unrelated_root);
     }
 
     #[test]
@@ -2141,6 +2918,582 @@ mod tests {
             .map(|s| s.id)
             .collect();
         assert_eq!(ids, vec!["local-sample".to_string(), "sample".to_string()]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    // 3S-5J-A: detach depends on one atomic manifest rename. Prove the Windows
+    // primitive directly before any detach code is written: a replacement file
+    // must overwrite an existing manifest, and a failed rename must leave the
+    // original manifest untouched.
+    #[cfg(windows)]
+    fn manifest_rename_root(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "neelima-manifest-rename-{tag}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rename_replaces_an_existing_manifest_file() {
+        let root = manifest_rename_root("success");
+        let manifest = root.join(".neelima-skill.json");
+        let replacement = root.join(".detach-test.json");
+        let old = br#"{"origin":"github","id":"sample"}"#;
+        let new = br#"{"origin":"local","id":"sample"}"#;
+        fs::write(&manifest, old).unwrap();
+        fs::write(&replacement, new).unwrap();
+
+        fs::rename(&replacement, &manifest)
+            .expect("std::fs::rename must replace an existing manifest on Windows");
+
+        assert_eq!(fs::read(&manifest).unwrap(), new.to_vec());
+        assert!(!replacement.exists(), "the replacement name is consumed");
+        let names: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![".neelima-skill.json".to_string()]);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_rename_failure_leaves_the_existing_manifest_unchanged() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        // Allow this test to read the destination, but deny write and delete.
+        // A replace-existing rename needs delete access, so it must fail.
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+
+        let root = manifest_rename_root("failure");
+        let manifest = root.join(".neelima-skill.json");
+        let replacement = root.join(".detach-test.json");
+        let old = br#"{"origin":"github","id":"sample"}"#;
+        let new = br#"{"origin":"local","id":"sample"}"#;
+        fs::write(&manifest, old).unwrap();
+        fs::write(&replacement, new).unwrap();
+
+        // Hold the destination open without sharing delete. MoveFileExW with
+        // replace-existing must fail while the handle is held.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&manifest)
+            .unwrap();
+        let error = fs::rename(&replacement, &manifest)
+            .expect_err("a destination opened without sharing must block replacement");
+        assert!(!error.to_string().is_empty());
+        assert_eq!(
+            fs::read(&manifest).unwrap(),
+            old.to_vec(),
+            "the original manifest is unchanged"
+        );
+        assert!(
+            replacement.exists(),
+            "a failed rename leaves the replacement in place"
+        );
+
+        // The failure was the held handle, not a broken primitive.
+        drop(held);
+        fs::rename(&replacement, &manifest).unwrap();
+        assert_eq!(fs::read(&manifest).unwrap(), new.to_vec());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    // 3S-5J-B: detach changes ownership metadata only. These fixtures prove the
+    // tree is preserved, the transition is atomic, and GitHub replacement is
+    // impossible once the manifest says local.
+    const DETACH_MD: &str = "---\nname: Sample\ndescription: Detach demo\n---\nRepo body";
+    const DETACH_EDITED_MD: &str =
+        "---\nname: Sample\ndescription: Detach demo\n---\nLocally edited body";
+
+    fn detach_github_fixture(tag: &str) -> PathBuf {
+        let root = local_root(&format!("detach-{tag}"));
+        let dir = root.join("sample");
+        fs::create_dir_all(dir.join("references")).unwrap();
+        fs::write(dir.join("SKILL.md"), DETACH_MD).unwrap();
+        fs::write(dir.join("references/guide.md"), "Reference notes").unwrap();
+        let manifest = Manifest {
+            schema: 2,
+            origin: Some("github".into()),
+            id: "sample".into(),
+            name: "Sample".into(),
+            description: "Detach demo".into(),
+            source_repo: "acme/demo".into(),
+            branch: "main".into(),
+            source_path: "skills/sample".into(),
+            license: "MIT".into(),
+            enabled: false,
+            installed_at: Some(1_700_000_000_000),
+            updated_at: Some(1_700_000_000_001),
+            managed_hashes: BTreeMap::from([
+                ("SKILL.md".into(), hash(DETACH_MD.as_bytes())),
+                ("references/guide.md".into(), hash(b"Reference notes")),
+            ]),
+        };
+        fs::write(
+            dir.join(".neelima-skill.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        root
+    }
+
+    fn tree_without_manifest(root: &Path, id: &str) -> BTreeMap<String, Vec<u8>> {
+        let mut tree = tree_snapshot(root);
+        tree.remove(&format!("{id}/.neelima-skill.json"));
+        tree
+    }
+
+    /// A successful detach must leave every skill file byte-identical, clear
+    /// remote provenance, and make the result editable as a local skill with a
+    /// strictly greater revision.
+    #[test]
+    fn detach_preserves_the_tree_and_transfers_ownership() {
+        let root = detach_github_fixture("success");
+        let dir = root.join("sample");
+        let backup = root.join(".backup-existing");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("notes.md"), "keep this backup").unwrap();
+        fs::write(dir.join("SKILL.md"), DETACH_EDITED_MD).unwrap();
+        let before_files = tree_without_manifest(&root, "sample");
+        let before_entries = root_entry_names(&root);
+        let before_manifest = fs::read(dir.join(".neelima-skill.json")).unwrap();
+
+        detach_to_local(&root, "sample").unwrap();
+
+        assert_eq!(tree_without_manifest(&root, "sample"), before_files);
+        assert_eq!(root_entry_names(&root), before_entries);
+        assert!(
+            !root_entry_names(&root)
+                .iter()
+                .any(|name| name.starts_with(".detach-")),
+            "the temporary manifest is consumed by the rename"
+        );
+        assert_eq!(
+            fs::read_to_string(backup.join("notes.md")).unwrap(),
+            "keep this backup",
+            "an unrelated backup is untouched"
+        );
+        let written: Manifest = serde_json::from_slice(
+            &fs::read(dir.join(".neelima-skill.json")).unwrap(),
+        )
+        .unwrap();
+        assert_ne!(
+            fs::read(dir.join(".neelima-skill.json")).unwrap(),
+            before_manifest,
+            "ownership metadata really changed"
+        );
+        assert_eq!(written.schema, 2);
+        assert_eq!(written.origin.as_deref(), Some("local"));
+        assert_eq!(written.id, "sample");
+        assert_eq!(written.source_repo, "");
+        assert_eq!(written.branch, "");
+        assert_eq!(written.source_path, "");
+        assert_eq!(written.license, "local");
+        assert!(!written.enabled, "the enabled state is preserved");
+        assert_eq!(written.installed_at, Some(1_700_000_000_000));
+        assert!(written.updated_at.unwrap() > 1_700_000_000_001);
+        assert_eq!(written.managed_hashes["SKILL.md"], hash(DETACH_EDITED_MD.as_bytes()));
+
+        let list = installed(&root, "app").unwrap();
+        assert_eq!(list.len(), 1);
+        let skill = &list[0];
+        assert_eq!(skill.origin, "local");
+        assert!(!skill.can_update);
+        assert!(skill.update_blocked_reason.is_some());
+        assert!(ensure_updatable(skill).is_err());
+        assert!(skill.modified_files.is_empty(), "local edits are now the baseline");
+        assert!(!skill.enabled);
+        assert_eq!(skill.installed_at, Some(1_700_000_000_000));
+        let files: Vec<String> = local_files(&root, "sample")
+            .unwrap()
+            .into_iter()
+            .map(|file| file.path)
+            .collect();
+        assert_eq!(files, vec!["SKILL.md".to_string(), "references/guide.md".to_string()]);
+        assert_eq!(
+            read_local_file(&root, "sample", "references/guide.md").unwrap(),
+            "Reference notes"
+        );
+
+        let revision = written.updated_at.unwrap();
+        let saved = save_local(
+            &root,
+            "sample",
+            &local_bundle(&[
+                ("SKILL.md", DETACH_EDITED_MD),
+                ("references/guide.md", "Reference notes"),
+            ]),
+            revision,
+        )
+        .unwrap();
+        assert!(saved.updated_at.unwrap() > revision);
+        assert!(save_local(
+            &root,
+            "sample",
+            &local_bundle(&[("SKILL.md", DETACH_EDITED_MD)]),
+            1_700_000_000_001,
+        )
+        .is_err(), "the pre-detach revision is stale");
+        assert!(detach_to_local(&root, "sample")
+            .unwrap_err()
+            .contains("already local"));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Once detached, the GitHub install path is a second replacement route and
+    /// must reject the now-local skill without touching it or its backups.
+    #[test]
+    fn detached_skill_cannot_be_overwritten_by_github_install() {
+        let root = detach_github_fixture("protect");
+        let dir = root.join("sample");
+        let backup = root.join(".backup-existing");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("notes.md"), "keep this backup").unwrap();
+        detach_to_local(&root, "sample").unwrap();
+        let before_tree = tree_snapshot(&root);
+        let before_entries = root_entry_names(&root);
+        let before_manifest = fs::read(dir.join(".neelima-skill.json")).unwrap();
+        let before = installed(&root, "app").unwrap();
+        assert!(!before[0].can_update);
+        let (preview, remote, files) = github_replacement_preview();
+
+        let error = install_downloaded(&preview, &root, true, &remote, files).unwrap_err();
+        assert!(error.contains("local skill"), "{error}");
+        assert_eq!(tree_snapshot(&root), before_tree);
+        assert_eq!(root_entry_names(&root), before_entries);
+        assert_eq!(fs::read(dir.join(".neelima-skill.json")).unwrap(), before_manifest);
+        assert_eq!(
+            fs::read_to_string(backup.join("notes.md")).unwrap(),
+            "keep this backup"
+        );
+        let after = installed(&root, "app").unwrap();
+        assert_eq!(after[0].origin, "local");
+        assert_eq!(after[0].updated_at, before[0].updated_at);
+        assert!(ensure_updatable(&after[0]).is_err());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Only a trustworthy GitHub manifest can detach. Every other origin or
+    /// malformed manifest fails closed before a temporary file is created.
+    #[test]
+    fn detach_rejects_non_github_origins_and_invalid_manifests() {
+        let cases: Vec<(&str, Box<dyn Fn(&Path) -> Vec<u8>>, &str)> = vec![
+            (
+                "local",
+                Box::new(|path: &Path| {
+                    let mut m: Manifest =
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                    m.origin = Some("local".into());
+                    serde_json::to_vec_pretty(&m).unwrap()
+                }),
+                "already local",
+            ),
+            (
+                "declared-unknown",
+                Box::new(|path: &Path| {
+                    let mut m: Manifest =
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                    // An origin string this build does not recognise is unknown
+                    // even when the repository looks valid.
+                    m.origin = Some("unknown".into());
+                    serde_json::to_vec_pretty(&m).unwrap()
+                }),
+                "no trustworthy GitHub source",
+            ),
+            (
+                "github-invalid-repo",
+                Box::new(|path: &Path| {
+                    let mut m: Manifest =
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                    m.origin = Some("github".into());
+                    m.source_repo = "not a repo".into();
+                    serde_json::to_vec_pretty(&m).unwrap()
+                }),
+                "no trustworthy GitHub source",
+            ),
+            (
+                "legacy-invalid-repo",
+                Box::new(|_path: &Path| {
+                    // A true pre-v2 manifest: no schema and no origin field at all.
+                    serde_json::to_vec(&legacy_manifest("not a repo")).unwrap()
+                }),
+                "no trustworthy GitHub source",
+            ),
+            (
+                "malformed",
+                Box::new(|_path: &Path| b"{ not json".to_vec()),
+                "metadata is invalid",
+            ),
+            (
+                "id-mismatch",
+                Box::new(|path: &Path| {
+                    let mut m: Manifest =
+                        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                    m.id = "other".into();
+                    serde_json::to_vec_pretty(&m).unwrap()
+                }),
+                "does not match its folder",
+            ),
+        ];
+        for (tag, write_manifest, expected) in cases {
+            let root = detach_github_fixture(tag);
+            let manifest_path = root.join("sample/.neelima-skill.json");
+            let bytes = write_manifest(&manifest_path);
+            fs::write(&manifest_path, &bytes).unwrap();
+            let before_tree = tree_snapshot(&root);
+            let before_entries = root_entry_names(&root);
+
+            let error = detach_to_local(&root, "sample").unwrap_err();
+            assert!(error.contains(expected), "{tag}: {error}");
+            assert_eq!(fs::read(&manifest_path).unwrap(), bytes, "case {tag}");
+            assert_eq!(tree_snapshot(&root), before_tree, "case {tag}");
+            assert_eq!(root_entry_names(&root), before_entries, "case {tag}");
+            assert!(
+                !root_entry_names(&root)
+                    .iter()
+                    .any(|name| name.starts_with(".detach-")),
+                "case {tag}: no temporary metadata survives"
+            );
+            let _ = fs::remove_dir_all(root);
+        }
+
+        let root = local_root("detach-missing");
+        let before_entries = root_entry_names(&root);
+        assert!(detach_to_local(&root, "sample")
+            .unwrap_err()
+            .contains("not found"));
+        assert_eq!(root_entry_names(&root), before_entries);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Detach is refused when the local editor cannot represent the whole tree.
+    /// The GitHub manifest and update eligibility remain intact on every refusal.
+    #[test]
+    fn detach_rejects_an_unrepresentable_tree_without_changes() {
+        let scenarios: Vec<(&str, Box<dyn Fn(&Path)>, &str)> = vec![
+            (
+                "script",
+                Box::new(|dir: &Path| {
+                    fs::write(dir.join("run.sh"), "echo hi").unwrap();
+                }),
+                "Markdown, text",
+            ),
+            (
+                "extensionless",
+                Box::new(|dir: &Path| {
+                    fs::write(dir.join("notes"), "text").unwrap();
+                }),
+                "Markdown, text",
+            ),
+            (
+                "binary",
+                Box::new(|dir: &Path| {
+                    fs::write(dir.join("image.md"), [0xff, 0xfe, 0x00]).unwrap();
+                }),
+                "not valid UTF-8",
+            ),
+            (
+                "oversized",
+                Box::new(|dir: &Path| {
+                    fs::write(dir.join("huge.md"), vec![b'a'; MAX_LOCAL_FILE + 1]).unwrap();
+                }),
+                "exceeds",
+            ),
+            (
+                "total",
+                Box::new(|dir: &Path| {
+                    for name in ["a.txt", "b.txt", "c.txt"] {
+                        fs::write(dir.join(name), vec![b'y'; 200 * 1024]).unwrap();
+                    }
+                }),
+                "KiB of text",
+            ),
+            (
+                "too-many",
+                Box::new(|dir: &Path| {
+                    for index in 0..MAX_LOCAL_FILES {
+                        fs::write(dir.join(format!("file-{index}.txt")), "x").unwrap();
+                    }
+                }),
+                "at most",
+            ),
+            (
+                "missing-skill-md",
+                Box::new(|dir: &Path| {
+                    fs::remove_file(dir.join("SKILL.md")).unwrap();
+                }),
+                "needs a SKILL.md",
+            ),
+            (
+                "invalid-frontmatter",
+                Box::new(|dir: &Path| {
+                    fs::write(dir.join("SKILL.md"), "body without frontmatter").unwrap();
+                }),
+                "non-empty `name:`",
+            ),
+            (
+                "empty-directory",
+                Box::new(|dir: &Path| {
+                    fs::create_dir(dir.join("empty")).unwrap();
+                }),
+                "empty directories",
+            ),
+        ];
+        for (tag, mutate, expected) in scenarios {
+            let root = detach_github_fixture(&format!("tree-{tag}"));
+            let dir = root.join("sample");
+            mutate(&dir);
+            let before_tree = tree_snapshot(&root);
+            let before_entries = root_entry_names(&root);
+
+            let error = detach_to_local(&root, "sample").unwrap_err();
+            assert!(error.contains(expected), "{tag}: {error}");
+            assert_eq!(tree_snapshot(&root), before_tree, "case {tag}");
+            assert_eq!(root_entry_names(&root), before_entries, "case {tag}");
+            assert!(
+                !root_entry_names(&root)
+                    .iter()
+                    .any(|name| name.starts_with(".detach-")),
+                "case {tag}: no temporary metadata survives"
+            );
+            let list = installed(&root, "app").unwrap();
+            assert_eq!(list[0].origin, "github", "case {tag}");
+            assert!(list[0].can_update, "case {tag}");
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    /// A nested symlink is a non-regular entry the local editor cannot carry.
+    /// Creating symlinks needs a Windows privilege, so the case only asserts
+    /// when the platform lets the fixture create one.
+    #[test]
+    fn detach_rejects_a_nested_symlink_when_supported() {
+        let root = detach_github_fixture("symlink");
+        let dir = root.join("sample");
+        let outside = root.join("outside.md");
+        fs::write(&outside, "outside").unwrap();
+        #[cfg(windows)]
+        let linked = std::os::windows::fs::symlink_file(&outside, dir.join("linked.md")).is_ok();
+        #[cfg(unix)]
+        let linked = std::os::unix::fs::symlink(&outside, dir.join("linked.md")).is_ok();
+        if !linked {
+            // Printed so the run itself records whether the rejection path was
+            // exercised or the platform refused to create the fixture.
+            eprintln!("NESTED-SYMLINK: skipped (symlink creation not permitted)");
+            let _ = fs::remove_dir_all(root);
+            return;
+        }
+        eprintln!("NESTED-SYMLINK: created and expected to be rejected");
+        let before_tree = tree_snapshot(&root);
+        let before_entries = root_entry_names(&root);
+        let error = detach_to_local(&root, "sample").unwrap_err();
+        assert!(error.contains("symlink") || error.contains("reparse"), "{error}");
+        assert_eq!(tree_snapshot(&root), before_tree);
+        assert_eq!(root_entry_names(&root), before_entries);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// The injected failure lands immediately before the ownership commit. The
+    /// old manifest, the tree and the update eligibility must all survive, and
+    /// the temporary metadata must be cleaned up.
+    #[test]
+    fn detach_failure_before_commit_leaves_the_skill_github_managed() {
+        let root = detach_github_fixture("fail");
+        let manifest_path = root.join("sample/.neelima-skill.json");
+        let before_tree = tree_snapshot(&root);
+        let before_entries = root_entry_names(&root);
+        let before_manifest = fs::read(&manifest_path).unwrap();
+        inject_detach_failure(&root);
+
+        let error = detach_to_local(&root, "sample").unwrap_err();
+        assert!(error.contains("injected detach failure"), "{error}");
+        assert_eq!(fs::read(&manifest_path).unwrap(), before_manifest);
+        assert_eq!(tree_snapshot(&root), before_tree);
+        assert_eq!(root_entry_names(&root), before_entries);
+        assert!(
+            !root_entry_names(&root)
+                .iter()
+                .any(|name| name.starts_with(".detach-")),
+            "the temporary manifest is removed on failure"
+        );
+        let list = installed(&root, "app").unwrap();
+        assert_eq!(list[0].origin, "github");
+        assert!(list[0].can_update);
+        assert!(ensure_updatable(&list[0]).is_ok());
+
+        // The injection is consumed exactly once, so a retry can succeed.
+        detach_to_local(&root, "sample").unwrap();
+        assert_eq!(installed(&root, "app").unwrap()[0].origin, "local");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A real Windows rename failure must clean up the temporary manifest and
+    /// leave the original ownership byte-identical. Releasing the handle lets
+    /// the same call succeed.
+    #[cfg(windows)]
+    #[test]
+    fn windows_detach_rename_failure_cleans_up_and_leaves_github_manifest() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+
+        let root = detach_github_fixture("rename-fail");
+        let manifest_path = root.join("sample/.neelima-skill.json");
+        let before_tree = tree_snapshot(&root);
+        let before_entries = root_entry_names(&root);
+        let before_manifest = fs::read(&manifest_path).unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&manifest_path)
+            .unwrap();
+
+        let error = detach_to_local(&root, "sample")
+            .expect_err("a manifest held without delete sharing must block the commit");
+        assert!(error.contains("could not commit detached skill metadata"), "{error}");
+        assert_eq!(fs::read(&manifest_path).unwrap(), before_manifest);
+        assert_eq!(tree_snapshot(&root), before_tree);
+        assert_eq!(root_entry_names(&root), before_entries);
+        assert!(
+            !root_entry_names(&root)
+                .iter()
+                .any(|name| name.starts_with(".detach-")),
+            "the cleanup guard removes the temporary manifest after a real rename failure"
+        );
+        assert_eq!(installed(&root, "app").unwrap()[0].origin, "github");
+
+        drop(held);
+        detach_to_local(&root, "sample").unwrap();
+        assert_eq!(installed(&root, "app").unwrap()[0].origin, "local");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// Legacy origin-less manifests with valid repository provenance remain
+    /// eligible, matching the update path's compatibility rule.
+    #[test]
+    fn detach_accepts_a_legacy_manifest_with_valid_repository() {
+        let root = local_root("detach-legacy");
+        write_origin_fixture(&root, legacy_manifest("acme/demo"));
+        detach_to_local(&root, "sample").unwrap();
+        let written: Manifest = serde_json::from_slice(
+            &fs::read(root.join("sample/.neelima-skill.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(written.schema, 2);
+        assert_eq!(written.origin.as_deref(), Some("local"));
+        assert_eq!(written.name, "X");
+        assert!(written.installed_at.is_some());
+        assert!(written.updated_at.is_some());
+        assert_eq!(
+            fs::read_to_string(root.join("sample/SKILL.md")).unwrap(),
+            ORIGIN_SKILL_MD
+        );
         let _ = fs::remove_dir_all(root);
     }
 }

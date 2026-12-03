@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neelima — Settings refresh</title>
+  <link rel="stylesheet" href="css/verde.css">
+  <link rel="stylesheet" href="css/settings.css">
+</head>
+<body data-theme="light">
+  <div class="app-frame">
+    <aside class="app-rail" aria-label="Main navigation">
+      <div class="brand-mark">N</div>
+      <div class="rail-group">
+        <button class="rail-icon" title="Home" aria-label="Home">⌂</button>
+        <button class="rail-icon" title="Projects" aria-label="Projects">▤</button>
+        <button class="rail-icon" title="Browser" aria-label="Browser">◫</button>
+        <button class="rail-icon" title="Search" aria-label="Search">⌕</button>
+        <button class="rail-icon" title="Tools" aria-label="Tools">⌘</button>
+      </div>
+      <div class="rail-bottom">
+        <button class="rail-icon active" title="Settings" aria-label="Settings">⚙</button>
+        <div class="avatar">A</div>
+      </div>
+    </aside>
+
+    <main class="settings-window">
+      <header class="window-bar">
+        <div class="window-context"><span class="context-dot"></span><span>Neelima</span><span class="slash">/</span><strong>Settings</strong></div>
+        <div class="window-actions"><span class="local-indicator"><i></i> Local workspace</span><button class="window-control" aria-label="More">···</button></div>
+      </header>
+
+      <div class="settings-layout">
+        <aside class="settings-sidebar">
+          <div class="settings-heading">
+            <div class="eyebrow">PREFERENCES</div>
+            <h1>Settings</h1>
+            <p>Configure how Neelima works.</p>
+          </div>
+          <nav class="settings-nav" aria-label="Settings sections">
+            <button class="settings-nav-item active" data-tab="appearance"><span class="nav-symbol">◐</span><span>Appearance</span></button>
+            <button class="settings-nav-item" data-tab="providers"><span class="nav-symbol">⌁</span><span>API Providers</span><span class="nav-count">01</span></button>
+            <button class="settings-nav-item" data-tab="models"><span class="nav-symbol">▧</span><span>Local models</span></button>
+            <div class="nav-separator"></div>
+            <button class="settings-nav-item" data-tab="context"><span class="nav-symbol">▤</span><span>Context</span></button>
+            <button class="settings-nav-item" data-tab="skills"><span class="nav-symbol">✳</span><span>Skills</span></button>
+            <button class="settings-nav-item" data-tab="safety"><span class="nav-symbol">⛨</span><span>Safety</span></button>
+            <div class="nav-separator"></div>
+            <button class="settings-nav-item" data-tab="about"><span class="nav-symbol">ⓘ</span><span>About Neelima</span></button>
+          </nav>
+          <div class="sidebar-foot"><span class="foot-dot"></span><span>Settings are stored locally</span></div>
+        </aside>
+
+        <section class="settings-content">
+          <div class="content-topline">
+            <div class="breadcrumb"><span>Preferences</span><span>/</span><strong id="crumb">Appearance</strong></div>
+            <div class="save-state"><span class="saved-check">✓</span> All changes saved</div>
+          </div>
+
+          <section class="tab-panel active" id="appearance">
+            <div class="page-intro">
+              <div><div class="eyebrow">INTERFACE</div><h2>Appearance</h2><p>Make Neelima feel comfortable to work in.</p></div>
+            </div>
+            <div class="setting-section">
+              <div class="section-copy"><h3>Theme</h3><p>Choose the colour scheme used across the desktop app.</p></div>
+              <div class="theme-options">
+                <button class="theme-choice selected" data-theme-choice="light"><span class="theme-preview light-preview"><i></i><b></b><em></em></span><span>Light</span><span class="choice-check">✓</span></button>
+                <button class="theme-choice" data-theme-choice="dark"><span class="theme-preview dark-preview"><i></i><b></b><em></em></span><span>Dark</span></button>
+                <button class="theme-choice" data-theme-choice="pure-dark"><span class="theme-preview black-preview"><i></i><b></b><em></em></span><span>Pure dark</span></button>
+                <button class="theme-choice" data-theme-choice="system"><span class="theme-preview system-preview"><i></i><b></b><em></em></span><span>System</span></button>
+              </div>
+            </div>
+            <div class="setting-section">
+              <div class="section-copy"><h3>Accent colour</h3><p>Verde emerald is the default accent.</p></div>
+              <div class="accent-row"><button class="accent-swatch active" aria-label="Emerald"></button><button class="accent-swatch blue" aria-label="Blue"></button><button class="accent-swatch violet" aria-label="Violet"></button><button class="accent-swatch amber" aria-label="Amber"></button><span class="accent-note">Emerald · Default</span></div>
+            </div>
+            <div class="setting-section last">
+              <div class="section-copy"><h3>Custom theme</h3><p>Use your own background, surface, text and accent colours.</p></div>
+              <button class="secondary-button">Open theme editor <span>↗</span></button>
+            </div>
+          </section>
+
+          <section class="tab-panel" id="providers">
+            <div class="page-intro">
+              <div><div class="eyebrow">MODEL CONNECTIONS</div><h2>API Providers</h2><p>Connect hosted model APIs for tasks in Neelima.</p></div>
+              <span class="local-tag"><i></i> Managed by Neelima core</span>
+            </div>
+            <div class="security-note">
+              <span class="note-icon">⌑</span>
+              <div><strong>Your API keys stay private</strong><p>Keys are sealed with Windows DPAPI. They are never written to settings.json, shown again, or returned to this screen.</p></div>
+            </div>
+            <div class="provider-section-head"><div><h3>Configured providers</h3><p>Providers available to new tasks.</p></div><span class="subtle-count">0 configured</span></div>
+            <div class="empty-provider">
+              <div class="empty-provider-icon">⌁</div>
+              <strong>No API providers connected</strong>
+              <p>Add a provider below to use its official API. Website sign-in is separate from API access.</p>
+            </div>
+            <div class="provider-section-head catalog-head"><div><h3>Add a provider</h3><p>Choose a preset or configure a compatible endpoint.</p></div></div>
+            <div class="provider-grid">
+              <button class="provider-option" data-provider="OpenAI"><span class="provider-monogram">O</span><span><b>OpenAI</b><small>api.openai.com</small></span><span class="option-plus">+</span></button>
+              <button class="provider-option" data-provider="Anthropic"><span class="provider-monogram anth">A</span><span><b>Anthropic</b><small>api.anthropic.com</small></span><span class="option-plus">+</span></button>
+              <button class="provider-option" data-provider="Gemini"><span class="provider-monogram gem">G</span><span><b>Gemini</b><small>generativelanguage.googleapis.com</small></span><span class="option-plus">+</span></button>
+              <button class="provider-option" data-provider="DeepSeek"><span class="provider-monogram deep">D</span><span><b>DeepSeek</b><small>api.deepseek.com</small></span><span class="option-plus">+</span></button>
+              <button class="provider-option" data-provider="NVIDIA"><span class="provider-monogram nv">N</span><span><b>NVIDIA</b><small>integrate.api.nvidia.com</small></span><span class="option-plus">+</span></button>
+              <button class="provider-option" data-provider="OpenRouter"><span class="provider-monogram route">R</span><span><b>OpenRouter</b><small>openrouter.ai/api</small></span><span class="option-plus">+</span></button>
+              <button class="provider-option custom-provider" data-provider="Custom"><span class="provider-monogram custom">＋</span><span><b>Custom endpoint</b><small>OpenAI-compatible HTTPS</small></span><span class="option-plus">+</span></button>
+            </div>
+            <p class="provider-footnote">API usage, billing, quotas and provider terms are governed by each provider. Neelima does not estimate usage or cost.</p>
+            <div class="add-provider-form" id="add-form" hidden>
+              <div class="form-head"><div><div class="eyebrow">NEW CONNECTION</div><h3 id="form-title">Add provider</h3></div><button class="icon-close" id="close-form" aria-label="Close">×</button></div>
+              <div class="form-grid">
+                <label>Display name<input id="provider-name" placeholder="Provider name"></label>
+                <label>Model ID<input placeholder="Model ID (optional)"></label>
+                <label class="full custom-url" hidden>Base URL<input placeholder="https://api.example.com/v1"></label>
+                <label class="full">API key<input type="password" placeholder="Paste API key — encrypted when saved"></label>
+              </div>
+              <p class="form-hint">Use an official API key. It cannot be read back by the UI after saving.</p>
+              <div class="form-actions"><button class="primary-button" id="save-provider">Save provider</button><button class="secondary-button" id="cancel-provider">Cancel</button></div>
+            </div>
+          </section>
+
+          <section class="tab-panel" id="models">
+            <div class="page-intro"><div><div class="eyebrow">ON-DEVICE INFERENCE</div><h2>Local models</h2><p>Connect to model servers running on this machine.</p></div></div>
+            <div class="provider-section-head"><div><h3>Model servers</h3><p>Start a server, save its endpoint and test the connection.</p></div></div>
+            <div class="server-card"><div class="server-head"><div><b>Ollama</b><span class="server-state">Not connected</span></div><code>localhost:11434</code></div><label>Endpoint<input value="http://localhost:11434"></label><div class="server-actions"><button class="secondary-button">Test connection</button><button class="primary-button">Save endpoint</button></div></div>
+            <div class="server-card"><div class="server-head"><div><b>LM Studio</b><span class="server-state">Not connected</span></div><code>localhost:1234</code></div><label>Endpoint<input value="http://localhost:1234/v1"></label><div class="server-actions"><button class="secondary-button">Test connection</button><button class="primary-button">Save endpoint</button></div></div>
+          </section>
+
+          <section class="tab-panel" id="context">
+            <div class="page-intro"><div><div class="eyebrow">WORKSPACE INPUT</div><h2>Context</h2><p>Control how much workspace information is included with a task.</p></div></div>
+            <div class="setting-card"><div class="setting-line"><div><b>Workspace context</b><p>Allow Neelima to include relevant files and project context.</p></div><button class="toggle on" aria-label="Workspace context enabled"><i></i></button></div><div class="setting-line"><div><b>Context budget</b><p>Maximum context allocated to workspace material.</p></div><select><option>Balanced</option><option>Conservative</option><option>Expanded</option></select></div><div class="setting-line"><div><b>Maximum files</b><p>Limit the number of files considered for a task.</p></div><input class="short-input" value="20"></div></div>
+          </section>
+
+          <section class="tab-panel" id="skills">
+            <div class="page-intro"><div><div class="eyebrow">CAPABILITIES</div><h2>Skills</h2><p>Manage the skills Neelima can use during tasks.</p></div></div>
+            <div class="empty-simple"><span>✳</span><h3>Skill management</h3><p>Installed skills and their controls appear here.</p><button class="secondary-button">Open skills marketplace</button></div>
+          </section>
+
+          <section class="tab-panel" id="safety">
+            <div class="page-intro"><div><div class="eyebrow">EXECUTION CONTROLS</div><h2>Safety</h2><p>Set boundaries for commands, permissions and task execution.</p></div></div>
+            <div class="setting-card">
+              <div class="setting-line"><div><b>Permission mode</b><p>Choose when Neelima must ask before acting.</p></div><select><option>Ask before sensitive actions</option><option>Always ask</option><option>Automatic</option></select></div>
+              <div class="setting-line"><div><b>Emergency stop</b><p>Keyboard shortcut to stop the current task.</p></div><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Esc</kbd></div>
+              <div class="setting-line"><div><b>Shell command override</b><p>Allow configured shell execution overrides.</p></div><button class="toggle" aria-label="Shell override disabled"><i></i></button></div>
+              <div class="setting-line"><div><b>Execution timeout</b><p>Maximum time a command can run.</p></div><select><option>10 minutes</option><option>5 minutes</option><option>30 minutes</option></select></div>
+            </div>
+          </section>
+
+          <section class="tab-panel" id="about">
+            <div class="page-intro"><div><div class="eyebrow">INFORMATION</div><h2>About Neelima</h2><p>Local desktop coding agent.</p></div></div>
+            <div class="about-card"><div class="brand-mark large">N</div><div><h3>Neelima</h3><p>Desktop coding agent</p><span class="version">Version information is supplied by the installed application.</span></div></div>
+          </section>
+
+          <footer class="settings-footer"><span>Neelima · Settings</span><div><button class="footer-cancel">Cancel</button><button class="primary-button" id="save-settings">Save changes</button></div></footer>
+        </section>
+      </div>
+    </main>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <script src="js/settings.js"></script>
+</body>
+</html>

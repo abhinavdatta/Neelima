@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
-import { providerStateLabel } from "../providerStatus";
+import { providerSessionLabel, providerStateLabel } from "../providerStatus";
 import { Icon } from "./Icon";
 
 export function ProviderPane() {
@@ -110,80 +110,108 @@ export function ProviderPane() {
   const connectionLooksUsable = diagnostic?.connected === true
     || (composerReady && (matchedMarkers.length > 0 || s.providerLoginState === "logged_in"));
 
-  const status = s.providerLoginState === "logged_in"
-    ? "Session ready"
-    : s.providerLoginState === "logged_out"
-      ? "Sign-in needed"
-      : s.providerLoginState === "challenge"
-        ? "Verification required"
-        : s.providerLoginState === "loading"
-          ? "Provider page loading"
-      : s.providerMounted
-        ? "Session status unknown"
-        : "Not signed in";
+  const status = providerSessionLabel(s.providerLoginState, s.providerMounted);
+  const sessionTone = !s.providerMounted
+    ? "neutral"
+    : s.providerLoginState === "logged_in"
+      ? "ok"
+      : s.providerLoginState === "challenge" || s.providerLoginState === "logged_out"
+        ? "warn"
+        : "neutral";
 
   return (
-    <section class="provider-pane" aria-label="Provider sign-in">
+    <section class="provider-pane" aria-label="Browser">
       <header class="provider-auth-header">
         <div class="provider-auth-title">
-          <span class="provider-auth-icon"><Icon name="spark" size={17} /></span>
-          <span>{s.providerAuthOpen ? "Sign-in window" : "Provider sign-in"}</span>
+          <span class="provider-auth-icon"><Icon name={s.providerAuthOpen ? "spark" : "compass"} size={17} /></span>
+          <span>{s.providerAuthOpen ? "Sign-in window" : "Browser"}</span>
         </div>
         <button class="provider-return" onClick={s.providerAuthOpen ? hideLogin : () => setState({ view: "chat", providerAuthOpen: false })}>
           {s.providerAuthOpen ? "Hide window" : <><Icon name="arrow-left" size={14} /> Back to chat</>}
         </button>
       </header>
-      <div class="provider-host" ref={host}>
+      <div class={s.providerAuthOpen ? "provider-host" : "provider-host provider-host-page"} ref={host}>
         {!s.providerAuthOpen ? (
-          <div class="provider-auth-card">
-            <div class="provider-auth-mark"><Icon name="spark" size={22} /></div>
-            <div class="provider-status-line">{selectedProfile?.name ?? "No provider selected"}<span>{status}</span><span class={`provider-status-dot ${s.providerLoginState === "logged_in" ? "ready" : ""}`} /></div>
-            <h2>{selectedProfile ? `Sign in to ${selectedProfile.name}` : "Choose a provider in Settings"}</h2>
-            <p>Sign in here, then continue in Neelima chat.</p>
-            {s.providerLoginReason && s.providerLoginState !== "logged_in" ? <p class="dim">{s.providerLoginReason}</p> : null}
-            {s.providerRequest ? <p class="dim">Last provider request: {providerStateLabel(s.providerRequest.state)}{s.providerEventNote ? ` · ${s.providerEventNote}` : ""}</p> : null}
-            <button class="provider-primary" onClick={openLogin}>
-              {selectedProfile ? (s.providerMounted ? "Manage sign-in" : "Open sign-in window") : "Open Settings"}
-              {selectedProfile ? <Icon name="arrow-up-right" size={15} /> : <Icon name="settings" size={15} />}
-            </button>
-            {s.providerMounted ? <button class="provider-test" disabled={checking} onClick={() => void testConnection()}>{checking ? "Checking provider…" : "Test connection"}</button> : null}
-            {selectedProfile ? <button class="provider-test" disabled={probing} onClick={() => void runReadyCheck()}>{probing ? "Running READY check…" : "Send READY check"}</button> : null}
-            {probe ? (
-              <div class={`provider-diagnostic ${probe.ready ? "success" : "failure"}`} role="status" aria-live="polite">
-                <strong>{probe.ok ? (probe.ready ? "READY check passed" : "Reply captured (not READY)") : "READY check failed"}</strong>
-                {probe.error ? <span>{probe.error}</span> : <span>Captured after {probe.elapsed_ms} ms. This is the reply Neelima received through its normal pipeline.</span>}
-                {probe.reply ? <pre class="tool-out">{String(probe.reply).slice(0, 2000)}</pre> : null}
-                {probe.request_id ? <small>request {probe.request_id}</small> : null}
-              </div>
-            ) : null}
-            {s.providerMounted && s.providerLoginState !== "logged_in" ? (
-              <button class="provider-test" onClick={() => { cmd.providerMarkSignedIn().catch(() => {}); setState({ providerLoginState: "logged_in", providerBridgeError: null }); toast("success", "Marked as signed in. Continue in Neelima chat."); }}>I'm signed in</button>
-            ) : null}
-            <details class="provider-advanced">
-              <summary>Connection options</summary>
+          <div class="browser-page page-stack">
+            <header class="page-head">
               <div>
-                {s.providerMounted ? <button class="danger" onClick={() => cmd.providersClose().catch((error) => toast("error", String(error)))}>Close provider session</button> : <span>Browser sign-in is isolated from Neelima's workspace and chat.</span>}
+                <div class="eyebrow">Provider session</div>
+                <h2 class="page-title">Browser</h2>
+                <p class="page-sub">Manage provider sign-in sessions and test connectivity. Not a general-purpose browser.</p>
               </div>
-            </details>
-            {diagnostic ? (
-              <div class={`provider-diagnostic ${diagnostic.connected || connectionLooksUsable ? "success" : "failure"}`} role="status" aria-live="polite">
-                <strong>{diagnostic.connected || connectionLooksUsable ? "Connection ready" : diagnostic.status === "loading" ? "Still loading" : "Connection not ready"}</strong>
-                <span>{diagnostic.message}</span>
-                {diagnostic.ping_ms != null ? <small>Bridge responded in {diagnostic.ping_ms} ms · sign-in: {diagnostic.login_state ?? "unknown"} · composer: {diagnostic.input_found ? "found" : "missing"}{diagnostic.visibility_state ? ` · page: ${diagnostic.visibility_state}` : ""}</small> : null}
-                {matchedMarkers.length ? <small>Signed-in evidence: {matchedMarkers.slice(0, 6).join(", ")}</small> : null}
-                <div class="approval-actions">
-                  <button class="link" onClick={() => void (async () => {
-                    // Step 2 (I): attach the backend's metadata-only request
-                    // lifecycle log (all providers) to the copied report.
-                    const requestLog = await cmd.requestLog().catch(() => [] as any[]);
-                    navigator.clipboard.writeText(JSON.stringify({ ...diagnostic, provider_events: s.providerEvents, request_log: requestLog }, null, 2))
-                      .then(() => toast("success", "Diagnostics copied to the clipboard."))
-                      .catch(() => toast("error", "Could not copy diagnostics."));
-                  })()}>Copy diagnostics</button>
+            </header>
+
+            <div class="browser-grid">
+              <section class="card browser-card">
+                <div class="card-head">
+                  <div>
+                    <h3>Active provider session</h3>
+                    <p class="micro">Sign-in stays inside the isolated provider window.</p>
+                  </div>
+                  <span class={`status-pill ${sessionTone}`}>{status}</span>
                 </div>
-              </div>
-            ) : null}
-            <p class="provider-disclaimer">Website adapters can change when providers update their sites. Signing in does not grant API access.</p>
+                <div class="kv-list">
+                  <div class="kv"><span>Provider</span><strong>{selectedProfile?.name ?? "No provider selected"}</strong></div>
+                  <div class="kv"><span>Session state</span><strong>{s.providerMounted ? status : "No provider window open"}</strong></div>
+                  {selectedProfile?.url ? <div class="kv"><span>Provider page</span><strong class="mono" title={selectedProfile.url}>{selectedProfile.url}</strong></div> : null}
+                  {s.providerRequest ? <div class="kv"><span>Last request</span><strong>{providerStateLabel(s.providerRequest.state)}{s.providerEventNote ? ` · ${s.providerEventNote}` : ""}</strong></div> : null}
+                </div>
+                {s.providerLoginReason && s.providerLoginState !== "logged_in" ? <p class="browser-reason">{s.providerLoginReason}</p> : null}
+                <div class="card-actions">
+                  <button class="btn-ok" onClick={() => void openLogin()}>
+                    {selectedProfile ? (s.providerMounted ? "Manage sign-in" : "Open sign-in window") : "Open Settings"}
+                    {selectedProfile ? <Icon name="arrow-up-right" size={15} /> : <Icon name="settings" size={15} />}
+                  </button>
+                  {s.providerMounted ? (
+                    <button class="btn-quiet" onClick={() => { void cmd.providersClose().catch((error) => toast("error", String(error))); }}>Close session</button>
+                  ) : null}
+                  <button class="btn-quiet" onClick={() => setState({ view: "chat", providerAuthOpen: false })}>Back to chat</button>
+                </div>
+              </section>
+
+              <section class="card browser-card">
+                <div class="card-head">
+                  <div>
+                    <h3>Connection checks</h3>
+                    <p class="micro">Check provider reachability and configuration.</p>
+                  </div>
+                </div>
+                <div class="card-actions check-actions">
+                  <button class="btn-ok" disabled={checking} onClick={() => void testConnection()}>{checking ? "Checking provider…" : "Test connection"}</button>
+                  <button class="btn-quiet" disabled={!selectedProfile || probing} onClick={() => void runReadyCheck()}>{probing ? "Running READY check…" : "Run READY check"}</button>
+                </div>
+                {diagnostic ? (
+                  <div class={`provider-diagnostic ${diagnostic.connected || connectionLooksUsable ? "success" : "failure"}`} role="status" aria-live="polite">
+                    <strong>{diagnostic.connected || connectionLooksUsable ? "Connection ready" : diagnostic.status === "loading" ? "Still loading" : "Connection not ready"}</strong>
+                    <span>{diagnostic.message}</span>
+                    {diagnostic.ping_ms != null ? <small>Bridge responded in {diagnostic.ping_ms} ms · sign-in: {diagnostic.login_state ?? "unknown"} · composer: {diagnostic.input_found ? "found" : "missing"}{diagnostic.visibility_state ? ` · page: ${diagnostic.visibility_state}` : ""}</small> : null}
+                    {matchedMarkers.length ? <small>Signed-in evidence: {matchedMarkers.slice(0, 6).join(", ")}</small> : null}
+                    <button class="link" onClick={() => void (async () => {
+                      const requestLog = await cmd.requestLog().catch(() => [] as any[]);
+                      navigator.clipboard.writeText(JSON.stringify({ ...diagnostic, provider_events: s.providerEvents, request_log: requestLog }, null, 2))
+                        .then(() => toast("success", "Diagnostics copied to the clipboard."))
+                        .catch(() => toast("error", "Could not copy diagnostics."));
+                    })()}>Copy diagnostics</button>
+                  </div>
+                ) : (
+                  <p class="micro no-result">No recent diagnostic result.</p>
+                )}
+                {probe ? (
+                  <div class={`provider-diagnostic ${probe.ready ? "success" : "failure"}`} role="status" aria-live="polite">
+                    <strong>{probe.ok ? (probe.ready ? "READY check passed" : "Reply captured (not READY)") : "READY check failed"}</strong>
+                    {probe.error ? <span>{probe.error}</span> : <span>Captured after {probe.elapsed_ms} ms. This is the reply Neelima received through its normal pipeline.</span>}
+                    {probe.reply ? <pre class="tool-out">{String(probe.reply).slice(0, 2000)}</pre> : null}
+                    {probe.request_id ? <small>request {probe.request_id}</small> : null}
+                  </div>
+                ) : null}
+              </section>
+            </div>
+
+            <section class="card browser-card browser-note">
+              <p>The provider window handles sign-in and may also be used for task execution and skill authoring.</p>
+              <p>Provider session data is stored locally on this device.</p>
+              <p class="provider-disclaimer">Website adapters can change when providers update their sites. Signing in does not grant API access.</p>
+            </section>
           </div>
         ) : null}
       </div>

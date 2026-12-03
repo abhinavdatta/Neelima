@@ -28,6 +28,8 @@ import {
   docsAfterConflictRebase, docsAfterSave, docDir, docName, docDirty, openDocument, tabKeyAction,
 } from "../editorTabs";
 import { Icon } from "./Icon";
+import type { IconName } from "./Icon";
+import { ContextMenu } from "./ContextMenu";
 import { Tabs } from "./ui/Tabs";
 import { trapTab } from "../focusTrap";
 import { isUsableFocusTarget, restoreFocus } from "../focusRestore";
@@ -41,12 +43,14 @@ import type { PreviewController, PreviewData } from "../previewCache";
 import {
   SPLIT_DEFAULT_WIDTH, clampSplitWidth, normalizeStoredSplitWidth, splitBounds,
 } from "../splitPane";
-import { absoluteWorkspacePath, fileMenuItems, menuIndexForKey } from "../fileMenu";
+import { absoluteWorkspacePath, fileMenuItems } from "../fileMenu";
 import type { FileMenuAction } from "../fileMenu";
 import {
-  TreeMeta, TreeNode, applyListing, expandedDirPaths, listingMeta, listingNotice,
+  TreeMeta, TreeNode, applyListing, expandedDirPaths, filterTree, listingMeta, listingNotice,
   nodesFromEntries, replaceNode, setNodeError, treeKeyAction, visibleRows,
 } from "../fileTree";
+import { fileBadge, fileKind } from "../statusBar";
+import { workspaceName } from "../shell";
 
 interface FilePreview extends PreviewData {}
 
@@ -68,6 +72,8 @@ export function FileTree() {
   const [openingEditor, setOpeningEditor] = useState(false);
   // Unsaved-close confirmation: the document awaiting the user's decision.
   const [confirmClose, setConfirmClose] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<string | null>(null);
+  const [renameBusy, setRenameBusy] = useState(false);
   // 3Q-4B: the control that asked to close a tab, and the next focus move to
   // make once the render it belongs to has committed.
   const closeOpener = useRef<Element | null>(null);
@@ -92,6 +98,10 @@ export function FileTree() {
   const [rootMeta, setRootMeta] = useState<TreeMeta | null>(null);
   const [loadingDirs, setLoadingDirs] = useState<string[]>([]);
   const [focusPath, setFocusPath] = useState("");
+  // Explorer filter is client-side over the loaded tree (never an invented
+  // disk search). The inspector is optional and collapsed by default.
+  const [filter, setFilter] = useState("");
+  const [inspectorOpen, setInspectorOpen] = useState(false);
 
   const docs: DocRec[] = s.editorDocs ?? [];
   const activeDoc = s.editorActivePath ? docs.find((d) => d.path === s.editorActivePath) ?? null : null;
@@ -440,6 +450,9 @@ export function FileTree() {
     // An open document is already available in the editor pane; selecting it
     // shows that tab instead of a separate preview of the same path.
     if (activateOpenDoc(node.path)) return;
+    // The preview is not the editor; do not keep reporting a caret that is no
+    // longer on screen.
+    setState({ editorCursor: null });
     previewCtl.select(workspace, node.path);
   };
 
@@ -448,11 +461,6 @@ export function FileTree() {
     if (!path) return;
     setSelectedPath(path);
     if (activateOpenDoc(path)) return;
-    const known = previewCtl.peek(workspace ?? "", path);
-    if (known?.has_more) {
-      toast("warn", `${path} is large; it previews in pages. Open it from the preview pane after paging to the part you need.`);
-      return;
-    }
     if (openingEditor) return;
     setOpeningEditor(true);
     setLoadingPath(path);
@@ -468,6 +476,47 @@ export function FileTree() {
     } finally {
       setOpeningEditor(false);
       setLoadingPath(null);
+    }
+  };
+
+  const renameFile = async (path: string, nextName: string) => {
+    if (!workspace || renameBusy) return;
+    const open = (getState().editorDocs ?? []).find((doc) => doc.path === path);
+    if (open && docDirty(open)) {
+      toast("warn", "Save or discard your changes before renaming this file.");
+      return;
+    }
+    setRenameBusy(true);
+    try {
+      const result = await cmd.fileRename(path, nextName);
+      // A renamed path can no longer identify an open tab. Close the clean tab
+      // and let the user reopen the file at its new name.
+      const current = getState().editorDocs ?? [];
+      if (current.some((doc) => doc.path === path)) {
+        const remaining = current.filter((doc) => doc.path !== path);
+        const activePath = getState().editorActivePath;
+        setState({
+          editorDocs: remaining,
+          editorActivePath: activePath === path ? (remaining[remaining.length - 1]?.path ?? "") : activePath,
+        });
+      }
+      clearPreview();
+      setSelectedPath(result.path);
+      setRenameTarget(null);
+      try {
+        const parent = docDir(result.path);
+        const listing = await cmd.tree(parent);
+        setRoots((previous) => mergeListing(previous, listing));
+        if (!parent) setRootMeta(listingMeta(listing));
+      } catch (error) {
+        toast("warn", `The file was renamed, but the explorer could not refresh: ${String(error)}`);
+      }
+      if (getState().activeWorkspacePath === workspace) previewCtl.select(workspace, result.path);
+      toast("success", `Renamed ${result.from} to ${result.path}.`);
+    } catch (error) {
+      toast("error", `Could not rename the file: ${String(error)}`);
+    } finally {
+      setRenameBusy(false);
     }
   };
 
@@ -647,7 +696,7 @@ export function FileTree() {
     const target = event.target as HTMLElement | null;
     const rowElement = target?.closest?.(".ft-row") as HTMLElement | null;
     if (!rowElement) return;
-    const rows = visibleRows(roots);
+    const rows = visibleRows(filteredRoots);
     // Use the focused row itself, not the focusPath state: a key press can
     // arrive in the same tick as focus moved (before that state re-renders),
     // and acting on the previously focused row would expand/activate the
@@ -705,6 +754,7 @@ export function FileTree() {
       else if (workspace) previewCtl.select(workspace, path);
       return;
     }
+    if (action === "rename") { setRenameTarget(path); return; }
     if (action === "copy-relative") { await copyPath(path, false); return; }
     if (action === "copy-absolute") { await copyPath(path, true); return; }
     if (action === "share") { await shareFileFromDisk(path); return; }
@@ -713,12 +763,18 @@ export function FileTree() {
   // Keep exactly one tab stop even when a refresh removes the focused path:
   // a roving tabindex that points at a vanished row would strand keyboard
   // users outside the tree.
-  const rowsForFocus = visibleRows(roots);
+  const filteredRoots = filter.trim() ? filterTree(roots, filter) : roots;
+  const rowsForFocus = visibleRows(filteredRoots);
   const focusableRowPath = rowsForFocus.some((row) => row.node.path === focusPath)
     ? focusPath
     : (rowsForFocus[0]?.node.path ?? "");
   const menuItems = fileMenuItems();
   const previewShown = !!previewPath;
+  const rootName = workspaceName(workspace) ?? "Workspace";
+  const shownPath = previewShown ? previewPath : active || selectedPath;
+  const breadcrumbs = [rootName, ...(shownPath ? shownPath.split(/[\\/]/).filter(Boolean) : [])];
+  const loadedFileCount = rowsForFocus.filter((row) => !row.node.dir).length;
+  const activeIsDirty = !!activeDoc && docDirty(activeDoc);
 
   const pane = previewShown
     ? <PreviewPane
@@ -727,10 +783,6 @@ export function FileTree() {
         loading={previewLoading}
         error={previewError}
         dirtyDraft={selectedDirty}
-        onOpen={() => void openInEditor(previewPath)}
-        onShare={() => void shareFileFromDisk(previewPath)}
-        onCopy={() => void copyPath(previewPath, false)}
-        onClose={clearPreview}
         onPaged={(offset) => {
           if (workspace) void previewCtl.load(workspace, previewPath, offset);
         }} />
@@ -739,10 +791,13 @@ export function FileTree() {
   return (
     <div class={`filetree file-workspace ${show ? "" : "collapsed"}`} ref={rootRef}>
       <div class="fw-explorer" style={`width: ${show ? paneWidth : 44}px`}>
-        <div class="ft-head">
-          <span>Files</span>
-          <div class="ft-head-actions">
-            <button class="ghost" title={
+        <div class="fw-explorer-head">
+          <div class="fw-explorer-title">
+            <strong>{show ? "Explorer" : "Files"}</strong>
+            {show ? <span title={workspace ?? undefined}>{rootName}</span> : null}
+          </div>
+          {show ? <div class="fw-explorer-actions ft-head-actions">
+            <button class="ghost icon-button" title={
               selectedDoc
                 ? `Share ${selectedPath} with the agent (current editor draft)`
                 : selectedPath
@@ -751,47 +806,69 @@ export function FileTree() {
             }
               aria-label={selectedPath ? `Share ${selectedPath} with agent` : `Share ${active} with agent`}
               disabled={!selectedPath && !activeDoc}
-              onClick={() => void shareSelection()}><Icon name="code" size={16} /></button>
-            <button class="ghost" title={treeStatus === "loading" ? "Refreshing…" : "Refresh (keeps expanded folders)"}
+              onClick={() => void shareSelection()}><Icon name="code" size={15} /></button>
+            <button class="ghost icon-button" title={treeStatus === "loading" ? "Refreshing…" : "Refresh (keeps expanded folders)"}
               aria-label="Refresh file tree" aria-busy={treeStatus === "loading"}
               disabled={treeStatus === "loading" || !workspace}
-              onClick={() => void refreshTree()}><Icon name="refresh" size={16} /></button>
-            <button class="ghost" title={show ? "Collapse explorer" : "Expand explorer"} aria-label={show ? "Collapse file tree" : "Expand file tree"} onClick={() => setShow(!show)}><Icon name={show ? "chevron-left" : "chevron-right"} size={16} /></button>
-          </div>
+              onClick={() => void refreshTree()}><Icon name="refresh" size={15} /></button>
+            <button class="ghost icon-button" title={show ? "Collapse explorer" : "Expand explorer"} aria-label={show ? "Collapse file tree" : "Expand file tree"} onClick={() => setShow(!show)}><Icon name={show ? "chevron-left" : "chevron-right"} size={15} /></button>
+          </div> : <button class="ghost icon-button" title="Expand explorer" aria-label="Expand file tree" onClick={() => setShow(true)}><Icon name="chevron-right" size={15} /></button>}
         </div>
         {show ? (
-          <div class="ft-body" role="tree" aria-label="Workspace files" aria-busy={treeStatus === "loading" || undefined}
-            onKeyDown={onTreeKeyDown}>            {!workspace ? <EmptyState class="ft-empty ft-empty-state" title="No workspace open" /> : null}
-            {workspace && treeStatus === "loading" && roots.length === 0
-              ? <Loading class="ft-loading" label="Loading workspace…" />
-              : null}
-            {workspace && treeStatus === "ready" && roots.length === 0
-              ? <EmptyState class="ft-empty ft-empty-state" title="This workspace is empty" />
-              : null}
-            {treeStatus === "error" && treeError ? (
-              <div class="ft-error" role="alert">
-                <span>{treeError}</span>
-                <button class="ghost" onClick={() => void refreshTree()}>Retry</button>
-              </div>
-            ) : null}
-            {rootMeta ? (() => {
-              const notice = listingNotice(rootMeta);
-              return notice ? <div class="ft-note" role="status">{notice}</div> : null;
-            })() : null}
-            {roots.map((n) => <NodeView key={n.path} node={n} depth={0} onToggle={toggle} loadingPath={loadingPath}
-              loadingDirs={loadingDirs}
-              focusablePath={focusableRowPath}
-              onFocusPath={setFocusPath}
-              onRowRef={(path, element) => { if (element) rowRefs.current.set(path, element); else rowRefs.current.delete(path); }}
-              selectedPath={selectedPath}
-              activeDocPath={active}
-              previewPath={previewPath}
-              dirtyPaths={dirtyPaths}
-              onSelect={selectNode}
-              onOpen={(path) => void openInEditor(path)}
-              onMenu={openMenu}
-              agentChanged={agentChanged} />)}
-          </div>
+          <>
+            <label class="fw-tree-filter">
+              <Icon name="search" size={13} />
+              <input
+                type="search"
+                value={filter}
+                placeholder="Filter loaded files"
+                aria-label="Filter loaded files"
+                spellcheck={false}
+                onInput={(event: any) => setFilter(event.currentTarget.value)}
+              />
+              {filter ? <button type="button" class="ghost icon-button fw-filter-clear" aria-label="Clear file filter" onClick={() => setFilter("")}><Icon name="close" size={12} /></button> : null}
+            </label>
+            <div class="ft-body" role="tree" aria-label="Workspace files" aria-busy={treeStatus === "loading" || undefined}
+              onKeyDown={onTreeKeyDown}>
+              {!workspace ? <EmptyState class="ft-empty ft-empty-state" title="No workspace open" /> : null}
+              {workspace && treeStatus === "loading" && roots.length === 0
+                ? <Loading class="ft-loading" label="Loading workspace…" />
+                : null}
+              {workspace && treeStatus === "ready" && roots.length === 0
+                ? <EmptyState class="ft-empty ft-empty-state" title="This workspace is empty" />
+                : null}
+              {filter && workspace && roots.length > 0 && filteredRoots.length === 0
+                ? <div class="ft-empty"><p>No loaded file matches “{filter}”.</p><button class="ghost" onClick={() => setFilter("")}>Clear filter</button></div>
+                : null}
+              {treeStatus === "error" && treeError ? (
+                <div class="ft-error" role="alert">
+                  <span>{treeError}</span>
+                  <button class="ghost" onClick={() => void refreshTree()}>Retry</button>
+                </div>
+              ) : null}
+              {rootMeta ? (() => {
+                const notice = listingNotice(rootMeta);
+                return notice ? <div class="ft-note" role="status">{notice}</div> : null;
+              })() : null}
+              {filteredRoots.map((n) => <NodeView key={n.path} node={n} depth={0} onToggle={toggle} loadingPath={loadingPath}
+                loadingDirs={loadingDirs}
+                focusablePath={focusableRowPath}
+                onFocusPath={setFocusPath}
+                onRowRef={(path, element) => { if (element) rowRefs.current.set(path, element); else rowRefs.current.delete(path); }}
+                selectedPath={selectedPath}
+                activeDocPath={active}
+                previewPath={previewPath}
+                dirtyPaths={dirtyPaths}
+                onSelect={selectNode}
+                onOpen={(path) => void openInEditor(path)}
+                onMenu={openMenu}
+                agentChanged={agentChanged} />)}
+            </div>
+            <div class="fw-explorer-foot">
+              <span>{loadedFileCount} loaded {loadedFileCount === 1 ? "file" : "files"}</span>
+              {docs.length ? <span>{docs.length} open</span> : null}
+            </div>
+          </>
         ) : null}
       </div>
       {show ? (
@@ -799,18 +876,29 @@ export function FileTree() {
           defaultWidth={clampSplitWidth(SPLIT_DEFAULT_WIDTH, bounds)}
           onWidth={setExplorerWidth} onCommit={persistWidth} />
       ) : null}
-      <section class="fw-editor" aria-label="File workspace" tabIndex={-1}>
+      <section class={`fw-editor ${previewShown ? "fw-previewing" : ""}`} aria-label="File workspace" tabIndex={-1}>
         <div class="fw-editor-bar">
-          <div class="fw-editor-title">
-            {previewShown
-              ? <span>{previewPath}{selectedDirty ? " · on disk (unsaved draft open in a tab)" : " · on disk"}</span>
-              : editorOpen
-                ? <span>{active}{docDirty(activeDoc!) ? " · unsaved draft" : " · saved"}</span>
-                : <span>No file selected</span>}
-          </div>
-          <div class="file-preview-actions">
-            {!previewShown && editorOpen && activeDoc ? (
+          <nav class="fw-breadcrumbs" aria-label="Current file path" title={shownPath || workspace || undefined}>
+            {breadcrumbs.map((part, index) => (
+              <span class="fw-crumb" key={`${part}-${index}`}>
+                {index ? <Icon name="chevron-right" size={11} /> : null}
+                <span class={index === breadcrumbs.length - 1 ? "fw-crumb-current" : undefined}>{part}</span>
+              </span>
+            ))}
+          </nav>
+          <div class={`fw-editor-actions${previewShown ? " file-preview-actions" : ""}`}>
+            {previewShown ? (
               <>
+                <button class="btn-yes" onClick={() => void openInEditor(previewPath)} disabled={previewLoading || !preview}>Open in editor</button>
+                <button class="btn-no" onClick={() => void shareFileFromDisk(previewPath)} disabled={!preview}>Share with chat</button>
+                <button class="ghost" onClick={() => setRenameTarget(previewPath)} disabled={previewLoading || !preview}>Rename</button>
+                <button class="ghost" onClick={() => void copyPath(previewPath, true)}>Copy path</button>
+                <button class="ghost icon-button" aria-label="Close preview" title="Close preview" onClick={clearPreview}><Icon name="close" size={15} /></button>
+              </>
+            ) : editorOpen && activeDoc ? (
+              <>
+                <button class="ghost" onClick={() => void shareEditorWithAgent()}>Share with chat</button>
+                <button class="ghost" onClick={() => setRenameTarget(activeDoc.path)}>Rename</button>
                 <button class="btn-yes" onClick={() => saveDoc(activeDoc)} disabled={!docDirty(activeDoc)}>Review &amp; save</button>
                 <button class="btn-no" aria-label="Close all open documents"
                   title={`Close all ${docs.length} document${docs.length > 1 ? "s" : ""}${docs.some(docDirty) ? " — unsaved changes will be confirmed" : ""}`}
@@ -818,14 +906,34 @@ export function FileTree() {
                     const firstDirty = docs.find(docDirty);
                     if (firstDirty) { closeOpener.current = document.activeElement; setConfirmClose(firstDirty.path); return; }
                     // Clean close-all: unmounting disposes every view.
-                    setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null });
+                    setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null, editorCursor: null });
                     clearPreview();
                   }}>Close all</button>
               </>
             ) : null}
+            <button
+              class={`ghost icon-button fw-inspector-toggle${inspectorOpen ? " active" : ""}`}
+              aria-label={inspectorOpen ? "Hide file inspector" : "Show file inspector"}
+              aria-pressed={inspectorOpen}
+              title={inspectorOpen ? "Hide inspector" : "Show inspector"}
+              onClick={() => setInspectorOpen(!inspectorOpen)}
+            ><Icon name="layers" size={15} /></button>
           </div>
         </div>
-        {editorOpen ? <Tabs ariaLabel="Open documents" active={active}
+        {shownPath ? (
+          <div class="fw-file-strip fw-editor-title">
+            <span class={`fw-file-badge kind-${fileKind(shownPath)}`} aria-hidden="true">{fileBadge(shownPath)}</span>
+            <div class="fw-file-strip-copy">
+              <strong>{docName(shownPath)}</strong>
+              <span title={shownPath}>{shownPath}</span>
+            </div>
+            <span class="fp-badge">{previewShown ? "on disk · read-only preview" : activeIsDirty ? "Editable · unsaved draft" : "Editable"}</span>
+            {previewShown && preview ? <span class="fw-file-meta">{preview.size_bytes.toLocaleString()} bytes</span> : null}
+            {!previewShown && activeDoc ? <span class="fw-file-meta">{activeIsDirty ? "Unsaved changes" : "Saved"}</span> : null}
+            {selectedDirty && previewShown ? <span class="fp-badge fp-badge-warn">unsaved draft open</span> : null}
+          </div>
+        ) : null}
+        {editorOpen ? <div class="fw-tabs"><Tabs ariaLabel="Open documents" active={active}
           items={docs.map((d) => ({
             id: d.path,
             label: docName(d.path),
@@ -833,27 +941,83 @@ export function FileTree() {
             dirty: docDirty(d),
           }))}
           onActivate={(p) => { setSelectedPath(p); activateOpenDoc(p); }}
-          onClose={requestCloseDocument} /> : null}
+          onClose={requestCloseDocument} /></div> : null}
         {pane}
         {editorOpen ? (
-          <div class="doc-editors" style={previewShown ? "display:none" : "display:block"}>
+          <div class="doc-editors" style={previewShown ? "display:none" : undefined}>
             {docs.map((d) => <DocEditor key={d.path} doc={d} visible={!previewShown && d.path === active} />)}
           </div>
         ) : null}
         {!editorOpen && !previewShown ? (
           // Focusable so closing the last tab has a deliberate, named destination
           // instead of dropping focus on document.body.
-          <div class="fw-empty-target" tabIndex={-1}>
-            <EmptyState title="No file open">
-              <p>Select a file to preview it · double-click or press Enter to open it in the editor.</p>
-              <p class="fw-empty-hint">↑ ↓ move · → expand a folder · Space previews · Shift+F10 opens the file menu</p>
-            </EmptyState>
+          <div class="fw-empty-target fw-start" tabIndex={-1}>
+            <div class="fw-start-icon" aria-hidden="true"><Icon name="code" size={26} /></div>
+            <h3>No file open</h3>
+            <p>Single-click previews the on-disk file. Double-click, press Enter, or use Open in editor to start an editable tab.</p>
+            <div class="fw-start-actions">
+              <button class="btn-quiet" onClick={() => void refreshTree()} disabled={!workspace || treeStatus === "loading"}><Icon name="refresh" size={13} /> Refresh</button>
+              <button class="btn-quiet" onClick={() => setState({ terminalOpen: true })}><Icon name="terminal" size={13} /> Show terminal</button>
+            </div>
+            <dl class="fw-start-facts">
+              <div><dt>Workspace</dt><dd title={workspace ?? undefined}>{rootName}</dd></div>
+              <div><dt>Loaded files</dt><dd>{loadedFileCount}</dd></div>
+              <div><dt>Open editors</dt><dd>{docs.length}</dd></div>
+            </dl>
+            <p class="fw-empty-hint">↑ ↓ move · → expand a folder · Space previews · Shift+F10 opens the file menu</p>
           </div>
         ) : null}
       </section>
+      {inspectorOpen ? <aside class="fw-inspector" aria-label="File inspector">
+        <div class="fw-inspector-head">
+          <strong>Inspector</strong>
+          <button class="ghost icon-button" aria-label="Close inspector" title="Close inspector" onClick={() => setInspectorOpen(false)}><Icon name="close" size={14} /></button>
+        </div>
+        <section class="fw-inspector-section">
+          <h5>Selection</h5>
+          {shownPath ? (
+            <>
+              <div class="fw-inspector-file">
+                <span class={`fw-file-badge kind-${fileKind(shownPath)}`} aria-hidden="true">{fileBadge(shownPath)}</span>
+                <strong title={shownPath}>{docName(shownPath)}</strong>
+              </div>
+              <p class="fw-inspector-path" title={shownPath}>{shownPath}</p>
+              <dl class="fw-inspector-facts">
+                <div><dt>Type</dt><dd>{previewShown ? "Preview" : "Editor draft"}</dd></div>
+                <div><dt>Access</dt><dd>{previewShown ? "Read-only" : "Review before write"}</dd></div>
+                {previewShown && preview ? <div><dt>Size</dt><dd>{preview.size_bytes.toLocaleString()} B</dd></div> : null}
+                {!previewShown && activeDoc ? <div><dt>Characters</dt><dd>{activeDoc.draft.length.toLocaleString()}</dd></div> : null}
+                <div><dt>State</dt><dd>{previewShown ? (selectedDirty ? "Disk + unsaved draft" : "On disk") : activeIsDirty ? "Unsaved" : "Saved"}</dd></div>
+              </dl>
+            </>
+          ) : <p class="fw-inspector-empty">Select a file in the explorer to inspect its type, size and save state.</p>}
+        </section>
+        <section class="fw-inspector-section">
+          <h5>Open editors</h5>
+          {docs.length ? <ul class="fw-inspector-list">
+            {docs.map((d) => <li key={d.path}>
+              <button class={`fw-inspector-doc${d.path === active && !previewShown ? " active" : ""}`} title={d.path} onClick={() => { setSelectedPath(d.path); activateOpenDoc(d.path); }}>
+                <span>{docName(d.path)}</span>
+                {docDirty(d) ? <span class="fw-inspector-dot" aria-label="Unsaved changes">•</span> : null}
+              </button>
+            </li>)}
+          </ul> : <p class="fw-inspector-empty">No editor tabs are open.</p>}
+        </section>
+        <section class="fw-inspector-section">
+          <h5>Workspace</h5>
+          <p class="fw-inspector-path" title={workspace ?? undefined}>{workspace ?? "No project folder selected"}</p>
+          <dl class="fw-inspector-facts">
+            <div><dt>Loaded files</dt><dd>{loadedFileCount}</dd></div>
+            <div><dt>Tree state</dt><dd>{treeStatus === "loading" ? "Loading" : treeStatus === "error" ? "Failed" : treeStatus === "ready" ? "Ready" : "Idle"}</dd></div>
+          </dl>
+        </section>
+      </aside> : null}
       {menu ? <FileContextMenu x={menu.x} y={menu.y} items={menuItems}
         onPick={(action) => void runMenuAction(action)}
         onClose={() => setMenu(null)} /> : null}
+      {renameTarget ? <RenameDialog path={renameTarget} busy={renameBusy}
+        onCancel={() => { if (!renameBusy) setRenameTarget(null); }}
+        onRename={(name) => void renameFile(renameTarget, name)} /> : null}
       {confirmClose ? <CloseConfirm
         docs={docs} path={confirmClose}
         onCancel={() => {
@@ -882,6 +1046,13 @@ export function FileTree() {
   );
 }
 
+function previewMark(path: string) {
+  const name = docName(path);
+  const dot = name.lastIndexOf(".");
+  const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1) : "txt";
+  return ext.slice(0, 3).toUpperCase();
+}
+
 /** Inline, read-only preview of the ON-DISK file. Replaces the old modal: it
  *  lives in the editor pane, so the explorer stays visible and selection is
  *  never hidden behind an overlay. The pane cannot write: it has no save path,
@@ -892,33 +1063,23 @@ function PreviewPane(props: {
   loading: boolean;
   error: string | null;
   dirtyDraft: boolean;
-  onOpen: () => void;
-  onShare: () => void;
-  onCopy: () => void;
-  onClose: () => void;
   onPaged: (offset: number) => void;
 }) {
   return (
     <div class="file-preview-pane" aria-label={`Preview of ${props.path}`}>
       <header class="file-preview-head">
         <div class="fp-title">
-          <strong>{docName(props.path)}</strong>
-          <span class="fp-badges">
-            <span class="fp-badge">Read-only preview</span>
+          <span class="fp-name-row">
+            <span class={`fp-mark kind-${fileKind(props.path)}`} aria-hidden="true">{previewMark(props.path)}</span>
+            <strong>{docName(props.path)}</strong>
             {props.dirtyDraft ? <span class="fp-badge fp-badge-warn">unsaved draft open in a tab</span> : null}
           </span>
           <small title={props.path}>
-            {props.path}
-            {props.preview ? ` · ${props.preview.size_bytes.toLocaleString()} bytes${props.preview.has_more ? " · paged" : " · whole file"}` : ""}
-            {" · on disk"}
+            {props.preview ? `${props.preview.size_bytes.toLocaleString()} bytes${props.preview.has_more ? " · paged, more below" : " · whole file"} · ` : ""}
+            on disk
           </small>
         </div>
-        <div class="file-preview-actions">
-          <button class="btn-yes" onClick={props.onOpen} disabled={props.loading || !props.preview}>Open in editor</button>
-          <button class="btn-no" onClick={props.onShare} disabled={!props.preview}>Share with chat</button>
-          <button class="ghost" onClick={props.onCopy} title="Copy the workspace-relative path">Copy path</button>
-          <button class="ghost icon-button" aria-label="Close preview" onClick={props.onClose}><Icon name="close" size={16} /></button>
-        </div>
+        <span class="fp-preview-mode">Read-only preview</span>
       </header>
       {props.loading ? (
         <div class="file-preview-loading" role="status" aria-busy="true">
@@ -935,27 +1096,80 @@ function PreviewPane(props: {
 }
 
 function FileContextMenu(props: { x: number; y: number; items: ReturnType<typeof fileMenuItems>; onPick: (a: FileMenuAction) => void; onClose: () => void }) {
-  const [index, setIndex] = useState(0);
-  const ref = useRef<HTMLDivElement>(null);
+  const iconFor: Record<FileMenuAction, IconName> = {
+    open: "file", preview: "search", rename: "more", "copy-relative": "code", "copy-absolute": "folder", share: "send",
+  };
+  return <ContextMenu
+    x={props.x}
+    y={props.y}
+    label="File actions"
+    class="ft-menu"
+    items={props.items.map((item) => ({
+      id: item.id,
+      label: item.label,
+      icon: <Icon name={iconFor[item.id]} size={15} />,
+      section: item.id === props.items[0]?.id ? "Workspace actions" : undefined,
+      onSelect: () => props.onPick(item.id),
+    }))}
+    onClose={props.onClose}
+  />;
+}
+
+function RenameDialog(props: { path: string; busy: boolean; onCancel: () => void; onRename: (name: string) => void }) {
+  const [name, setName] = useState(docName(props.path));
+  const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    ref.current?.focus();
+    input.current?.focus();
+    input.current?.select();
   }, []);
+  const submit = () => {
+    const trimmed = name.trim();
+    if (!trimmed) { setError("Enter a file name."); return; }
+    if (trimmed === docName(props.path)) { setError("Enter a different name."); return; }
+    if (trimmed === "." || trimmed === "..") { setError("That is not a file name."); return; }
+    if (trimmed.length > 255) { setError("Use 255 characters or fewer."); return; }
+    if (/[\\/<>:"|?*]/.test(trimmed) || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+      setError("Remove characters that are not allowed in a file name.");
+      return;
+    }
+    if (trimmed.endsWith(".")) { setError("A file name cannot end with a dot."); return; }
+    setError(null);
+    props.onRename(trimmed);
+  };
   return (
-    <div class="ft-menu" role="menu" aria-label="File actions" tabIndex={-1} ref={ref}
-      style={`left: ${props.x}px; top: ${props.y}px`}
-      onKeyDown={(event: KeyboardEvent) => {
-        if (event.key === "Escape") { event.preventDefault(); props.onClose(); return; }
-        if (event.key === "Enter") { event.preventDefault(); props.onPick(props.items[index].id); return; }
-        const next = menuIndexForKey(index, props.items.length, event.key);
-        if (next === null) return;
-        event.preventDefault();
-        setIndex(next);
-      }}>
-      {props.items.map((item, position) => (
-        <button key={item.id} role="menuitem" tabIndex={-1} class={position === index ? "ft-menu-active" : ""}
-          onMouseEnter={() => setIndex(position)}
-          onClick={() => props.onPick(item.id)}>{item.label}</button>
-      ))}
+    <div class="modal-backdrop" onClick={(event: MouseEvent) => { if (event.target === event.currentTarget && !props.busy) props.onCancel(); }}>
+      <section
+        class="modal rename-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="rename-title"
+        aria-busy={props.busy || undefined}
+        onClick={(event: MouseEvent) => event.stopPropagation()}
+        onKeyDown={(event: KeyboardEvent) => {
+          event.stopPropagation();
+          if (event.key === "Escape" && !props.busy) { event.preventDefault(); props.onCancel(); }
+          if (event.key === "Enter" && !props.busy) { event.preventDefault(); submit(); }
+        }}
+      >
+        <h2 id="rename-title">Rename file</h2>
+        <p class="rename-copy">Change the name of <code>{props.path}</code>. The file stays in the same folder and its contents are not changed.</p>
+        <label class="rename-field">New file name
+          <input
+            ref={input}
+            aria-label="New file name"
+            spellcheck={false}
+            value={name}
+            disabled={props.busy}
+            onInput={(event: any) => { setName(event.currentTarget.value); setError(null); }}
+          />
+        </label>
+        {error ? <p class="rename-error" role="alert">{error}</p> : null}
+        <div class="diff-actions rename-actions">
+          <button class="btn-no" disabled={props.busy} onClick={props.onCancel}>Cancel</button>
+          <button class="btn-yes" disabled={props.busy || !name.trim()} onClick={submit}>{props.busy ? "Renaming…" : "Rename file"}</button>
+        </div>
+      </section>
     </div>
   );
 }
@@ -967,10 +1181,14 @@ function FileContextMenu(props: { x: number; y: number; items: ReturnType<typeof
  * container, so every draft and every view state survives while browsing. */
 function DocEditor(props: { doc: DocRec; visible: boolean }) {
   return (
-    <div class="doc-editor" data-doc-path={props.doc.path} style={props.visible ? "display:block" : "display:none"} aria-hidden={props.visible ? undefined : "true"}>
+    <div class="doc-editor" data-doc-path={props.doc.path} style={props.visible ? "display:flex" : "display:none"} aria-hidden={props.visible ? undefined : "true"}>
       <EditorSlot path={props.doc.path} value={props.doc.draft} visible={props.visible}
         onInput={(text: string) => {
           setState((st) => ({ editorDocs: (st.editorDocs ?? []).map((d) => (d.path === props.doc.path ? { ...d, draft: text } : d)) }));
+        }}
+        onCursor={(position) => {
+          if (!props.visible) return;
+          setState({ editorCursor: { path: props.doc.path, ...position } });
         }} />
       <footer class="file-preview-foot">
         <span>{editStatus(props.doc.original, props.doc.draft)} · saving writes after you review the diff</span>
@@ -1059,7 +1277,13 @@ function CloseConfirm(props: { docs: DocRec[]; path: string; onCancel: () => voi
  * (value comes from the caller's draft; saving flows through the review
  * gate), so no alternative save route exists either way.
  */
-function EditorSlot(props: { path: string; value: string; visible: boolean; onInput: (text: string) => void }) {
+function EditorSlot(props: {
+  path: string;
+  value: string;
+  visible: boolean;
+  onInput: (text: string) => void;
+  onCursor?: (position: { line: number; column: number }) => void;
+}) {
   const [EditorComponent, setEditorComponent] = useState<any>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -1071,7 +1295,7 @@ function EditorSlot(props: { path: string; value: string; visible: boolean; onIn
     });
     return () => { alive = false; };
   }, []);
-  if (EditorComponent) return <EditorComponent path={props.path} value={props.value} visible={props.visible} onInput={props.onInput} />;
+  if (EditorComponent) return <EditorComponent path={props.path} value={props.value} visible={props.visible} onInput={props.onInput} onCursor={props.onCursor} />;
   if (failed) return (
     <textarea class="file-editor" aria-label={`Editing ${props.path}`} spellcheck={false} value={props.value}
       onInput={(event) => props.onInput((event.currentTarget as HTMLTextAreaElement).value)} />
@@ -1130,7 +1354,10 @@ function NodeView(props: {
           event.preventDefault();
           onMenu(node.path, event.clientX, event.clientY);
         }}>
-        <span class={`ft-caret ${open ? "ft-caret-open" : ""}`}>{node.dir ? <Icon name="chevron-right" size={13} /> : null}</span>
+        {node.dir ? <span class={`ft-caret ${open ? "ft-caret-open" : ""}`}><Icon name="chevron-right" size={13} /></span> : null}
+        {node.dir
+          ? <span class="ft-icon" aria-hidden="true"><Icon name="folder" size={13} /></span>
+          : <span class={`ft-badge kind-${fileKind(node.path)}`} aria-hidden="true">{fileBadge(node.path)}</span>}
         <span class={`ft-name ${node.dir ? "ft-dir" : "ft-file"}`}>{node.name}</span>
         {dirty ? <span class="ft-dirty-dot" title="Unsaved changes">•</span> : null}
         {agent ? <span class="ft-agent-dot" title={agent.title} aria-label={agent.title}>◆</span> : null}

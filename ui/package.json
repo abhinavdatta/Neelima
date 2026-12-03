@@ -1,7 +1,7 @@
 {
   "name": "neelima-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.6.20",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,6 +23,7 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.5.0",
     "@codemirror/view": "^6.35.0",
+    "@shayxo.dev/liquidglass": "^1.0.0",
     "@tauri-apps/api": "^2.5.0",
     "@xterm/addon-fit": "^0.10.0",
     "@xterm/xterm": "^5.5.0",

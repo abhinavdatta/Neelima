@@ -703,13 +703,14 @@ button { color: inherit; }
   overflow-y: auto;
 }
 .sidebar { overflow: hidden; }
-.rail-nav, .rail-bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 8px; }
+.rail-nav { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 8px; }
+.rail-nav { padding-top: 8px; }
 /* Primary nav stays at the top; the Settings group anchors to the bottom of
-   the rail. flex:none keeps both groups intact; margin-top:auto pushes the
-   bottom group down without absolute positioning. The rail column scrolls only
-   when the window is too short to fit everything, so Settings stays reachable. */
-.rail-nav, .rail-bottom { flex: none; }
-.rail-bottom { margin-top: auto; padding-top: 8px; padding-bottom: 4px; }
+   the rail in a distinct footer region, like the titlebar is distinct from
+   workspace content. The column scrolls only when the window is too short. */
+.rail-nav { flex: none; }
+.rail-footer { width: 100%; flex: none; margin-top: auto; padding: 8px 0 4px; border-top: 1px solid rgba(90, 119, 107, .2); background: rgba(255,255,255,.22); }
+.rail-bottom { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 0 8px; }
 .rail-nav .rail-logo { margin-bottom: 4px; }
 .rail-logo-mark { font-weight: 700; font-size: 18px; line-height: 1; color: #fff; }
 .rail-button, .rail-logo {
@@ -1377,7 +1378,9 @@ button { color: inherit; }
     z-index: 100;
     left: 10px;
     right: 10px;
-    bottom: 10px;
+    /* The application status footer owns the last 26px of the viewport.
+       Keep the floating navigation above it instead of covering it. */
+    bottom: 36px;
     width: auto;
     min-width: 0;
     height: 64px;
@@ -1391,8 +1394,9 @@ button { color: inherit; }
   }
   .rail-column { width: auto; min-width: 0; height: 100%; flex: 1; flex-direction: row; align-items: center; overflow: visible; }
   .rail-nav { width: auto; flex: 1; flex-direction: row; justify-content: space-around; gap: 6px; padding: 0; }
-  .rail-bottom { flex: none; flex-direction: row; gap: 4px; margin-top: 0; padding: 0; }
-  .rail-button, .rail-logo { width: 40px; min-width: 40px; height: 40px; flex-direction: row; gap: 0; border-radius: 50%; }
+  .rail-footer { display: flex; align-items: center; width: auto; height: 100%; margin-top: 0; padding: 0 0 0 8px; border-top: 0; border-left: 1px solid rgba(90, 119, 107, .2); background: transparent; }
+  .rail-bottom { flex: none; flex-direction: row; gap: 4px; margin: 0; padding: 0; }
+  .rail-button, .rail-logo { width: 40px; min-width: 40px; height: 40px; flex-direction: row; gap: 0; border-radius: 13px; }
   .rail-label { display: none; }
   .rail-popover { left: 10px; right: 10px; bottom: 84px; top: auto; width: auto; max-height: 56dvh; }
   .window-shell { height: 100dvh; }
@@ -2019,32 +2023,58 @@ html.party-mode #app { animation: egg-party 2s linear infinite; }
 .ft-row { cursor: pointer; user-select: none; position: relative; }
 .ft-row-selected {
   background: color-mix(in srgb, var(--theme-accent) 14%, transparent);
-  box-shadow: inset 2px 0 0 var(--theme-accent);
 }
 .ft-row-open .ft-name { color: var(--theme-accent); font-weight: 600; }
 
-/* Context menu: fixed so it is never clipped by the explorer's scroll box. */
-.ft-menu {
+/* Shared context-menu surface: fixed to the viewport and driven by semantic
+   theme tokens so both palettes keep the same restrained glass treatment. */
+.context-menu {
   position: fixed;
-  z-index: 210;
-  min-width: 210px;
+  z-index: 300;
+  min-width: 196px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   padding: var(--space-2);
-  border: 1px solid var(--theme-border);
-  border-radius: var(--radius-md);
-  background: var(--theme-raised);
-  box-shadow: var(--shadow-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  color: var(--text-1);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-2), 0 0 calc(var(--glow-blur, 0px) * .35) 1px var(--glow-teal-soft, transparent);
+  backdrop-filter: blur(18px);
 }
-.ft-menu button {
+.context-menu-entry + .context-menu-entry { margin-top: 2px; }
+.context-menu-section {
+  padding: 7px 9px 4px;
+  color: var(--text-3);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+}
+.context-menu button {
+  width: 100%;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   text-align: left;
-  padding: 6px 10px;
+  padding: 6px 9px;
   border-radius: var(--radius-sm);
   color: var(--text-1);
   background: transparent;
   font-size: var(--text-sm);
 }
-.ft-menu button:hover, .ft-menu .ft-menu-active { background: var(--theme-hover); }
+.context-menu-icon { width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; color: var(--text-2); flex: none; }
+.context-menu button:hover, .context-menu button.is-active { background: var(--surface-3); }
+.context-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.context-menu button:active { background: color-mix(in srgb, var(--accent) 18%, var(--surface-3)); }
+.context-menu button:disabled { color: var(--text-3); opacity: .55; cursor: not-allowed; }
+.context-menu button.is-destructive { color: var(--danger); }
+.context-menu button.is-destructive:hover { background: color-mix(in srgb, var(--danger) 12%, var(--surface-3)); }
+.context-menu.ft-menu { min-width: 224px; }
 
 /* 3S-3: "/" skill picker and prompt-only skill chips. The picker is part of
    the composer flow (not an overlay), so it never covers the draft. */

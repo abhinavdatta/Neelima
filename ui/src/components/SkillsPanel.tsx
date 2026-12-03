@@ -1,7 +1,7 @@
 // Skills manager, shared by Settings → Skills. Import from a public GitHub
 // directory containing SKILL.md, preview it, then install/enable/disable.
 // Same safety model as Marketplace: skills are untrusted text, never permissions.
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { Icon } from "./Icon";
@@ -9,8 +9,8 @@ import { ConfirmDialog } from "./ui";
 import { SkillRow } from "./SkillRow";
 import { SkillEditorDialog } from "./SkillEditorDialog";
 import { SkillAuthorDialog } from "./SkillAuthorDialog";
-import type { Skill } from "../skills";
-type Preview = { repo: string; branch: string; path: string; id: string; name: string; description: string; license: string; files: { path: string; size: number }[]; skill_md: string; installed: boolean };
+import { skillCanDetach, type Skill } from "../skills";
+type Preview = { repo: string; branch: string; path: string; id: string; name: string; description: string; license: string; files: { path: string; size: number }[]; skill_md: string; installed: boolean; installed_origin?: string | null };
 
 export function SkillsPanel() {
   const s = useStore();
@@ -25,6 +25,10 @@ export function SkillsPanel() {
   const [filter, setFilter] = useState("");
   const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string; danger?: boolean; confirmLabel?: string } | null>(null);
   const [editor, setEditor] = useState<{ open: boolean; skill: Skill | null }>({ open: false, skill: null });
+  // One detach at a time. The ref closes the gap between the confirm click and
+  // the first render that knows a request is in flight.
+  const detachInFlight = useRef(false);
+  const [detaching, setDetaching] = useState<string | null>(null);
   const [authoringOpen, setAuthoringOpen] = useState(false);
   // 3S-4a: local and manual providers only. Web authoring is deliberately not
   // offered here (and is rejected by the Rust authoring command as well).
@@ -39,13 +43,18 @@ export function SkillsPanel() {
   const ask = (title: string, message: string, danger?: boolean, confirmLabel?: string): Promise<boolean> =>
     new Promise((resolve) => setConfirm({ resolve, title, message, danger, confirmLabel }));
 
-  const refresh = async () => { try { setSkills(await cmd.skillsList()); } catch (e) { toast("error", String(e)); } };
+  // Returns whether the backend list was actually re-read, so a detach never
+  // claims a Local transition from a failed refresh.
+  const refresh = async (): Promise<boolean> => { try { setSkills(await cmd.skillsList()); return true; } catch (e) { toast("error", String(e)); return false; } };
   // 3S-3: tell the composer its cached library is stale. Kept out of refresh()
   // so a plain re-read does not loop through the composer reload.
   const bumpComposerSkills = () => setState((current) => ({ skillsRevision: (current.skillsRevision ?? 0) + 1 }));
   useEffect(() => { void refresh(); }, []);
 
   const visible = useMemo(() => skills.filter((k) => !filter || `${k.name} ${k.description} ${k.id}`.toLowerCase().includes(filter.toLowerCase())), [skills, filter]);
+  // Only a GitHub-origin install may be replaced through the install path.
+  const replaceBlocked = !!preview && preview.installed && preview.installed_origin !== "github";
+  const installedOriginText = preview?.installed_origin === "local" ? "local" : "of unknown origin";
 
   const fetchPreview = async () => {
     if (!repoUrl.trim()) { toast("warn", "Enter a public GitHub repository URL."); return; }
@@ -57,6 +66,9 @@ export function SkillsPanel() {
 
   const install = async () => {
     if (!preview) return;
+    // The Rust install command rejects this too; keeping it here prevents a
+    // misleading "update" prompt for a skill GitHub does not own.
+    if (replaceBlocked) { toast("error", "This installed skill is local or has no trustworthy source, so a GitHub install cannot replace it."); return; }
     if (preview.installed && !reviewed) { toast("warn", "Review the installed SKILL.md before replacing it (Check update on the installed list)."); return; }
     const updating = preview.installed;
     const licenseNotice = preview.license === "unknown" ? "License: unknown — review the repository before use." : `License: ${preview.license}.`;
@@ -65,6 +77,26 @@ export function SkillsPanel() {
     try { await cmd.skillInstall(preview, location, updating); setPreview(null); setReviewed(null); await refresh(); bumpComposerSkills(); toast("success", "Skill ready. It is only used for tasks you explicitly select it for."); }
     catch (e) { toast("error", String(e)); }
     finally { setLoading(false); }
+  };
+
+  // 3S-5J: ownership transfer. The row only offers this for an app-library
+  // GitHub skill, and Rust re-reads the manifest and decides. The skill is not
+  // relabelled local here: the refreshed backend list is the only source.
+  const detach = async (skill: Skill) => {
+    if (detachInFlight.current) return;
+    if (!(await ask("Detach from GitHub?", "Detach this skill from GitHub? Its files and enabled state will stay unchanged, but GitHub updates will stop. This cannot be undone.", false, "Detach"))) return;
+    // A second confirm can land while the first request is still pending.
+    if (detachInFlight.current) return;
+    detachInFlight.current = true;
+    setDetaching(skill.id);
+    try {
+      await cmd.skillDetach(skill.id);
+      const refreshed = await refresh();
+      bumpComposerSkills();
+      if (refreshed) toast("success", "Skill detached successfully. It is now locally managed.");
+      else toast("warn", "The skill was detached, but the list could not be refreshed. Reopen Skills to see its new state.");
+    } catch (e) { toast("error", String(e)); }
+    finally { detachInFlight.current = false; setDetaching(null); }
   };
 
   return (
@@ -85,13 +117,14 @@ export function SkillsPanel() {
         </div>
         {preview ? (
           <div class="skill-preview">
-            <h4>{preview.name} {preview.installed ? <span class="chip">already installed</span> : null}</h4>
+            <h4>{preview.name} {preview.installed ? <span class="chip">{replaceBlocked ? `${preview.installed_origin === "local" ? "local" : "unknown origin"} skill` : "already installed"}</span> : null}</h4>
             <p>{preview.description || "No description in SKILL.md frontmatter."}</p>
+            {replaceBlocked ? <p class="dim">This installed skill is {installedOriginText}; a GitHub install cannot replace it. Edit it in place or uninstall it first.</p> : null}
             <p><b>Source:</b> {preview.repo} / {preview.branch}{preview.path ? ` / ${preview.path}` : ""} · <b>License:</b> {preview.license}</p>
             <p><b>Files ({preview.files.length}):</b> {preview.files.map((f) => f.path).join(", ")}</p>
             {reviewed ? <div class="skill-diff"><h4>Installed vs GitHub preview</h4><div class="skill-diff-columns"><pre><b>Installed{reviewed.skill.modified_files.includes("SKILL.md") ? " (locally edited; will be preserved)" : ""}</b>{reviewed.text}</pre><pre><b>GitHub preview</b>{preview.skill_md}</pre></div></div> : null}
             <details><summary>Preview SKILL.md</summary><pre class="skill-markdown-preview">{preview.skill_md}</pre></details>
-            <button class="btn-ok" disabled={loading || (preview.installed && !reviewed)} onClick={() => void install()}>{preview.installed ? "Confirm update" : "Install skill"}</button>
+            <button class="btn-ok" disabled={loading || replaceBlocked || (preview.installed && !reviewed)} onClick={() => void install()}>{replaceBlocked ? "GitHub cannot replace this skill" : preview.installed ? "Confirm update" : "Install skill"}</button>
           </div>
         ) : null}
       </div>
@@ -104,7 +137,9 @@ export function SkillsPanel() {
           <SkillRow
             key={`${skill.location}:${skill.id}`}
             skill={skill}
-            busy={loading}
+            busy={loading || detaching !== null}
+            detaching={detaching === skill.id}
+            onDetach={skillCanDetach(skill) ? () => void detach(skill) : undefined}
             onToggle={async (enabled) => { try { await cmd.skillSetEnabled(skill.location, skill.id, enabled); await refresh(); bumpComposerSkills(); } catch (err) { toast("error", String(err)); } }}
             onInspect={async () => { try { setReviewed({ skill, text: await cmd.skillRead(skill.location, skill.id) }); } catch (e) { toast("error", String(e)); } }}
             onCheckUpdate={async () => {

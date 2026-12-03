@@ -115,7 +115,7 @@ path plus the extension's use of it — not by the mere existence of a function.
 
 | Operation | Status |
 |---|---|
-| `bridge.status` | Implemented (pipe route). Result: `{"connected":true,"has_workspace":bool,"permission_mode":"<Debug name>","recent_requests":<event-log length>,"pending_approvals":<n>}` |
+| `bridge.status` | Implemented (pipe route). Liveness only: `{"connected":true,"has_workspace":bool}`. The permission mode and activity counters were removed (SEC-001) so an unauthenticated caller cannot read the app's approval mode. While the bridge is switched off in Settings, every operation returns `BRIDGE_DISABLED` |
 | `bridge.capabilities` | Implemented (pipe route). Returns the honest machine-readable capability list: operations, allowed tools, per-tool argument schemas (`tool_schemas`, derived from the authoritative Rust registry — informational, never authorization), `max_propose_bytes`, `approval_timeout_secs`, idempotency scope, `approval_required_for`, `approval_policy` |
 | `tool.propose` | Implemented (pipe route + UI-webview route), sharing one approval/execution path |
 | `workspace.list`, `task.status`, `task.cancel` | **Reserved and unsupported.** Clients must not send them or claim task completion/cancellation |
@@ -208,7 +208,7 @@ reports this policy machine-readably under `approval_policy`.
   repository.** The pipe route is covered by Rust unit/integration tests
   (including approval, rejection, expiry, duplicate, and no-workspace
   lifecycles), and a scripted pipe round-trip was logged during development
-  (`PHASE3-LIVE-BRIDGE-LOG.md`), but no registered-browser run against a real
+  ([Phase 3 live bridge work log](../../docs/phases/phase-3/PHASE3-LIVE-BRIDGE-LOG.md)), but no registered-browser run against a real
   tab has been performed as part of this repository's verification.
 - Reserved operations (`workspace.list`, `task.status`, `task.cancel`) remain
   unsupported; the capability report deliberately does not advertise them.

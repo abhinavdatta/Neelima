@@ -13,11 +13,14 @@ import {
   type RailPresentation,
 } from "../shell";
 import { Icon } from "./Icon";
+import { ContextMenu } from "./ContextMenu";
 import { ConfirmDialog } from "./ui";
+import { LiquidGlassLayer } from "./LiquidGlassLayer";
 
 function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
   const s = useStore();
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(t.title);
   const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string; danger?: boolean; confirmLabel?: string } | null>(null);
@@ -77,15 +80,22 @@ function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
             <span class="task-title">{t.title}</span>
             <span class="task-time">{relTime(t.started_ms)}</span>
           </button>
-          <button class="ti-menu icon-button" title="Task options" aria-label={`Options for ${t.title}`} onClick={() => setMenu(!menu)}><Icon name="more" size={16} /></button>
+          <button ref={menuTrigger} class="ti-menu icon-button" title="Task options" aria-label={`Options for ${t.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
+            if (menu) { setMenu(null); return; }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom });
+          }}><Icon name="more" size={16} /></button>
         </>
       )}
-      {menu ? (
-        <div class="ti-menu-pop">
-          <button onClick={() => { setMenu(false); setRenaming(true); }}>Rename</button>
-          <button class="danger" onClick={remove}>Delete</button>
-        </div>
-      ) : null}
+      {menu ? <ContextMenu
+        x={menu.x} y={menu.y} label={`Actions for ${t.title}`} class="task-actions-menu"
+        returnFocus={() => menuTrigger.current}
+        onClose={() => setMenu(null)}
+        items={[
+          { id: "rename", label: "Rename", section: "Task actions", icon: <Icon name="more" size={15} />, onSelect: () => { setMenu(null); setRenaming(true); } },
+          { id: "delete", label: "Delete", icon: <Icon name="close" size={15} />, destructive: true, onSelect: () => { setMenu(null); void remove(); } },
+        ]}
+      /> : null}
       {confirm && (
         <ConfirmDialog
           open
@@ -117,6 +127,10 @@ export function Sidebar() {
   const closeRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const docked = presentation === "dock";
+  // The logo is the Home entry, so it needs the same selected treatment as
+  // every other rail route. A history preview leaves the transcript readable
+  // but is not Home; opening a task sets `openTask`.
+  const homeActive = s.view === "chat" && !s.openTask;
 
   useEffect(() => {
     const onResize = () => setPresentation(railPresentation(window.innerWidth));
@@ -171,10 +185,8 @@ export function Sidebar() {
 
   const start = () => {
     closePanel(false);
-    if (!s.activeWorkspacePath) {
-      void addWorkspace();
-      return;
-    }
+    // Home always returns to a fresh chat. Project selection belongs only to
+    // the dedicated Project rail action, including when no folder is open.
     resetTask();
   };
 
@@ -189,9 +201,16 @@ export function Sidebar() {
       class={`sidebar${docked && panel ? " rail-docked" : ""}`}
       style={docked && panel ? `width:${RAIL_DOCK_WIDTH}px; min-width:${RAIL_DOCK_WIDTH}px` : undefined}
     >
+      <LiquidGlassLayer theme={s.settings?.theme} />
       <div class="rail-column">
         <nav class="rail-nav" aria-label="Main navigation">
-          <button class="rail-button rail-logo" title="Neelima home" aria-label="Neelima home" onClick={start}>
+          <button
+            class={`rail-button rail-logo${homeActive ? " active" : ""}`}
+            title="Neelima home"
+            aria-label="Neelima home"
+            aria-current={homeActive ? "page" : undefined}
+            onClick={start}
+          >
             <span class="rail-logo-mark">N</span>
             <span class="rail-label">Home</span>
           </button>
@@ -220,36 +239,40 @@ export function Sidebar() {
             <span class="rail-label">Search</span>
           </button>
           <button
-            class={`rail-button ${panel === "tools" ? "active" : ""}`}
+            class={`rail-button ${panel === "tools" || s.view === "marketplace" ? "active" : ""}`}
             title="Tools and files"
             aria-label="Tools and files"
             aria-expanded={panel === "tools"}
             aria-controls="rail-panel"
+            aria-current={s.view === "marketplace" && panel !== "tools" ? "page" : undefined}
             onClick={(event) => togglePanel("tools", event.currentTarget)}
           >
             <Icon name="grid" />
             <span class="rail-label">Tools</span>
           </button>
           <button
-            class={`rail-button ${panel === "history" ? "active" : ""}`}
+            class={`rail-button ${panel === "history" || s.view === "tasks" ? "active" : ""}`}
             title="Projects and recent tasks"
             aria-label="Projects and recent tasks"
             aria-expanded={panel === "history"}
             aria-controls="rail-panel"
+            aria-current={s.view === "tasks" && panel !== "history" ? "page" : undefined}
             onClick={(event) => togglePanel("history", event.currentTarget)}
           >
             <Icon name="history" />
             <span class="rail-label">Tasks</span>
           </button>
         </nav>
-        {/* Settings lives at the bottom-left, separated from the primary nav
-            (rail-bottom is pushed down by margin-top:auto in styles.css). */}
-        <div class="rail-bottom">
+        {/* The footer is its own rail region, visually separated from the
+            primary navigation just as the titlebar is separated from content. */}
+        <footer class="rail-footer" aria-label="Footer navigation">
+          <div class="rail-bottom">
           <button class={`rail-button rail-settings ${s.settingsOpen ? "active" : ""}`} title="Settings" aria-label="Open Settings" aria-expanded={s.settingsOpen} onClick={() => { setPanel(null); setState({ settingsOpen: true }); }}>
             <Icon name="settings" size={19} />
             <span class="rail-label">Settings</span>
           </button>
-        </div>
+          </div>
+        </footer>
       </div>
       {panel && !docked ? <div class="rail-scrim" aria-hidden="true" onClick={() => closePanel(true)} /> : null}
       {panel ? (
@@ -270,6 +293,9 @@ export function Sidebar() {
               {s.workspaces.map((w) => <ProjectItem key={w.id} w={w} active={s.activeWorkspace === w.id} onNavigate={() => closePanel(false)} />)}
               <button class="rail-add" onClick={() => void addWorkspace()}><Icon name="add" size={16} /> Add project folder</button>
               <div class="rail-popover-section">Recent tasks</div>
+              <button class="rail-action rail-view-all" onClick={() => { closePanel(false); setState({ view: "tasks" }); }}>
+                View all tasks <Icon name="arrow-up-right" size={13} />
+              </button>
               {s.tasks.length === 0 ? <div class="side-empty">No tasks yet</div> : null}
               {s.tasks.slice(0, 20).map((t) => <TaskItem key={t.id} t={t} onNavigate={() => closePanel(false)} />)}
               {s.activeWorkspacePath ? <Checkpoints /> : null}
@@ -288,52 +314,10 @@ export function Sidebar() {
 }
 
 function ProjectItem({ w, active, onNavigate }: { w: WorkspaceEntry; active: boolean; onNavigate?: () => void }) {
-  const [menu, setMenu] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [draft, setDraft] = useState(w.name);
-  const menuTrigger = useRef<HTMLButtonElement | null>(null);
-
-  // Folder options popover (3Q-4A): it had no menu semantics and no way out but
-  // clicking an item, so Escape did nothing and screen readers saw plain
-  // buttons. Escape now closes it and returns focus to the trigger, an outside
-  // press dismisses it, and the items are roving menuitems.
-  useEffect(() => {
-    if (!menu) return;
-    const popover = menuTrigger.current?.parentElement?.querySelector<HTMLElement>(".pi-menu-pop");
-    // Focus after the commit settles: the popover is created by the same render
-    // that flipped `menu`, and a focus issued before its nodes exist is a no-op.
-    queueMicrotask(() => popover?.querySelector<HTMLElement>('[role="menuitem"]')?.focus());
-    const onPointerDown = (event: Event) => {
-      const target = event.target as Node | null;
-      if (!target || popover?.contains(target) || menuTrigger.current?.contains(target)) return;
-      setMenu(false);
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
-  }, [menu]);
-
-  // Keys are handled on the popover itself, not on document: the rail panel also
-  // listens for Escape on document (to close the overlay), and a document-level
-  // handler here would lose that race and dismiss the whole panel.
-  const onMenuKeyDown = (event: KeyboardEvent) => {
-    const box = event.currentTarget as HTMLElement | null;    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      setMenu(false);
-      queueMicrotask(() => menuTrigger.current?.focus());
-      return;
-    }
-    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") return;
-    const items = Array.from(box?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []);
-    if (items.length === 0) return;
-    event.preventDefault();
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    const next = event.key === "Home" ? 0
-      : event.key === "End" ? items.length - 1
-      : event.key === "ArrowDown" ? (index < 0 ? 0 : (index + 1) % items.length)
-      : (index < 0 ? items.length - 1 : (index - 1 + items.length) % items.length);
-    items[next].focus();
-  };
 
   const open = async () => {
     try {
@@ -388,16 +372,23 @@ function ProjectItem({ w, active, onNavigate }: { w: WorkspaceEntry; active: boo
             <Icon name="folder" class="ic folder" size={16} />
             <span>{w.name}</span>
           </button>
-          <button ref={menuTrigger} class="pi-menu icon-button" title="Folder options" aria-label={`Options for ${w.name}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="more" size={16} /></button>
+          <button ref={menuTrigger} class="pi-menu icon-button" title="Folder options" aria-label={`Options for ${w.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
+            if (menu) { setMenu(null); return; }
+            const rect = event.currentTarget.getBoundingClientRect();
+            setMenu({ x: rect.left, y: rect.bottom });
+          }}><Icon name="more" size={16} /></button>
         </>
       )}
-      {menu ? (
-        <div class="pi-menu-pop" role="menu" aria-label={`Options for ${w.name}`} onKeyDown={onMenuKeyDown}>
-          <button role="menuitem" onClick={() => { setMenu(false); setRenaming(true); }}>Rename</button>
-          <button role="menuitem" onClick={async () => { setMenu(false); try { await cmd.workspaceOpenInExplorer(w.id); } catch (e) { toast("error", String(e)); } }}>Open in Explorer</button>
-          <button role="menuitem" class="danger" onClick={remove}>Remove from list</button>
-        </div>
-      ) : null}
+      {menu ? <ContextMenu
+        x={menu.x} y={menu.y} label={`Options for ${w.name}`} class="folder-actions-menu"
+        returnFocus={() => menuTrigger.current}
+        onClose={() => setMenu(null)}
+        items={[
+          { id: "rename", label: "Rename", section: "Workspace actions", icon: <Icon name="more" size={15} />, onSelect: () => { setMenu(null); setRenaming(true); } },
+          { id: "explorer", label: "Open in Explorer", icon: <Icon name="folder" size={15} />, onSelect: async () => { setMenu(null); try { await cmd.workspaceOpenInExplorer(w.id); } catch (e) { toast("error", String(e)); } } },
+          { id: "remove", label: "Remove from list", icon: <Icon name="close" size={15} />, destructive: true, onSelect: () => { setMenu(null); void remove(); } },
+        ]}
+      /> : null}
     </div>
   );
 }

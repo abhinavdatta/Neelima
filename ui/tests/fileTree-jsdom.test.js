@@ -49,6 +49,11 @@ export const cmd = new Proxy({}, {
       if (g.__ftStub.fileText) return g.__ftStub.fileText(...args);
       return Promise.resolve({ path: args[0], content: "", bytes: 0 });
     }
+    if (String(prop) === "fileRename") {
+      if (g.__ftStub.fileRename) return g.__ftStub.fileRename(...args);
+      const next = String(args[1]).trim();
+      return Promise.resolve({ from: args[0], path: next, name: next });
+    }
     return Promise.resolve(null);
   },
 });
@@ -680,6 +685,10 @@ const previewOf = (path) => ({
 });
 
 const click = (element) => element.dispatchEvent(new globalThis.MouseEvent("click", { bubbles: true, cancelable: true }));
+const type = (element, value) => {
+  element.value = value;
+  element.dispatchEvent(new globalThis.Event("input", { bubbles: true }));
+};
 const dblclick = (element) => element.dispatchEvent(new globalThis.MouseEvent("dblclick", { bubbles: true, cancelable: true }));
 const contextMenu = (element) => element.dispatchEvent(new globalThis.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 20 }));
 const key = (element, k) => element.dispatchEvent(new globalThis.KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
@@ -717,6 +726,41 @@ test("single click selects a row and previews it inline, never in a modal", asyn
     assert.ok(q(".fw-editor-title").textContent.includes("on disk"), "and the workspace title says so too");
     assert.ok(!stub.calls.some((c) => c.name === "fileText"), "a preview does not open an editor tab");
     noWrites(stub);
+  });
+});
+
+test("rename changes the file through the backend and closes the stale tab", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    stub.tree = async (path) => ({ path, entries: path ? [] : [file("notes.txt")] });
+    stub.filePreview = async (path) => previewOf(path);
+    stub.fileText = async (path) => ({ path, content: `text:${path}`, bytes: 10 });
+    stub.fileRename = async (path, name) => ({ from: path, path: name, name });
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("row", () => assert.deepEqual(rowNames(), ["notes.txt"]));
+
+    dblclick(row("notes.txt"));
+    await until("tab opened", () => assert.equal(bundle.getState().editorDocs.length, 1));
+    click(row("notes.txt"));
+    await until("rename action", () => assert.ok(qa(".fw-editor-bar button").some((b) => /Rename/.test(b.textContent))));
+
+    click(qa(".fw-editor-bar button").find((b) => /^Rename$/.test(b.textContent.trim())));
+    await until("rename dialog", () => assert.ok(q('input[aria-label="New file name"]')));
+    type(q('input[aria-label="New file name"]'), "renamed.txt");
+    await until("typed name rendered", () => assert.equal(q('input[aria-label="New file name"]').value, "renamed.txt"));
+    click(qa(".rename-actions button").find((b) => /Rename file/.test(b.textContent)));
+
+    await until("rename call", () => {
+      const call = stub.calls.find((item) => item.name === "fileRename");
+      assert.ok(call, "fileRename was called");
+      assert.deepEqual(call.args, ["notes.txt", "renamed.txt"]);
+    });
+    await until("stale tab closed", () => assert.equal(bundle.getState().editorDocs.length, 0));
+    await until("new preview", () => assert.equal(q(".file-preview-pane")?.getAttribute("aria-label"), "Preview of renamed.txt"));
+    assert.equal(q(".rename-modal"), null, "the dialog closes on success");
   });
 });
 
@@ -808,11 +852,11 @@ test("the context menu offers only real actions, supports the keyboard and copie
     await until("menu opened with real actions", () => {
       assert.equal(q('[role="menu"]')?.getAttribute("aria-label"), "File actions");
       assert.deepEqual(qa('[role="menuitem"]').map((b) => b.textContent), [
-        "Open in editor", "Preview", "Copy relative path", "Copy absolute path", "Share with chat",
+        "Open in editor", "Preview", "Rename file…", "Copy relative path", "Copy absolute path", "Share with chat",
       ]);
     });
-    await until("the menu takes focus", () =>
-      assert.equal(globalThis.document.activeElement, q('[role="menu"]')));
+    await until("the first actionable menu item takes focus", () =>
+      assert.equal(globalThis.document.activeElement, qa('[role="menuitem"]')[0]));
 
     key(q('[role="menu"]'), "ArrowDown");
     await until("roving focus moves", () => {
@@ -827,7 +871,7 @@ test("the context menu offers only real actions, supports the keyboard and copie
     row("a.txt").dispatchEvent(new globalThis.KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true, cancelable: true }));
     await until("Shift+F10 opens the menu", () => assert.ok(q('[role="menu"]')));
 
-    // Home then two downs lands on "Copy relative path" (each key needs its
+    // Home then three downs lands on "Copy relative path" (each key needs its
     // own render tick, exactly as a real keyboard produces them).
     key(q('[role="menu"]'), "Home");
     await until("Home focuses the first item", () =>
@@ -836,13 +880,38 @@ test("the context menu offers only real actions, supports the keyboard and copie
     await until("second item focused", () =>
       assert.equal(qa('[role="menuitem"]').findIndex((b) => b.className.includes("ft-menu-active")), 1));
     key(q('[role="menu"]'), "ArrowDown");
-    await until("copy-relative focused", () =>
+    await until("third item focused", () =>
       assert.equal(qa('[role="menuitem"]').findIndex((b) => b.className.includes("ft-menu-active")), 2));
+    key(q('[role="menu"]'), "ArrowDown");
+    await until("copy-relative focused", () =>
+      assert.equal(qa('[role="menuitem"]').findIndex((b) => b.className.includes("ft-menu-active")), 3));
     key(q('[role="menu"]'), "Enter");
     await until("relative path copied", () => assert.equal(copied, "a.txt"));
     assert.equal(q('[role="menu"]'), null, "picking an action closes the menu");
     assert.ok(bundle.getState().toasts?.length > 0, "the copy is reported to the user");
     noWrites(stub);
+  });
+});
+
+test("preview Copy path copies the full workspace path, not the file name", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    stub.tree = async () => ({ path: "", entries: [file("src/a.txt", "a.txt")] });
+    stub.filePreview = async (path) => previewOf(path);
+    let copied = null;
+    Object.defineProperty(globalThis.navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text) => { copied = text; } },
+    });
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("row", () => assert.deepEqual(rowNames(), ["src/a.txt"]));
+    click(row("src/a.txt"));
+    await until("preview", () => assert.ok(q(".file-preview-content")));
+    click(qa(".file-preview-actions button").find((b) => /Copy path/.test(b.textContent)));
+    await until("absolute path copied", () => assert.equal(copied, "C:/ws/src/a.txt"));
   });
 });
 
@@ -1183,5 +1252,31 @@ test("a failed preview shows the backend error and is never cached as content", 
     await until("a retry reads again instead of replaying the failure", () =>
       assert.equal(q(".file-preview-content")?.textContent, "disk:archive.pdf"));
     assert.equal(q(".file-preview-error"), null, "the error clears when the retry succeeds");
+  });
+});
+
+test("an unreadable file reports the access error without showing a partial preview", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    stub.tree = async () => ({ path: "", entries: [file("locked.txt")] });
+    stub.filePreview = async () => { throw new Error("Could not read file: Access is denied"); };
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("unreadable file row", () => assert.deepEqual(rowNames(), ["locked.txt"]));
+
+    click(row("locked.txt"));
+    await until("access error is shown with no partial body", () => {
+      assert.match(q(".file-preview-error")?.textContent ?? "", /Access is denied/);
+      assert.equal(q(".file-preview-content"), null, "unreadable bytes are never presented as content");
+      assert.ok(!/Loading preview/.test(q(".file-preview-pane")?.textContent ?? ""), "the preview is not stranded loading");
+    });
+
+    stub.filePreview = async (path) => previewOf(path);
+    click(row("locked.txt"));
+    await until("retry succeeds after access returns", () =>
+      assert.equal(q(".file-preview-content")?.textContent, "disk:locked.txt"));
+    assert.equal(q(".file-preview-error"), null);
   });
 });

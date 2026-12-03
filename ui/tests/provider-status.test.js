@@ -18,6 +18,7 @@ const {
   reduceStreamEvent,
   describePushRejection,
   providerStateLabel,
+  providerSessionLabel,
   failureCategoryLabel,
   isTerminalProviderState,
 } = mod.exports;
@@ -43,6 +44,19 @@ test("lifecycle renders every contract state with a human label", () => {
     assert.notEqual(providerStateLabel(state), "waiting", `${state} has a real label`);
   }
   assert.equal(providerStateLabel("nonsense"), "waiting");
+});
+
+test("only provider-backed sign-in evidence can say the session is ready", () => {
+  assert.equal(providerSessionLabel("logged_in", true), "Session ready");
+  assert.equal(providerSessionLabel("logged_out", true), "Sign-in needed");
+  assert.equal(providerSessionLabel("challenge", true), "Verification required");
+  assert.equal(providerSessionLabel("loading", true), "Provider page loading");
+  // A mounted webview with no authenticated-account evidence is not ready.
+  assert.equal(providerSessionLabel("unknown", true), "Session status unknown");
+  assert.equal(providerSessionLabel(undefined, true), "Session status unknown");
+  assert.equal(providerSessionLabel(undefined, false), "Not signed in");
+  // A stale logged_in value can never outlive the mounted provider session.
+  assert.equal(providerSessionLabel("logged_in", false), "Not signed in");
 });
 
 test("a normal lifecycle ends in completed and clears the streaming preview", () => {
