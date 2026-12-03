@@ -253,9 +253,24 @@
     }
     return false;
   }
+  // SEC-001 follow-up: the app's own surface (the bundled demo adapter loads
+  // the Neelima UI at tauri.localhost) is not a provider account. Its composer
+  // must never be mistaken for an authenticated provider session.
+  function isAppSurface() {
+    try {
+      var u = new URL(location.href);
+      if (u.protocol === "tauri:" || u.protocol === "app:") return true;
+      return u.hostname === "tauri.localhost";
+    } catch (e) {
+      return false;
+    }
+  }
   function evalLogin() {
     if (document.readyState !== "complete" || !document.body) {
       return { state: "loading", reason: "provider document is still loading" };
+    }
+    if (isAppSurface()) {
+      return { state: "unknown", reason: "the Neelima app surface is not an authenticated provider session" };
     }
     var challenge = challengeReason();
     if (challenge) return { state: "challenge", reason: challenge };
@@ -271,14 +286,12 @@
     }
     if (composerVisible) {
       if (hasLoggedInMarker()) return { state: "logged_in", reason: "authenticated account marker found" };
-      // A composer is NOT proof of an authenticated account. The three bundled
-      // AI sites always render an account/profile control when signed in, so
-      // report "unknown" (sending is still attempted when the composer is
-      // usable). User-built generic adapters may have no account concept.
-      if (A.id === "chatgpt" || A.id === "claude" || A.id === "gemini") {
-        return { state: "unknown", reason: "message composer found, but no authenticated account marker was detected" };
-      }
-      return { state: "logged_in", reason: "supported message composer found and no logged-out signals" };
+      // SEC-001 follow-up: a composer is NEVER proof of an authenticated
+      // account. Only the adapter's configured logged_in selector or a verified
+      // provider account marker above may report `logged_in`; anything else is
+      // honestly unknown (sending is still attempted when the composer is
+      // usable).
+      return { state: "unknown", reason: "message composer found, but no authenticated account marker was detected" };
     }
     var app = document.querySelector("main");
     return {

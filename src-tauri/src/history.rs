@@ -90,6 +90,10 @@ pub struct TaskMeta {
     #[serde(default)]
     pub ended_ms: Option<u64>,
     pub workspace: String,
+    /// Canonical workspace identity for safe continuation checks. Legacy task
+    /// records omit this field and are intentionally not trusted by basename.
+    #[serde(default)]
+    pub workspace_identity: Option<String>,
     pub provider: String,
     #[serde(default)]
     pub status: String,
@@ -170,6 +174,20 @@ impl HistoryStore {
         workspace: &str,
         provider: &str,
     ) -> Result<TaskMeta, String> {
+        self.create_task_in_conversation_with_identity(
+            id, conversation_id, title, workspace, provider, None,
+        )
+    }
+
+    pub fn create_task_in_conversation_with_identity(
+        &self,
+        id: &str,
+        conversation_id: &str,
+        title: &str,
+        workspace: &str,
+        provider: &str,
+        workspace_identity: Option<&str>,
+    ) -> Result<TaskMeta, String> {
         if !valid_task_id(id) {
             return Err("invalid task ID".into());
         }
@@ -188,6 +206,7 @@ impl HistoryStore {
             started_ms: now_ms(),
             ended_ms: None,
             workspace: workspace.to_string(),
+            workspace_identity: workspace_identity.map(str::to_string),
             provider: provider.to_string(),
             status: "running".into(),
             iterations: 0,
@@ -234,6 +253,49 @@ impl HistoryStore {
         meta.ended_ms = Some(now_ms());
         self.update_task(&meta)?;
         Ok(true)
+    }
+
+    /// Mark tasks left in `running` after an unclean process exit as failed.
+    /// This only changes their metadata; no provider request, tool call, or
+    /// pending approval is resumed because its execution status is uncertain.
+    pub fn recover_running_tasks(&self) -> Result<(usize, Vec<String>), String> {
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, Vec::new())),
+            Err(error) => return Err(error.to_string()),
+        };
+        let mut recovered = 0usize;
+        let mut warnings = Vec::new();
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => { warnings.push(format!("could not inspect task directory entry: {error}")); continue; }
+            };
+            let is_dir = match entry.file_type() {
+                Ok(kind) => kind.is_dir(),
+                Err(error) => { warnings.push(format!("could not inspect task entry: {error}")); continue; }
+            };
+            if !is_dir {
+                continue;
+            }
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if !valid_task_id(&id) {
+                continue;
+            }
+            let meta = match self.read_task_meta(&id) {
+                Ok(meta) => meta,
+                Err(error) if error == "task not found" => continue,
+                Err(error) => { warnings.push(format!("could not inspect task {id}: {error}")); continue; }
+            };
+            if meta.status == "running" {
+                match self.fail_if_running(&id) {
+                    Ok(true) => recovered += 1,
+                    Ok(false) => {},
+                    Err(error) => warnings.push(format!("could not mark task {id} interrupted: {error}")),
+                }
+            }
+        }
+        Ok((recovered, warnings))
     }
 
     pub fn append(&self, task_id: &str, entry: &TranscriptEntry) -> Result<(), String> {
@@ -536,6 +598,29 @@ mod tests {
             .create_task(next, "retry", "workspace", "manual")
             .unwrap();
         assert_eq!(history.list_tasks(10).len(), 3);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn startup_recovery_marks_only_running_tasks_and_never_replays_them() {
+        let (history, root) = store("startup-recovery");
+        let running = "11111111111111111111111111111111";
+        let done = "22222222222222222222222222222222";
+        history.create_task(running, "uncertain", "workspace", "manual").unwrap();
+        let mut completed = history.create_task(done, "finished", "workspace", "manual").unwrap();
+        completed.status = "done".into();
+        completed.ended_ms = Some(now_ms());
+        history.update_task(&completed).unwrap();
+
+        let (recovered, warnings) = history.recover_running_tasks().unwrap();
+        assert_eq!(recovered, 1);
+        assert!(warnings.is_empty());
+        assert_eq!(history.read_task_meta(running).unwrap().status, "error");
+        assert!(history.read_task_meta(running).unwrap().ended_ms.is_some());
+        assert_eq!(history.read_task_meta(done).unwrap().status, "done");
+        let (recovered, warnings) = history.recover_running_tasks().unwrap();
+        assert_eq!(recovered, 0);
+        assert!(warnings.is_empty());
         std::fs::remove_dir_all(root).ok();
     }
 

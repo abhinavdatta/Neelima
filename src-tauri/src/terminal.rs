@@ -26,6 +26,9 @@ pub struct TermSession {
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
     master: Box<dyn MasterPty + Send>,
+    pub process_id: Option<u32>,
+    pub process_name: String,
+    pub process_creation_time: Option<u64>,
 }
 
 #[derive(Default)]
@@ -185,6 +188,10 @@ fn open_command(
         })
         .map_err(|e| format!("pty: {e}"))?;
 
+    let process_name = std::path::Path::new(&program)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| program.clone());
     let mut cmd = CommandBuilder::new(program);
     for arg in args {
         cmd.arg(arg);
@@ -197,6 +204,8 @@ fn open_command(
         .slave
         .spawn_command(cmd)
         .map_err(|e| format!("pty spawn: {e}"))?;
+    let process_id = child.process_id();
+    let process_creation_time = process_id.and_then(crate::task_manager::process_creation_time);
     let mut killer = child.clone_killer();
     drop(pair.slave);
 
@@ -224,6 +233,9 @@ fn open_command(
             writer: Box::new(writer),
             killer,
             master,
+            process_id,
+            process_name,
+            process_creation_time,
         },
         reader,
         child,

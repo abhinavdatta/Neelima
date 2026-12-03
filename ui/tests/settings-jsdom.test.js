@@ -131,7 +131,7 @@ const baseSettings = () => ({
     ollama: { url: "http://localhost:11434", model: "llama3", num_ctx: 8192, temperature: 0.7, timeout_secs: 600 },
     lmstudio: { url: "http://localhost:1234", model: null, timeout_secs: 600 },
   },
-  context: { enabled: true, web_budget_tokens: 6000, local_budget_tokens: 2500, max_files: 12 },
+  context: { enabled: false, confirmed: true, web_budget_tokens: 6000, local_budget_tokens: 2500, max_files: 12 },
   command_allow: [],
   command_deny: [],
   update_check_opt_in: false,
@@ -550,7 +550,9 @@ test("3S-1: provenance is visible and only GitHub skills offer an update check",
     const remote = find("Remote skill");
     assert.ok(remote, "GitHub row renders");
     assert.equal(remote.querySelector(".skill-origin-chip"), null, "GitHub is the default provenance; no badge needed");
-    assert.deepEqual(buttons(remote), ["Inspect", "Check update", "Uninstall"]);
+    // 3S-5J-C: an app-library GitHub skill is also detachable; local and
+    // unknown rows below must not gain that action.
+    assert.deepEqual(buttons(remote), ["Inspect", "Check update", "Detach", "Uninstall"]);
 
     const mine = find("Local skill");
     assert.ok(mine, "local row renders");
@@ -563,5 +565,160 @@ test("3S-1: provenance is visible and only GitHub skills offer an update check",
     assert.equal(legacy.querySelector(".skill-origin-chip").textContent, "Unknown source");
     assert.deepEqual(buttons(legacy), ["Inspect", "Uninstall"]);
     assert.match(legacy.textContent, /Source unknown \(recorded source: a\/b\)/);
+  });
+});
+
+// Refreshed Colors is a palette layer, not a third theme. Choosing it must
+// leave the light/dark choice alone; glow is a third, independent preference.
+test("Refreshed Colors changes palette and glow without resetting the mode", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    assert.equal(q(".theme-option-dark").classList.contains("selected"), true);
+    click(q(".palette-option-refreshed"));
+    await until("refreshed palette", () => assert.equal(q(".palette-option-refreshed").classList.contains("selected"), true));
+    assert.equal(q(".theme-option-dark").classList.contains("selected"), true, "palette selection did not reset the mode");
+    assert.ok(q(".combination-grid"), "combinations are available for Refreshed Colors");
+
+    const findNebula = () => [...globalThis.document.querySelectorAll(".combination-option")]
+      .find((el) => el.textContent.includes("Nebula Galaxy"));
+    assert.ok(findNebula(), "Nebula Galaxy is offered");
+    click(findNebula());
+    await until("nebula selected", () => assert.equal(findNebula().getAttribute("aria-pressed"), "true"));
+
+    click(q(".glow-option-enhanced"));
+    await until("enhanced selected", () => assert.equal(q(".glow-option-enhanced").getAttribute("aria-pressed"), "true"));
+    assert.equal(q(".palette-option-refreshed").classList.contains("selected"), true, "glow did not change the palette");
+
+    click(buttonByText(q(".settings-actions"), "Save settings"));
+    await until("saved appearance", () => assert.match(q(".settings-actions").textContent, /All changes saved/));
+    const call = globalThis.__settingsStub.calls.filter((c) => c.name === "settingsSet").at(-1);
+    assert.ok(call, "settingsSet was called");
+    assert.equal(call.args[0].theme, "dark", "the base mode is unchanged");
+    assert.deepEqual(call.args[0].appearance, {
+      palette: "refreshed",
+      combination: "nebula_galaxy",
+      custom: { dominant: "tanzanite", secondary: "lilac", accent: "gilded" },
+      glow: "enhanced",
+    });
+    assert.equal(bundle.getState().settings.appearance.glow, "enhanced", "the saved preference reaches the store");
+  });
+});
+
+test("the custom combination builder blocks duplicate roles and previews 60/30/10", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    click(q(".palette-option-refreshed"));
+    await until("refreshed palette", () => assert.ok(q(".combination-custom")));
+    click(q(".combination-custom"));
+    await until("custom builder", () => assert.ok(q(".custom-combination")));
+    assert.equal(globalThis.document.querySelectorAll(".custom-preview i").length, 3, "three role swatches are previewed");
+    assert.match(q(".custom-preview-labels").textContent, /60% dominant.*30% secondary.*10% accent/);
+
+    const secondary = q("#custom-role-secondary");
+    assert.ok(secondary, "secondary role select exists");
+    const duplicate = [...secondary.options].find((option) => option.value === "tanzanite");
+    assert.ok(duplicate?.disabled, "a color already used as dominant is disabled for another role");
+    secondary.value = "champagne";
+    secondary.dispatchEvent(new globalThis.window.Event("change", { bubbles: true }));
+    await until("custom role saved", () => assert.equal(q("#custom-role-secondary").value, "champagne"));
+
+    click(buttonByText(q(".settings-actions"), "Save settings"));
+    await until("saved custom combination", () => assert.match(q(".settings-actions").textContent, /All changes saved/));
+    const call = globalThis.__settingsStub.calls.filter((c) => c.name === "settingsSet").at(-1);
+    assert.deepEqual(call.args[0].appearance.custom, {
+      dominant: "tanzanite",
+      secondary: "champagne",
+      accent: "gilded",
+    });
+    assert.equal(call.args[0].appearance.combination, "custom");
+  });
+});
+
+// SEC-001: the browser bridge is opt-in. A fresh profile starts with it off,
+// the toggle is explicit, and the choice reaches the backend through the same
+// settings save as everything else (no second settings mechanism).
+test("SEC-001: browser bridge is off by default and opt-in is explicit", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    click(tab("Safety"));
+    await until("safety tab", () => assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), "settings-tab-safety"));
+
+    const box = q('input[aria-label="Enable browser bridge"]');
+    assert.ok(box, "the bridge toggle exists");
+    assert.equal(box.checked, false, "a fresh profile never starts with the bridge enabled");
+    // The listener is created at launch, so the user must be told a restart is
+    // required — saving alone does not start it.
+    assert.match(q(".settings-panel").textContent, /Restart Neelima after changing this/);
+
+    box.checked = true;
+    box.dispatchEvent(new globalThis.window.Event("change", { bubbles: true }));
+    await until("dirty", () => assert.match(q(".settings-actions").textContent, /Unsaved changes/));
+
+    click(buttonByText(q(".settings-actions"), "Save settings"));
+    await until("saved", () => assert.match(q(".settings-actions").textContent, /All changes saved/));
+
+    const call = globalThis.__settingsStub.calls.filter((c) => c.name === "settingsSet").at(-1);
+    assert.ok(call, "settingsSet was called");
+    assert.equal(call.args[0].browser_bridge_enabled, true, "the opt-in reaches the backend");
+    assert.equal(bundle.getState().settings.browser_bridge_enabled, true, "the store carries the saved choice");
+  });
+});
+
+// Confirming a discard resolves the pending question and must also clear it.
+// A resolved prompt left in state used to be rendered again on the next open,
+// where it looked like a freshly saved draft was still unsaved.
+test("confirming a discard does not resurrect the prompt when Settings reopens", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    click(q(".theme-option-light"));
+    await until("dirty draft", () => assert.match(q(".settings-actions").textContent, /Unsaved changes/));
+    click(buttonByText(q(".settings-actions"), "Cancel"));
+    await until("discard confirm", () => assert.ok(q("#confirm-title")));
+    click(buttonByText(q(".confirm-actions"), "Confirm"));
+    await until("settings closed", () => assert.equal(q(".settings-modal"), null));
+
+    bundle.setState({ settingsOpen: true });
+    await nextFrame();
+    await sleep(120);
+    await until("settings reopened", () => assert.ok(q(".settings-modal")));
+    assert.equal(q("#confirm-title"), null, "no stale discard prompt on reopen");
+  });
+});
+
+// The changelog is its own About tab, not a collapsible product row. Switching
+// tabs must swap the panels without losing the persistent application facts.
+test("About keeps the changelog in its own tab", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    click(tab("About"));
+    await until("about tab", () => assert.ok(q(".about-settings")));
+    const subTabs = qa('.about-settings .settings-subtabs [role="tab"]');
+    assert.deepEqual(subTabs.map((el) => el.textContent.trim()), ["Overview", "Changelog"]);
+    assert.equal(subTabs[0].getAttribute("aria-selected"), "true", "About opens on Overview");
+    assert.ok(q(".about-hero"), "the overview keeps the version hero");
+    assert.equal(q(".about-changelog"), null, "release notes are not part of the overview");
+
+    click(subTabs[1]);
+    await until("changelog tab", () => assert.ok(q(".about-changelog")));
+    assert.equal(qa('.about-settings .settings-subtabs [role="tab"]')[1].getAttribute("aria-selected"), "true");
+    assert.match(q(".about-changelog").textContent, /v0\.3\.10/, "earlier releases stay listed");
+    assert.match(q(".about-changelog").textContent, /Current build/);
+    assert.equal(q(".about-hero"), null, "the overview is replaced, not stacked");
+    assert.ok(q(".about-meta"), "application facts remain visible on both tabs");
   });
 });

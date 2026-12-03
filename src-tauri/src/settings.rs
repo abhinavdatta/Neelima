@@ -66,6 +66,146 @@ pub enum Theme {
     Custom,
 }
 
+/// Design language is orthogonal to the colour mode and palette. Unknown
+/// values are ignored so a future style never makes an older installation's
+/// settings file unreadable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemeStyle {
+    #[default]
+    MaterialYou,
+    ExpressiveYou,
+    MaterialUi,
+    LiquidGlass,
+}
+
+impl ThemeStyle {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "material_you" => Some(Self::MaterialYou),
+            "expressive_you" => Some(Self::ExpressiveYou),
+            "material_ui" => Some(Self::MaterialUi),
+            "liquid_glass" => Some(Self::LiquidGlass),
+            _ => None,
+        }
+    }
+}
+
+/// Visual intensity for Liquid Glass. This only affects frontend materials;
+/// it is not an authorization or native rendering setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GlassMaterial {
+    #[default]
+    Standard,
+    Reduced,
+    Opaque,
+}
+
+fn deserialize_glass_material<'de, D>(deserializer: D) -> Result<GlassMaterial, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("reduced") => GlassMaterial::Reduced,
+        Some("opaque") => GlassMaterial::Opaque,
+        _ => GlassMaterial::Standard,
+    })
+}
+
+fn deserialize_theme_style<'de, D>(deserializer: D) -> Result<ThemeStyle, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(ThemeStyle::parse).unwrap_or_default())
+}
+
+/// Appearance is an independent layer over the theme mode. Adding a palette
+/// must not add a third mutually exclusive theme, and must never reset the
+/// user's light/dark/system preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorPalette {
+    #[default]
+    Cosmic,
+    Refreshed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GlowIntensity {
+    #[default]
+    Off,
+    Subtle,
+    Enhanced,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomCombination {
+    pub dominant: String,
+    pub secondary: String,
+    pub accent: String,
+}
+
+impl Default for CustomCombination {
+    fn default() -> Self {
+        Self {
+            dominant: "tanzanite".into(),
+            secondary: "lilac".into(),
+            accent: "gilded".into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppearanceSettings {
+    pub palette: ColorPalette,
+    pub combination: String,
+    pub custom: CustomCombination,
+    pub glow: GlowIntensity,
+    #[serde(default)]
+    pub wallpaper_color: Option<String>,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            palette: ColorPalette::Cosmic,
+            combination: "tanzanite_luxe".into(),
+            custom: CustomCombination::default(),
+            glow: GlowIntensity::Off,
+            wallpaper_color: None,
+        }
+    }
+}
+
+const REFRESHED_COMBINATIONS: [&str; 8] = [
+    "tanzanite_luxe",
+    "nebula_galaxy",
+    "violet_spectrum",
+    "royal_nebula",
+    "plum_champagne",
+    "cosmic_juniper",
+    "violetta_platinum",
+    "golden_nebula",
+];
+
+const REFRESHED_COLORS: [&str; 9] = [
+    "gilded",
+    "nebula",
+    "galaxy",
+    "platinum",
+    "tanzanite",
+    "violetta",
+    "lilac",
+    "juniper",
+    "champagne",
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PermissionMode {
@@ -120,6 +260,27 @@ pub struct LocalProvider {
     pub timeout_secs: Option<u64>,
 }
 
+/// A hosted API provider. This is deliberately non-secret: the API key lives
+/// in the DPAPI-protected credential store, never here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApiProviderCfg {
+    pub id: String,
+    /// `openai`, `anthropic`, `google`, `deepseek`, `nvidia`, `openrouter` or
+    /// `custom`.
+    pub kind: String,
+    pub name: String,
+    /// Canonical endpoint. Known providers always overwrite this with their
+    /// catalog URL; only `custom` accepts a user-supplied value.
+    #[serde(default)]
+    pub base_url: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub max_tokens: Option<u32>,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Providers {
     #[serde(default)]
@@ -128,6 +289,13 @@ pub struct Providers {
     pub ollama: Option<LocalProvider>,
     #[serde(default)]
     pub lmstudio: Option<LocalProvider>,
+    /// Hosted API providers (official APIs). Keys are not stored here.
+    #[serde(default)]
+    pub api: Vec<ApiProviderCfg>,
+    /// Composer default for hosted API providers (`api:<id>` is derived from
+    /// this id). `None` keeps the historical web → local preference order.
+    #[serde(default)]
+    pub api_default: Option<String>,
 }
 
 /// Step 3: how much workspace text may be attached to a task prompt.
@@ -139,7 +307,13 @@ pub struct Providers {
 pub struct ContextSettings {
     /// Include automatically selected workspace files in a task's first
     /// message. Read-only: it never grants filesystem or approval rights.
+    /// SEC-002: defaults to OFF and requires an explicit user opt-in.
     pub enabled: bool,
+    /// SEC-002 migration marker: proves `enabled: true` was written by an
+    /// explicit settings save, not inherited from a legacy default. A legacy
+    /// file with `enabled: true` and no marker is reset to off on load.
+    #[serde(default)]
+    pub confirmed: bool,
     /// Token budget for browser providers and the manual relay.
     pub web_budget_tokens: usize,
     /// Token budget for Ollama / LM Studio.
@@ -151,7 +325,8 @@ pub struct ContextSettings {
 impl Default for ContextSettings {
     fn default() -> Self {
         ContextSettings {
-            enabled: true,
+            enabled: false,
+            confirmed: false,
             web_budget_tokens: 6_000,
             local_budget_tokens: 2_500,
             max_files: 12,
@@ -171,11 +346,19 @@ pub struct WorkspaceEntry {
 pub struct Settings {
     /// UI color theme preference; defaults to Dark to preserve the current appearance.
     pub theme: Theme,
+    /// Visual design language, independent of mode and palette.
+    #[serde(default, deserialize_with = "deserialize_theme_style")]
+    pub theme_style: ThemeStyle,
+    /// Liquid Glass material intensity, independent from theme and palette.
+    #[serde(default, deserialize_with = "deserialize_glass_material")]
+    pub glass_material: GlassMaterial,
     /// Last mode deliberately selected by the user; never an authorization input.
     #[serde(default, deserialize_with = "deserialize_last_mode")]
     pub last_mode: Option<AppMode>,
     /// User-edited JSON token map or CSS :root variable block for Custom theme.
     pub custom_theme: String,
+    /// Palette/combination/glow preferences, independent of `theme`.
+    pub appearance: AppearanceSettings,
     /// B3: default AskAll — every risky action needs explicit approval.
     pub permission_mode: PermissionMode,
     pub max_iterations: u32,
@@ -202,6 +385,12 @@ pub struct Settings {
     /// User-editable denylist applied to run_command (regex, case-insensitive),
     /// ON TOP of the built-in destructive patterns that cannot be removed.
     pub command_deny: Vec<String>,
+    /// SEC-001: the browser-extension bridge. When false (the default) Neelima
+    /// never creates the native-host pipe/socket, so no local process can
+    /// drive the tool layer through it. Read once during setup, so turning it
+    /// on takes effect on the next launch; the request handler re-reads it per
+    /// request so turning it off takes effect immediately.
+    pub browser_bridge_enabled: bool,
     /// Explicit opt-in placeholder. Neelima ships with no update checker; this
     /// flag changes nothing unless a future opt-in build implements one.
     pub update_check_opt_in: bool,
@@ -211,8 +400,11 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             theme: Theme::Dark,
+            theme_style: ThemeStyle::MaterialYou,
+            glass_material: GlassMaterial::Standard,
             last_mode: None,
             custom_theme: String::new(),
+            appearance: AppearanceSettings::default(),
             permission_mode: PermissionMode::AskAll,
             max_iterations: DEFAULT_MAX_ITERATIONS,
             result_cap_bytes: DEFAULT_RESULT_CAP,
@@ -227,6 +419,7 @@ impl Default for Settings {
             context: ContextSettings::default(),
             command_allow: Vec::new(),
             command_deny: Vec::new(),
+            browser_bridge_enabled: false,
             update_check_opt_in: false,
         }
     }
@@ -240,7 +433,7 @@ pub struct SettingsStore {
 impl SettingsStore {
     pub fn load(config_dir: &Path) -> Result<Self, String> {
         let path = config_dir.join("settings.json");
-        let settings = match std::fs::read(&path) {
+        let mut settings = match std::fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<Settings>(&bytes) {
                 Ok(s) => s,
                 Err(e) => {
@@ -271,6 +464,18 @@ impl SettingsStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Settings::default(),
             Err(e) => return Err(format!("could not read {}: {e}", path.display())),
         };
+        if settings.context.enabled && !settings.context.confirmed {
+            // SEC-002: an older build shipped `enabled: true` by default. Do not
+            // silently keep automatic context on for an existing profile; the
+            // user must opt in again with the current UI.
+            settings.context.enabled = false;
+            if let Err(e) = crate::app_log::write(
+                "settings",
+                "SEC-002: legacy automatic context reset to off; explicit opt-in required",
+            ) {
+                eprintln!("[settings] could not log context migration: {e}");
+            }
+        }
         Ok(SettingsStore {
             path,
             inner: Mutex::new(settings),
@@ -290,7 +495,8 @@ impl SettingsStore {
         f(&inner)
     }
 
-    pub fn set(&self, next: Settings) -> Result<Settings, String> {
+    pub fn set(&self, mut next: Settings) -> Result<Settings, String> {
+        mark_context_confirmed(&mut next);
         validate_settings(&next)?;
         let mut current = self.inner.lock().unwrap();
         self.save(&next)?;
@@ -302,6 +508,7 @@ impl SettingsStore {
         let mut current = self.inner.lock().unwrap();
         let mut next = current.clone();
         f(&mut next);
+        mark_context_confirmed(&mut next);
         validate_settings(&next)?;
         self.save(&next)?;
         *current = next;
@@ -342,6 +549,36 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
     if next.custom_theme.len() > 16 * 1024 {
         return Err("custom_theme must be 16 KiB or smaller".into());
     }
+    if let Some(color) = &next.appearance.wallpaper_color {
+        if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("appearance.wallpaper_color must be a six-digit hex color".into());
+        }
+    }
+    if !REFRESHED_COMBINATIONS.contains(&next.appearance.combination.as_str())
+        && next.appearance.combination != "custom"
+    {
+        return Err("appearance.combination is not a known Refreshed Colors combination".into());
+    }
+    if next.appearance.combination == "custom" {
+        let roles = [
+            ("dominant", next.appearance.custom.dominant.as_str()),
+            ("secondary", next.appearance.custom.secondary.as_str()),
+            ("accent", next.appearance.custom.accent.as_str()),
+        ];
+        for (role, color) in roles {
+            if !REFRESHED_COLORS.contains(&color) {
+                return Err(format!("appearance.custom.{role} is not a Refreshed Colors colour"));
+            }
+        }
+        let distinct = roles
+            .iter()
+            .map(|(_, color)| *color)
+            .collect::<std::collections::HashSet<_>>()
+            .len();
+        if distinct != 3 {
+            return Err("appearance.custom roles must use three distinct colours".into());
+        }
+    }
     if next.max_iterations == 0 || next.max_iterations > 200 {
         return Err("max_iterations must be 1..=200".into());
     }
@@ -364,6 +601,23 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
         return Err(format!(
             "terminal_height must be {MIN_TERMINAL_HEIGHT}..={MAX_TERMINAL_HEIGHT} pixels"
         ));
+    }
+    // API provider entries are non-secret config, but a hand-edited file must
+    // not smuggle in an unknown kind, an unsafe ID or a plain-HTTP custom host.
+    if next.providers.api.len() > crate::api_providers::MAX_API_PROVIDERS {
+        return Err(format!(
+            "at most {} API providers can be configured",
+            crate::api_providers::MAX_API_PROVIDERS
+        ));
+    }
+    for provider in &next.providers.api {
+        crate::api_providers::validate_config(provider.clone())
+            .map_err(|e| format!("API provider '{}': {e}", provider.name))?;
+    }
+    if let Some(default) = next.providers.api_default.as_deref() {
+        if !next.providers.api.iter().any(|p| p.id == default) {
+            return Err("the default API provider no longer exists".into());
+        }
     }
     for (name, provider) in [
         ("Ollama", next.providers.ollama.as_ref()),
@@ -428,6 +682,15 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A settings write that leaves automatic context enabled is an explicit
+/// opt-in, so mark it as confirmed. Reads never infer confirmation: only a
+/// loaded marker or this save path counts.
+fn mark_context_confirmed(settings: &mut Settings) {
+    if settings.context.enabled {
+        settings.context.confirmed = true;
+    }
 }
 
 pub fn always_ask_patterns() -> &'static [&'static str] {
@@ -510,8 +773,10 @@ mod tests {
         let old_settings = serde_json::json!({ "permission_mode": "ask_all" });
         let settings: Settings = serde_json::from_value(old_settings).unwrap();
         assert_eq!(settings.theme, Theme::Dark);
+        assert_eq!(settings.theme_style, ThemeStyle::MaterialYou);
         assert!(settings.custom_theme.is_empty());
         assert_eq!(Settings::default().theme, Theme::Dark);
+        assert_eq!(Settings::default().theme_style, ThemeStyle::MaterialYou);
         assert_eq!(settings.last_mode, None);
         assert_eq!(
             serde_json::from_value::<Theme>(serde_json::json!("pure_dark")).unwrap(),
@@ -521,6 +786,85 @@ mod tests {
             serde_json::from_value::<Theme>(serde_json::json!("custom")).unwrap(),
             Theme::Custom
         );
+    }
+
+    #[test]
+    fn original_neelima_ui_is_the_default_style_on_every_platform() {
+        // One compile-time default and no `target_os` branch: a fresh Windows,
+        // Linux or macOS install opens on Original Neelima UI, and a withdrawn
+        // or unknown id resolves to the same value.
+        assert_eq!(ThemeStyle::default(), ThemeStyle::MaterialYou);
+        assert_eq!(Settings::default().theme_style, ThemeStyle::MaterialYou);
+        assert_eq!(ThemeStyle::parse("material_you"), Some(ThemeStyle::MaterialYou));
+        assert_eq!(ThemeStyle::parse("material_ui"), Some(ThemeStyle::MaterialUi));
+        assert_eq!(ThemeStyle::parse("liquid_glass"), Some(ThemeStyle::LiquidGlass));
+        assert_eq!(ThemeStyle::parse("unknown_style"), None);
+    }
+
+    #[test]
+    fn theme_style_is_independent_and_unknown_values_fall_back() {
+        let settings: Settings = serde_json::from_value(serde_json::json!({
+            "theme": "light",
+            "theme_style": "liquid_glass",
+            "appearance": { "palette": "refreshed" }
+        })).unwrap();
+        assert_eq!(settings.theme, Theme::Light);
+        assert_eq!(settings.theme_style, ThemeStyle::LiquidGlass);
+        assert_eq!(settings.appearance.palette, ColorPalette::Refreshed);
+
+        let expressive: Settings = serde_json::from_value(serde_json::json!({
+            "theme_style": "expressive_you"
+        })).unwrap();
+        assert_eq!(expressive.theme_style, ThemeStyle::ExpressiveYou);
+
+        for invalid in [serde_json::json!("future_style"), serde_json::json!(42), serde_json::Value::Null] {
+            let settings: Settings = serde_json::from_value(serde_json::json!({ "theme_style": invalid })).unwrap();
+            assert_eq!(settings.theme_style, ThemeStyle::MaterialYou);
+        }
+    }
+
+    #[test]
+    fn appearance_defaults_to_cosmic_glass_and_is_optional_for_old_files() {
+        let old_settings = serde_json::json!({"theme": "light"});
+        let settings: Settings = serde_json::from_value(old_settings).unwrap();
+        assert_eq!(settings.appearance.palette, ColorPalette::Cosmic);
+        assert_eq!(settings.appearance.combination, "tanzanite_luxe");
+        assert_eq!(settings.appearance.glow, GlowIntensity::Off);
+        assert_eq!(settings.appearance.custom.dominant, "tanzanite");
+        assert_eq!(settings.appearance.custom.secondary, "lilac");
+        assert_eq!(settings.appearance.custom.accent, "gilded");
+    }
+
+    #[test]
+    fn appearance_custom_combination_requires_three_distinct_known_colours() {
+        let mut settings = Settings::default();
+        settings.appearance.palette = ColorPalette::Refreshed;
+        settings.appearance.combination = "custom".into();
+        assert!(validate_settings(&settings).is_ok());
+
+        settings.appearance.custom.accent = "lilac".into();
+        assert!(validate_settings(&settings).is_err());
+
+        settings.appearance.custom.accent = "not-a-colour".into();
+        assert!(validate_settings(&settings).is_err());
+
+        settings.appearance.combination = "unknown_combination".into();
+        assert!(validate_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn appearance_round_trips_without_touching_the_theme_mode() {
+        let mut settings = Settings::default();
+        settings.theme = Theme::Light;
+        settings.appearance.palette = ColorPalette::Refreshed;
+        settings.appearance.combination = "royal_nebula".into();
+        settings.appearance.glow = GlowIntensity::Enhanced;
+        let json = serde_json::to_value(&settings).unwrap();
+        let restored: Settings = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.theme, Theme::Light);
+        assert_eq!(restored.appearance.palette, ColorPalette::Refreshed);
+        assert_eq!(restored.appearance.combination, "royal_nebula");
+        assert_eq!(restored.appearance.glow, GlowIntensity::Enhanced);
     }
 
     #[test]
@@ -659,6 +1003,39 @@ mod tests {
 
         assert!(store.set(next).is_err());
         assert_eq!(store.get().max_iterations, DEFAULT_MAX_ITERATIONS);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn legacy_context_opt_in_is_reset_and_new_opt_in_is_persisted() {
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-context-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let legacy = serde_json::json!({
+            "context": {
+                "enabled": true,
+                "web_budget_tokens": 6000,
+                "local_budget_tokens": 2500,
+                "max_files": 12
+            }
+        });
+        std::fs::write(dir.join("settings.json"), serde_json::to_vec(&legacy).unwrap()).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+        assert!(!store.get().context.enabled, "legacy context must be off");
+        assert!(!store.get().context.confirmed);
+
+        let mut opted_in = store.get();
+        opted_in.context.enabled = true;
+        store.set(opted_in).unwrap();
+        assert!(store.get().context.enabled);
+        assert!(store.get().context.confirmed);
+
+        // A restart keeps the deliberate opt-in.
+        let reopened = SettingsStore::load(&dir).unwrap();
+        assert!(reopened.get().context.enabled);
+        assert!(reopened.get().context.confirmed);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

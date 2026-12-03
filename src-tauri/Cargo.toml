@@ -1,7 +1,7 @@
 [package]
 name = "neelima"
-description = "Neelima — local-first agentic coding app. Embeds the AI provider's own web chat (your account, your login) or local models, and lets them read and modify files in your workspace. No cloud model APIs, no API keys, no telemetry."
-version = "0.1.0"
+description = "Neelima — local-first agentic coding app. Embeds the AI provider's own web chat (your account, your login), local models, or an opt-in official provider API with a DPAPI-sealed key, and lets them read and modify files in your workspace. No telemetry."
+version = "0.6.20"
 edition = "2021"
 license = "MIT"
 default-run = "neelima"
@@ -44,9 +44,22 @@ thiserror = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 libc = "0.2"
 tauri-plugin-single-instance = "2"
+# Used to fail closed when the native dialog cannot obtain an OS window handle.
+raw-window-handle = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_Security"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Performance", "Win32_Security", "Win32_Security_Cryptography", "Win32_UI_WindowsAndMessaging"] }
+# C1-7: rfd 0.16 pins nDefaultButton to the affirmative button. The native
+# Windows TaskDialog is used directly so "Don't send" is the default and Enter
+# cannot approve by reflex.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+# Shared desktop CPU, memory, process, disk and network data. Keeping this
+# target-scoped prevents Android/iOS builds from resolving the monitor crate.
+sysinfo = "0.40.5"
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png", "webp"] }
+url = "2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["unstable", "test"] }

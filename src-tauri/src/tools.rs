@@ -421,10 +421,29 @@ fn get_usize(args: &Value, key: &str) -> Result<Option<usize>, String> {
 }
 
 pub fn read_file(ws: &Workspace, args: &Value, cap: usize) -> ToolOutcome {
-    let path = match get_str(args, "path").and_then(|p| ws.resolve(&p).map_err(|e| e.to_string())) {
+    let rel = match get_str(args, "path") {
         Ok(p) => p,
         Err(e) => return err_out(e),
     };
+    // SEC-002: a tool call is a backend entry point, not a trusted bypass. A
+    // provider asking for `.env` or `.ssh/id_rsa` gets the policy refusal.
+    if crate::sec::policy::is_sensitive_rel(&rel) {
+        return err_out(format!(
+            "read_file: refusing to read sensitive credential material ({rel}); the sensitive-file policy applies to tool calls too"
+        ));
+    }
+    let path = match ws.resolve(&rel).map_err(|e| e.to_string()) {
+        Ok(p) => p,
+        Err(e) => return err_out(e),
+    };
+    // The lexical check above only sees the typed alias; `resolve` follows
+    // symlinks and junctions, so the file the OS will open is judged again.
+    if crate::sec::policy::is_sensitive_target(&rel, &path) {
+        return err_out(format!(
+            "read_file: refusing to read sensitive credential material ({}); the sensitive-file policy applies to resolved paths too",
+            ws.display(&path)
+        ));
+    }
     let offset = match get_usize(args, "offset") {
         Ok(value) => value.unwrap_or(0),
         Err(error) => return err_out(format!("read_file: {error}")),
@@ -556,6 +575,14 @@ pub fn read_file(ws: &Workspace, args: &Value, cap: usize) -> ToolOutcome {
                     }
                 }
             }
+            // Content-level policy: an ordinary filename can still hold a
+            // private key or token. Refuse instead of forwarding it to the AI.
+            if crate::sec::policy::content_looks_secret(&collected) {
+                return err_out(format!(
+                    "read_file: '{}' contains credential-like content and was refused by the sensitive-file policy",
+                    ws.display(&path)
+                ));
+            }
             let (body, was_capped) = cap_str(&collected, cap);
             let mut out = body.trim_end().to_string();
             if lossy {
@@ -639,6 +666,14 @@ pub fn write_file(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(p) => p,
         Err(e) => return err_out(e),
     };
+    // A write would read the old file back for the diff, and an AI-driven
+    // credential edit is not a normal manual file operation. Refuse at the
+    // tool boundary; the editor remains available to the user.
+    if crate::sec::policy::is_sensitive_rel(&rel) {
+        return err_out(format!(
+            "write_file: refusing to modify sensitive credential material ({rel}); use the editor to edit it manually"
+        ));
+    }
     let content = match args.get("content").and_then(Value::as_str) {
         Some(c) => c,
         None => return err_out("missing string arg 'content'".into()),
@@ -650,6 +685,12 @@ pub fn write_file(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(p) => p,
         Err(e) => return err_out(format!("write_file: {e}")),
     };
+    if crate::sec::policy::is_sensitive_target(&rel, &path) {
+        return err_out(format!(
+            "write_file: refusing to modify sensitive credential material ({}); a resolved alias is judged by the file it names",
+            ws.display(&path)
+        ));
+    }
     let append = match args.get("append") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(value)) => *value,
@@ -683,6 +724,14 @@ pub fn write_file(ws: &Workspace, args: &Value) -> ToolOutcome {
         } else {
             std::fs::read_to_string(&path).unwrap_or_default()
         };
+        // The diff would carry the old file into the tool result. Refuse a
+        // credential-bearing ordinary file rather than leak it through a write.
+        if crate::sec::policy::content_looks_secret(&old) {
+            return err_out(format!(
+                "write_file: '{}' contains credential-like content and was refused by the sensitive-file policy",
+                ws.display(&path)
+            ));
+        }
         if let Err(e) = std::fs::write(&path, content) {
             return err_out(format!("write_file: {e}"));
         }
@@ -724,6 +773,11 @@ pub fn edit_file(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(p) => p,
         Err(e) => return err_out(e),
     };
+    if crate::sec::policy::is_sensitive_rel(&rel) {
+        return err_out(format!(
+            "edit_file: refusing to modify sensitive credential material ({rel}); use the editor to edit it manually"
+        ));
+    }
     let old_string = match args.get("old_string").and_then(Value::as_str) {
         Some(s) => s.to_string(),
         None => return err_out("missing string arg 'old_string'".into()),
@@ -745,10 +799,22 @@ pub fn edit_file(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(p) => p,
         Err(e) => return err_out(format!("edit_file: {e}")),
     };
+    if crate::sec::policy::is_sensitive_target(&rel, &path) {
+        return err_out(format!(
+            "edit_file: refusing to modify sensitive credential material ({}); a resolved alias is judged by the file it names",
+            ws.display(&path)
+        ));
+    }
     let content = match std::fs::read_to_string(&path) {
         Ok(c) => c,
         Err(e) => return err_out(format!("edit_file: cannot read {}: {e}", ws.display(&path))),
     };
+    if crate::sec::policy::content_looks_secret(&content) {
+        return err_out(format!(
+            "edit_file: '{}' contains credential-like content and was refused by the sensitive-file policy",
+            ws.display(&path)
+        ));
+    }
     // D3: compare on LF-normalized text, write back with the file's ORIGINAL
     // line endings. The exact-match/ambiguity semantics are unchanged.
     let is_crlf = content.contains("\r\n");
@@ -812,6 +878,9 @@ pub fn list_dir(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(p) => p,
         Err(e) => return err_out(format!("list_dir: {e}")),
     };
+    if crate::sec::policy::is_sensitive_target(rel, &path) {
+        return err_out("list_dir: refusing to enumerate a sensitive credential directory".into());
+    }
     let rd = match std::fs::read_dir(&path) {
         Ok(rd) => rd,
         Err(e) => return err_out(format!("list_dir: {e}")),
@@ -819,6 +888,11 @@ pub fn list_dir(ws: &Workspace, args: &Value) -> ToolOutcome {
     let mut entries: Vec<(bool, String)> = Vec::new();
     for entry in rd.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
+        let child_rel = if rel == "." || rel.is_empty() { name.clone() } else { format!("{}/{}", rel.trim_end_matches('/'), name) };
+        let child_path = entry.path();
+        if crate::sec::policy::is_sensitive_target(&child_rel, &child_path) {
+            continue;
+        }
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
         entries.push((is_dir, name));
         if entries.len() >= MAX_LIST_ENTRIES {
@@ -870,6 +944,9 @@ pub fn glob(ws: &Workspace, args: &Value) -> ToolOutcome {
             continue;
         }
         let rel = ws.display(p);
+        if crate::sec::policy::is_sensitive_target(&rel, p) {
+            continue;
+        }
         if matcher.is_match(p) || matcher.is_match(Path::new(&rel)) {
             results.push(rel);
         }
@@ -917,6 +994,9 @@ pub fn grep(ws: &Workspace, args: &Value) -> ToolOutcome {
     };
     let mut lines = Vec::new();
     let mut matches = 0usize;
+    if crate::sec::policy::is_sensitive_path(&base) {
+        return err_out("grep: refusing to search sensitive credential material".into());
+    }
     let walker = ignore::WalkBuilder::new(&base)
         .hidden(true)
         .git_ignore(true)
@@ -925,6 +1005,10 @@ pub fn grep(ws: &Workspace, args: &Value) -> ToolOutcome {
     'outer: for entry in walker.flatten() {
         let p = entry.path();
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        let rel = ws.display(p);
+        if crate::sec::policy::is_sensitive_target(&rel, p) {
             continue;
         }
         if let Some(m) = &inc_matcher {
@@ -946,6 +1030,11 @@ pub fn grep(ws: &Workspace, args: &Value) -> ToolOutcome {
                     Ok(0) => break,
                     Ok(_) => {
                         line_no += 1;
+                        // Do not let grep become a content exfiltration path
+                        // for a secret hidden in an ordinary file.
+                        if crate::sec::policy::content_looks_secret(&buf) {
+                            continue;
+                        }
                         if re.is_match(&buf) {
                             let (text, _) = cap_str(buf.trim_end(), MAX_GREP_LINE);
                             lines.push(format!("{}:{}: {}", ws.display(p), line_no, text));
@@ -976,6 +1065,15 @@ pub fn delete_file(ws: &Workspace, args: &Value) -> ToolOutcome {
         Ok(p) => p,
         Err(e) => return err_out(format!("delete_file: {e}")),
     };
+    // A delete was the one remaining filesystem tool with no credential
+    // policy at all. It destroys rather than discloses, but removing the only
+    // copy of a key or an audit trail is still damage the policy must stop.
+    if crate::sec::policy::is_sensitive_target(&rel, &path) {
+        return err_out(format!(
+            "delete_file: refusing to delete sensitive credential material ({}); judge the file, not the alias",
+            ws.display(&path)
+        ));
+    }
     if path.is_dir() {
         return err_out(
             "delete_file: refusing to delete a directory (delete files individually)".into(),
@@ -988,14 +1086,36 @@ pub fn delete_file(ws: &Workspace, args: &Value) -> ToolOutcome {
 }
 
 pub fn move_file(ws: &Workspace, args: &Value) -> ToolOutcome {
-    let from = match get_str(args, "from").and_then(|p| ws.resolve(&p).map_err(|e| e.to_string())) {
+    let from_rel = match get_str(args, "from") {
+        Ok(p) => p,
+        Err(e) => return err_out(e),
+    };
+    let to_rel = match get_str(args, "to") {
+        Ok(p) => p,
+        Err(e) => return err_out(e),
+    };
+    let from = match ws.resolve(&from_rel).map_err(|e| e.to_string()) {
         Ok(p) => p,
         Err(e) => return err_out(format!("move_file: {e}")),
     };
-    let to = match get_str(args, "to").and_then(|p| ws.resolve(&p).map_err(|e| e.to_string())) {
+    let to = match ws.resolve(&to_rel).map_err(|e| e.to_string()) {
         Ok(p) => p,
         Err(e) => return err_out(format!("move_file: {e}")),
     };
+    // Both ends: moving a secret out of a protected name and moving an
+    // ordinary file onto a credential path are the same bypass in reverse.
+    if crate::sec::policy::is_sensitive_target(&from_rel, &from) {
+        return err_out(format!(
+            "move_file: refusing to move sensitive credential material ({}); the policy follows the file, not its alias",
+            ws.display(&from)
+        ));
+    }
+    if crate::sec::policy::is_sensitive_target(&to_rel, &to) {
+        return err_out(format!(
+            "move_file: refusing to write to the sensitive name ({}); that path is reserved for credential material",
+            ws.display(&to)
+        ));
+    }
     if to.exists() {
         return err_out(format!(
             "move_file: destination {} already exists",
@@ -1089,6 +1209,27 @@ mod tests {
             &crate::settings::Settings::default(),
         );
         assert_eq!(out.output.trim(), "hello");
+        std::fs::remove_dir_all(w.root()).ok();
+    }
+
+    #[test]
+    fn directory_and_glob_metadata_obey_sensitive_path_policy() {
+        let w = ws("sensitive-metadata");
+        for name in ["secrets.json", "credentials", "ordinary.txt"] {
+            std::fs::write(w.root().join(name), "x").unwrap();
+        }
+        std::fs::create_dir_all(w.root().join(".aws")).unwrap();
+        let listed = list_dir(&w, &json!({"path":"."}));
+        assert!(listed.ok, "{}", listed.output);
+        assert!(listed.output.contains("ordinary.txt"));
+        assert!(!listed.output.contains("secrets.json"));
+        assert!(!listed.output.contains("credentials"));
+
+        let matches = glob(&w, &json!({"pattern":"*.json"}));
+        assert!(matches.ok, "{}", matches.output);
+        assert!(!matches.output.contains("secrets.json"));
+        let nested = list_dir(&w, &json!({"path":".aws"}));
+        assert!(!nested.ok, "sensitive directories must not be listed");
         std::fs::remove_dir_all(w.root()).ok();
     }
 
@@ -1234,6 +1375,118 @@ mod tests {
         assert!(out.output.contains("kept.txt:1"));
         assert!(!out.output.contains("ignored.txt:1"));
         std::fs::remove_dir_all(w.root()).ok();
+    }
+
+    #[test]
+    fn sensitive_files_and_content_are_refused_by_tools() {
+        let w = ws("sensitive-tools");
+        let s = crate::settings::Settings::default();
+        std::fs::create_dir_all(w.root().join(".ssh")).unwrap();
+        std::fs::write(w.root().join(".env"), "OPENAI_API_KEY=sk-abcdefghijklmnopqrstuvwxyz012345\n").unwrap();
+        std::fs::write(w.root().join("secrets.json"), "{\"token\":\"secret\"}\n").unwrap();
+        std::fs::write(w.root().join(".ssh/id_rsa"), "-----BEGIN PRIVATE KEY-----\nabc\n").unwrap();
+        std::fs::write(
+            w.root().join("ordinary.rs"),
+            "const KEY: &str = \"AKIAIOSFODNN7EXAMPLE\";\n",
+        )
+        .unwrap();
+        std::fs::write(w.root().join("notes.rs"), "fn main() {}\n").unwrap();
+
+        for path in [".env", "secrets.json", ".ssh/id_rsa", "ordinary.rs"] {
+            let out = execute(&w, &call("1", "read_file", json!({"path": path})), &s);
+            assert!(!out.ok, "read_file exposed {path}: {}", out.output);
+            assert!(
+                out.output.contains("sensitive") || out.output.contains("credential"),
+                "{path}: {}",
+                out.output
+            );
+        }
+        let out = execute(&w, &call("2", "grep", json!({"pattern":"AKIA"})), &s);
+        assert!(!out.output.contains("AKIAIOSFODNN7EXAMPLE"), "grep leaked the key");
+        let out = execute(&w, &call("3", "grep", json!({"pattern":"PRIVATE","path":".ssh"})), &s);
+        assert!(!out.ok, "grep must refuse a sensitive directory: {}", out.output);
+        let out = execute(&w, &call("4", "read_file", json!({"path":"notes.rs"})), &s);
+        assert!(out.ok, "ordinary source must stay readable: {}", out.output);
+        for (id, tool, args) in [
+            ("5", "write_file", json!({"path":".env","content":"TOKEN=changed\n"})),
+            ("6", "edit_file", json!({"path":"secrets.json","old_string":"secret","new_string":"changed"})),
+        ] {
+            let out = execute(&w, &call(id, tool, args), &s);
+            assert!(!out.ok, "{tool} modified a sensitive file: {}", out.output);
+            assert!(out.output.contains("sensitive"), "{}", out.output);
+        }
+        std::fs::remove_dir_all(w.root()).ok();
+    }
+
+    /// `delete_file` and `move_file` used to be the only filesystem tools with
+    /// no credential policy. Both ends of a move are checked, because moving a
+    /// secret out of `.env` and moving an ordinary file onto `.env` are the
+    /// same bypass in opposite directions.
+    #[test]
+    fn delete_and_move_apply_the_credential_policy() {
+        let w = ws("delete-move-policy");
+        let s = crate::settings::Settings::default();
+        std::fs::write(w.root().join(".env"), "TOKEN=abcdefghijklmnop\n").unwrap();
+        std::fs::write(w.root().join("notes.txt"), "ordinary\n").unwrap();
+
+        let out = execute(&w, &call("1", "delete_file", json!({"path":".env"})), &s);
+        assert!(!out.ok, "delete_file removed a credential file: {}", out.output);
+        assert!(out.output.contains("credential"), "{}", out.output);
+        assert!(w.root().join(".env").exists(), "file must survive the refusal");
+
+        let out = execute(
+            &w,
+            &call("2", "move_file", json!({"from":".env","to":"public/env.txt"})),
+            &s,
+        );
+        assert!(!out.ok, "move_file exfiltrated a credential file: {}", out.output);
+        assert!(out.output.contains("credential"), "{}", out.output);
+
+        let out = execute(
+            &w,
+            &call("3", "move_file", json!({"from":"notes.txt","to":"secrets.json"})),
+            &s,
+        );
+        assert!(!out.ok, "move_file planted a credential name: {}", out.output);
+        assert!(out.output.contains("credential") || out.output.contains("sensitive"), "{}", out.output);
+
+        let out = execute(
+            &w,
+            &call("4", "move_file", json!({"from":"notes.txt","to":"renamed.txt"})),
+            &s,
+        );
+        assert!(out.ok, "an ordinary move must stay allowed: {}", out.output);
+        assert!(w.root().join("renamed.txt").exists());
+        std::fs::remove_dir_all(w.root()).ok();
+    }
+
+    /// An alias whose name says nothing must be judged by the file it resolves
+    /// to. Symlink creation needs a privilege on Windows, so the test reports
+    /// a skip there instead of failing for an environment reason.
+    #[test]
+    fn a_symlink_alias_cannot_read_a_secret() {
+        let w = ws("alias-read");
+        let s = crate::settings::Settings::default();
+        std::fs::write(w.root().join(".env"), "TOKEN=abcdefghijklmnop\n").unwrap();
+        if link_file(&w.root().join(".env"), &w.root().join("plain.txt")).is_err() {
+            eprintln!("skipped: this environment cannot create symlinks");
+            std::fs::remove_dir_all(w.root()).ok();
+            return;
+        }
+        let out = execute(&w, &call("1", "read_file", json!({"path":"plain.txt"})), &s);
+        assert!(!out.ok, "a symlink alias leaked a secret: {}", out.output);
+        assert!(out.output.contains("credential"), "{}", out.output);
+        std::fs::remove_dir_all(w.root()).ok();
+    }
+
+    #[cfg(windows)]
+    fn link_file(target: &std::path::Path, at: &std::path::Path) -> std::io::Result<()> {
+        std::os::windows::fs::symlink_file(target, at)
+    }
+
+    #[cfg(not(windows))]
+    fn link_file(target: &std::path::Path, at: &std::path::Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, at)
     }
 
     #[test]

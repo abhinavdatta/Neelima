@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon } from "./Icon";
 import { isAgentRunning } from "../agentState";
 import { titlebarContext, workspaceName } from "../shell";
+import { LiquidGlassLayer } from "./LiquidGlassLayer";
 
 export function TitleBar({ onReturnToModeSelection }: { onReturnToModeSelection?: () => void } = {}) {
   const s = useStore();
@@ -16,6 +17,7 @@ export function TitleBar({ onReturnToModeSelection }: { onReturnToModeSelection?
 
   return (
     <header class="titlebar">
+      <LiquidGlassLayer theme={s.settings?.theme} />
       <div class="titlebar-drag-region" data-tauri-drag-region aria-hidden="true" />
       <div class="topbar-left">
         {/* Static identity. This used to be a Settings button whose mark was the

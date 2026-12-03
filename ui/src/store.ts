@@ -7,7 +7,7 @@ import type { EditorContextItem } from "./editorContext";
 import type { SessionMode } from "./modeState";
 import { cmd } from "./tauri";
 
-export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "files";
+export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "tasks" | "task-manager" | "console-logs" | "files";
 
 export type ToastLevel = "success" | "info" | "warn" | "error";
 
@@ -59,6 +59,10 @@ export interface State {
   providerLoginState: "unknown" | "loading" | "challenge" | "logged_in" | "logged_out";
   providerBridgeError: string | null;
   /// Latest provider request-contract state (metadata only; never reply text).
+  /** Live caret in the active native editor, or null when no editor has focus. */
+  editorCursor: { path: string; line: number; column: number } | null;
+  /** Last terminal lifecycle state reported by TerminalPanel (display only). */
+  terminalState: import("./statusBar").TerminalState;
   providerRequest: ProviderRequestStatus | null;
   /// Human-readable note about a rejected/late provider push or a bounded
   /// protocol event, shown next to the provider wait state.
@@ -134,6 +138,8 @@ const initial: State = {
   providerLoginWaiting: false,
   providerLoginState: "unknown",
   providerBridgeError: null,
+  editorCursor: null,
+  terminalState: "closed",
   providerRequest: null,
   providerEventNote: null,
   providerLoginReason: null,

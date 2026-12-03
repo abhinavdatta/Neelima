@@ -199,6 +199,32 @@ test("ChatGPT adapter distinguishes loading, sign-in, challenge, and authenticat
   assert.equal(loginState(authenticated.messages).state, "logged_in");
 });
 
+test("the app surface and a bare composer cannot establish a logged-in session", async () => {
+  const appSurface = createPage({
+    href: "http://tauri.localhost/",
+    composer: true,
+    profileMarker: true,
+  });
+  await settle();
+  assert.equal(loginState(appSurface.messages).state, "unknown");
+  assert.match(loginState(appSurface.messages).reason, /app surface/i);
+
+  const demoAdapter = require("../assets/adapter-demo.json");
+  const demoSurface = createPage({
+    adapter: demoAdapter,
+    href: "app://localhost/demo-chat.html",
+    composer: true,
+    profileMarker: true,
+  });
+  await settle();
+  assert.equal(loginState(demoSurface.messages).state, "unknown");
+
+  const generic = createPage({ adapter: { ...chatgpt, id: "generic" }, composer: true });
+  await settle();
+  assert.equal(loginState(generic.messages).state, "unknown");
+  assert.match(loginState(generic.messages).reason, /no authenticated account marker/i);
+});
+
 test("missing ChatGPT composer is actionable and cannot report a sent prompt", async () => {
   const page = createPage();
   await settle();

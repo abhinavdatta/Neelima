@@ -155,7 +155,9 @@ test("the toast tones carry distinct icon colours in the Verde layer", () => {
   const css = readFileSync(join(here, "..", "src", "verde.css"), "utf8");
   const icon = css.slice(css.indexOf("#app .toast-icon {"));
   assert.match(icon, /background: var\(--v-surface-2\)/, "the default disc is neutral, not success green");
-  assert.match(css, /#app \.toast-success \.toast-icon \{ background: var\(--v-mint\); color: var\(--v-accent-deep\); \}/);
+  // Success keeps a green disc even when the decorative accent turns gold
+  // (Refreshed Colors), so the tone uses the semantic --v-ok pair.
+  assert.match(css, /#app \.toast-success \.toast-icon \{ background: var\(--v-ok-surface\); color: var\(--v-ok\); \}/);
   assert.match(css, /#app \.toast-info \.toast-icon/);
   assert.match(css, /#app \.toast-warn \.toast-icon/);
   assert.match(css, /#app \.toast-error \.toast-icon/);

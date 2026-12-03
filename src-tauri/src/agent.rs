@@ -114,6 +114,10 @@ pub struct AgentInput {
     pub skill_context: String,
     /// Step 3: which workspace files may be attached, and which the user vetoed.
     pub context: crate::context::Options,
+    /// SEC-002: the exact selection confirmed before task start. `None` means
+    /// the task did not pin context (automatic context is off); `Some` is used
+    /// verbatim so the files sent are the files the user reviewed.
+    pub context_selection: Option<crate::context::Selection>,
     pub provider: Provider,
     pub ws: Workspace,
     pub settings: Settings,
@@ -139,6 +143,9 @@ fn context_note(sel: &crate::context::Selection) -> String {
     }
     if skipped.outside > 0 {
         skips.push(format!("{} outside the workspace", skipped.outside));
+    }
+    if skipped.sensitive > 0 {
+        skips.push(format!("{} sensitive", skipped.sensitive));
     }
     let skip_text = if skips.is_empty() {
         String::new()
@@ -421,12 +428,13 @@ pub async fn run(mut input: AgentInput) {
     // pending batch it matches. Decisions left over after a batch belong to a
     // different round and are ignored on purpose (per-batch approval).
     let mut buffered_decisions: Vec<CallDecision> = Vec::new();
-    let mut meta = match input.history.create_task_in_conversation(
+    let mut meta = match input.history.create_task_in_conversation_with_identity(
         &input.task_id,
         &input.conversation_id,
         input.prompt.lines().next().unwrap_or("task"),
         &ws_name,
         &input.provider.describe(),
+        Some(&input.ws.identity()),
     ) {
         Ok(m) => m,
         Err(e) => {
@@ -500,7 +508,9 @@ pub async fn run(mut input: AgentInput) {
     // copies/pastes; blocks would not carry the nonce).
     let task_nonce: Option<String> = match input.provider {
         Provider::Manual(_) => None,
-        Provider::Web(_) | Provider::Local(_) => {
+        // Hosted APIs use the same bounded tool protocol as web and local
+        // providers; the nonce still scopes accepted tool blocks to this task.
+        Provider::Web(_) | Provider::Local(_) | Provider::Api(_) => {
             let full = uuid::Uuid::new_v4().simple().to_string();
             Some(full[..8].to_string())
         }
@@ -526,21 +536,24 @@ pub async fn run(mut input: AgentInput) {
     // Selection happens BEFORE the first send and is read-only. The prompt is
     // unaffected when nothing is selected, so Step 2 behaviour is preserved
     // byte-for-byte for no-context prompts.
-    let context_selection = {
-        let prior_prompts: Vec<String> = input
-            .prior_entries
-            .iter()
-            .filter(|e| e.kind == "user_prompt")
-            .map(|e| e.text.clone())
-            .collect();
-        let query = crate::context::query_for(&input.prompt, &prior_prompts);
-        crate::context::select_for(
-            &input.ws,
-            &query,
-            &input.settings,
-            input.provider.context_kind(),
-            &input.context,
-        )
+    let context_selection = match input.context_selection.clone() {
+        Some(pinned) => pinned,
+        None => {
+            let prior_prompts: Vec<String> = input
+                .prior_entries
+                .iter()
+                .filter(|e| e.kind == "user_prompt")
+                .map(|e| e.text.clone())
+                .collect();
+            let query = crate::context::query_for(&input.prompt, &prior_prompts);
+            crate::context::select_for(
+                &input.ws,
+                &query,
+                &input.settings,
+                input.provider.context_kind(),
+                &input.context,
+            )
+        }
     };
     if input.context.enabled {
         let note = context_note(&context_selection);
@@ -548,7 +561,7 @@ pub async fn run(mut input: AgentInput) {
         let _ = crate::app_log::write(
             "context",
             &format!(
-                "files={} considered={} bytes={} budget={} truncated={} scan_capped={} omitted={} excluded_by_user={} binary={} oversized={} unreadable={}",
+                "files={} considered={} bytes={} budget={} truncated={} scan_capped={} omitted={} excluded_by_user={} binary={} oversized={} unreadable={} sensitive={}",
                 context_selection.files.len(),
                 context_selection.considered,
                 context_selection.bytes,
@@ -560,6 +573,7 @@ pub async fn run(mut input: AgentInput) {
                 context_selection.skipped.binary,
                 context_selection.skipped.oversized,
                 context_selection.skipped.unreadable,
+                context_selection.skipped.sensitive,
             ),
         );
         push(entry("system", note));
@@ -636,7 +650,15 @@ pub async fn run(mut input: AgentInput) {
         prompt = input.prompt
     );
     set_state(AgentState::WaitingForAi);
-    if let Err(e) = ensure_sent(&mut input, &first_message, true, stop.clone()).await {
+    if let Err(e) = ensure_sent(
+        &mut input,
+        &first_message,
+        true,
+        crate::outbound::SendKind::TaskStart,
+        stop.clone(),
+    )
+    .await
+    {
         if halted.load(Ordering::SeqCst) {
             finish(
                 &shared,
@@ -790,7 +812,15 @@ pub async fn run(mut input: AgentInput) {
                     "Your last tool block was malformed and could not be parsed:\n{e}\nResend it as a correct ```tool block: one JSON object, double quotes, no trailing commas, fields id (string), tool, args."
                 );
                 push(entry("system", correction.clone()));
-                if let Err(se) = ensure_sent(&mut input, &correction, false, stop.clone()).await {
+                if let Err(se) = ensure_sent(
+                    &mut input,
+                    &correction,
+                    false,
+                    crate::outbound::SendKind::Control,
+                    stop.clone(),
+                )
+                .await
+                {
                     if halted.load(Ordering::SeqCst) {
                         finish(
                             &shared,
@@ -826,7 +856,15 @@ pub async fn run(mut input: AgentInput) {
                 }
                 let nudge = "Reminder: reply with tool calls (```tool blocks) to act, or \"DONE: <summary>\" when the task is complete.";
                 push(entry("system", nudge.into()));
-                if let Err(se) = ensure_sent(&mut input, nudge, false, stop.clone()).await {
+                if let Err(se) = ensure_sent(
+                    &mut input,
+                    nudge,
+                    false,
+                    crate::outbound::SendKind::Control,
+                    stop.clone(),
+                )
+                .await
+                {
                     if halted.load(Ordering::SeqCst) {
                         finish(
                             &shared,
@@ -999,10 +1037,13 @@ pub async fn run(mut input: AgentInput) {
                         duration_ms: None,
                         exit_code: None,
                     };
-                    let (ok, output, diff): (bool, String, Option<DiffInfo>) = if !*approved {
+                    // Phase B2: the fourth slot is the outbound-policy hold flag
+                    // from `run_command` (a credential straddled its output cap).
+                    let (ok, output, diff, withheld): (bool, String, Option<DiffInfo>, bool) =
+                        if !*approved {
                         record.status = "rejected".into();
                         action_record_not_approved(&app, action_id.as_deref(), approval_required);
-                        (false, "rejected by the user".into(), None)
+                        (false, "rejected by the user".into(), None, false)
                     } else if call.tool == "run_command" {
                         let command = call
                             .args
@@ -1022,7 +1063,12 @@ pub async fn run(mut input: AgentInput) {
                                 action_id.as_deref(),
                                 crate::action::category::INVALID_ARGS,
                             );
-                            (false, format!("run_command: invalid arguments: {e}"), None)
+                            (
+                                false,
+                                format!("run_command: invalid arguments: {e}"),
+                                None,
+                                false,
+                            )
                         } else if let Err(e) = guard.check(&command) {
                             record.status = "refused".into();
                             action_record_refused(
@@ -1030,7 +1076,7 @@ pub async fn run(mut input: AgentInput) {
                                 action_id.as_deref(),
                                 crate::action::category::GUARD_DENIED,
                             );
-                            (false, format!("blocked: {e}"), None)
+                            (false, format!("blocked: {e}"), None, false)
                         } else {
                             let cwd = call
                                 .args
@@ -1089,7 +1135,7 @@ pub async fn run(mut input: AgentInput) {
                             } else {
                                 "error".into()
                             };
-                            (out.ok, out.output, None)
+                            (out.ok, out.output, None, out.policy_withheld)
                         }
                     } else {
                         // CP6 stale-baseline guard: only calls carrying a
@@ -1121,7 +1167,7 @@ pub async fn run(mut input: AgentInput) {
                         if let Some((message, category)) = refusal {
                             record.status = "refused".into();
                             action_record_refused(&app, action_id.as_deref(), category);
-                            (false, message, None)
+                            (false, message, None, false)
                         } else {
                             action_record_execution_started(
                                 &app,
@@ -1177,7 +1223,7 @@ pub async fn run(mut input: AgentInput) {
                                 old: o,
                                 new: n,
                             });
-                            (out.ok, out.output, diff)
+                            (out.ok, out.output, diff, false)
                         }
                     };
                     if record.started_ms.is_some() {
@@ -1186,9 +1232,24 @@ pub async fn run(mut input: AgentInput) {
                     if record.status == "running" {
                         record.status = if ok { "ok".into() } else { "error".into() };
                     }
-                    record.output =
-                        protocol::truncate(&output, input.settings.result_cap_bytes).to_string();
-                    result_blocks.push_str(&protocol::format_result(call, ok, &record.output));
+                    // Phase B: the transcript keeps the capped tool output, but
+                    // what is queued for the provider is decided from the whole
+                    // result — a credential cut in half by the result cap would
+                    // otherwise reach the model as a fragment that matches no
+                    // shape. `prepare_tool_result` returns both forms.
+                    let (local_output, sent_output) = crate::outbound::prepare_tool_result(
+                        &output,
+                        input.settings.result_cap_bytes,
+                    );
+                    // A result held by exec's pre-cap scan is never queued: the
+                    // transcript keeps the real tail, the provider gets a notice.
+                    let sent_output = if withheld {
+                        crate::outbound::withheld_notice().to_string()
+                    } else {
+                        sent_output
+                    };
+                    record.output = local_output;
+                    result_blocks.push_str(&protocol::format_result(call, ok, &sent_output));
                     let warning = injection_heuristic(&record.output);
                     push(TranscriptEntry {
                         id: 0,
@@ -1223,7 +1284,15 @@ pub async fn run(mut input: AgentInput) {
                 }
 
                 set_state(AgentState::WaitingForAi);
-                if let Err(e) = ensure_sent(&mut input, &result_blocks, false, stop.clone()).await {
+                if let Err(e) = ensure_sent(
+                    &mut input,
+                    &result_blocks,
+                    false,
+                    crate::outbound::SendKind::ToolResults,
+                    stop.clone(),
+                )
+                .await
+                {
                     if halted.load(Ordering::SeqCst) {
                         finish(
                             &shared,
@@ -1251,13 +1320,14 @@ async fn ensure_sent(
     input: &mut AgentInput,
     text: &str,
     first_of_task: bool,
+    kind: crate::outbound::SendKind,
     stop: Arc<Notify>,
 ) -> Result<(), String> {
     let provider_name = input.provider.describe();
     let web_provider = matches!(&input.provider, Provider::Web(_));
     let result = tokio::select! {
         _ = stop.notified() => return Err("stopped by user while waiting for provider".into()),
-        result = input.provider.send(&input.task_id, &input.conversation_id, text, first_of_task) => result,
+        result = input.provider.send(&input.task_id, &input.conversation_id, text, first_of_task, kind) => result,
     };
     result.map_err(|error| provider_send_failure(&provider_name, &error.to_string(), web_provider))
 }
@@ -1265,6 +1335,10 @@ async fn ensure_sent(
 fn provider_send_failure(provider: &str, error: &str, is_web: bool) -> String {
     if is_web {
         format!("{provider} unavailable: {error}. Neelima did not confirm prompt submission and did not retry it. Open the provider sign-in window and test the connection, or choose a configured Ollama/LM Studio model.")
+    } else if provider.starts_with("api:") {
+        format!(
+            "{provider} request failed: {error}. Check the key and endpoint in Settings → Providers → API providers. The task ended and can be retried."
+        )
     } else {
         format!("{provider} request failed: {error}. The task ended and can be retried.")
     }

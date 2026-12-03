@@ -87,6 +87,31 @@ export function providerStateLabel(state: string | undefined): string {
   }
 }
 
+/**
+ * The sign-in status shown in the provider pane. Only a provider-backed
+ * `logged_in` report may claim the session is ready; a mounted webview with no
+ * evidence stays honestly `unknown`, and an unmounted one is simply not signed
+ * in.
+ */
+export function providerSessionLabel(
+  state: string | undefined,
+  mounted: boolean,
+): string {
+  if (!mounted) return "Not signed in";
+  switch (state) {
+    case "logged_in":
+      return "Session ready";
+    case "logged_out":
+      return "Sign-in needed";
+    case "challenge":
+      return "Verification required";
+    case "loading":
+      return "Provider page loading";
+    default:
+      return "Session status unknown";
+  }
+}
+
 export function failureCategoryLabel(category: string | undefined): string {
   switch (category) {
     case "login_required":
@@ -107,6 +132,20 @@ export function failureCategoryLabel(category: string | undefined): string {
       return "local runtime unreachable";
     case "provider_error":
       return "provider error";
+    case "invalid_key":
+      return "invalid API key";
+    case "forbidden":
+      return "API access refused";
+    case "rate_limited":
+      return "rate limited";
+    case "quota_exhausted":
+      return "quota exhausted";
+    case "billing_required":
+      return "billing required";
+    case "model_not_found":
+      return "model not found";
+    case "network_error":
+      return "provider unreachable";
     case "config":
       return "provider not configured";
     case "closed":

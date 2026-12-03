@@ -1,12 +1,12 @@
 // Marketplace keeps adapter inspection and adds a local, user-reviewed SKILL.md importer.
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { Icon } from "./Icon";
 import { ConfirmDialog, EmptyState } from "./ui";
 import { SkillRow } from "./SkillRow";
-import type { Skill } from "../skills";
-type Preview = { repo: string; branch: string; path: string; id: string; name: string; description: string; license: string; files: { path: string; size: number }[]; skill_md: string; installed: boolean };
+import { skillCanDetach, type Skill } from "../skills";
+type Preview = { repo: string; branch: string; path: string; id: string; name: string; description: string; license: string; files: { path: string; size: number }[]; skill_md: string; installed: boolean; installed_origin?: string | null };
 
 export function MarketplacePane() {
   const s = useStore();
@@ -14,9 +14,9 @@ export function MarketplacePane() {
   const [inspName, setInspName] = useState("");
   const [inspUrl, setInspUrl] = useState("");
   const [captured, setCaptured] = useState<{ kind: string; selector: string }[]>([]);
-  const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string } | null>(null);
-  const ask = (title: string, message: string): Promise<boolean> =>
-    new Promise((resolve) => setConfirm({ resolve, title, message }));
+  const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string; confirmLabel?: string } | null>(null);
+  const ask = (title: string, message: string, confirmLabel?: string): Promise<boolean> =>
+    new Promise((resolve) => setConfirm({ resolve, title, message, confirmLabel }));
   const [busy, setBusy] = useState<string | null>(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [repoUrl, setRepoUrl] = useState("");
@@ -29,8 +29,15 @@ export function MarketplacePane() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [sourceFilter, setSourceFilter] = useState("");
   const [loading, setLoading] = useState(false);
+  // One detach at a time; the ref closes the confirm-to-render race.
+  const detachInFlight = useRef(false);
+  const [detaching, setDetaching] = useState<string | null>(null);
+  const replaceBlocked = !!preview && preview.installed && preview.installed_origin !== "github";
+  const installedOriginText = preview?.installed_origin === "local" ? "local" : "of unknown origin";
 
-  const refreshSkills = async () => { try { setSkills(await cmd.skillsList()); } catch (e) { toast("error", `Could not load installed skills: ${String(e)}`); } };
+  // True only when the backend list was re-read, so a detach cannot claim a
+  // Local transition from a failed refresh.
+  const refreshSkills = async (): Promise<boolean> => { try { setSkills(await cmd.skillsList()); return true; } catch (e) { toast("error", `Could not load installed skills: ${String(e)}`); return false; } };
   // 3S-3: a Marketplace write changes what the composer may offer.
   const bumpComposerSkills = () => setState((current) => ({ skillsRevision: (current.skillsRevision ?? 0) + 1 }));
   useEffect(() => { void refreshSkills(); }, []);
@@ -63,6 +70,7 @@ export function MarketplacePane() {
 
   const install = async () => {
     if (!preview) return;
+    if (replaceBlocked) { toast("error", "This installed skill is local or has no trustworthy source, so a GitHub install cannot replace it."); return; }
     if (preview.installed && !reviewed) { toast("warn", "Review the installed and remote SKILL.md before replacing it."); return; }
     const updating = preview.installed;
     const licenseNotice = preview.license === "unknown" ? "License: unknown. Review the repository license and permissions before use." : `License: ${preview.license}. Review its terms before use.`;
@@ -74,6 +82,24 @@ export function MarketplacePane() {
     finally { setLoading(false); }
   };
 
+  // 3S-5J: same rule as Settings. Marketplace stays list-only for local
+  // skills; detaching never adds editing controls here.
+  const detach = async (skill: Skill) => {
+    if (detachInFlight.current) return;
+    if (!(await ask("Detach from GitHub?", "Detach this skill from GitHub? Its files and enabled state will stay unchanged, but GitHub updates will stop. This cannot be undone.", "Detach"))) return;
+    if (detachInFlight.current) return;
+    detachInFlight.current = true;
+    setDetaching(skill.id);
+    try {
+      await cmd.skillDetach(skill.id);
+      const refreshed = await refreshSkills();
+      bumpComposerSkills();
+      if (refreshed) toast("success", "Skill detached successfully. It is now locally managed.");
+      else toast("warn", "The skill was detached, but the list could not be refreshed. Reopen this view to see its new state.");
+    } catch (e) { toast("error", `Detach failed: ${String(e)}`); }
+    finally { detachInFlight.current = false; setDetaching(null); }
+  };
+
   const startInspector = async () => {
     if (!inspName.trim() || !inspUrl.trim()) { toast("warn", "Give the provider a name and a chat URL."); return; }
     setCaptured([]);
@@ -82,9 +108,19 @@ export function MarketplacePane() {
   };
   const capture = async (kind: string) => { try { const r = await cmd.inspectorCapture(kind); setCaptured((c) => [...c.filter((x) => x.kind !== kind), r]); toast("info", `${kind}: ${r.selector}`); } catch (e) { toast("error", String(e)); } };
 
-  return <div class="pane marketplace-pane">
-    <h2>Marketplace</h2>
-    <div class="marketplace-tabs" role="tablist" aria-label="Marketplace sections">
+  return <div class="pane page-pane marketplace-pane">
+    <header class="page-head">
+      <div>
+        <div class="eyebrow">Workspace utilities</div>
+        <h2 class="page-title">Tools</h2>
+        <p class="page-sub">Discover skills, inspect provider adapters, and open workspace utilities.</p>
+      </div>
+      <div class="page-actions">
+        <button class="btn-quiet" onClick={() => setState({ view: "files" })}><Icon name="folder" size={14} /> Project files</button>
+        <button class="btn-quiet" onClick={() => setState({ view: "automations" })}><Icon name="clock" size={14} /> Automations</button>
+      </div>
+    </header>
+    <div class="marketplace-tabs" role="tablist" aria-label="Tools sections">
       <button role="tab" aria-selected={tab === "skills"} class={tab === "skills" ? "active" : ""} onClick={() => setTab("skills")}>Skills</button>
       <button role="tab" aria-selected={tab === "adapters"} class={tab === "adapters" ? "active" : ""} onClick={() => setTab("adapters")}>Provider adapters</button>
     </div>
@@ -105,13 +141,14 @@ export function MarketplacePane() {
         </div>
         <small class="dim">Public repositories only; no GitHub token is sent. API limits apply. Private repository import is not supported.</small>
         {preview ? <div class="skill-preview">
-          <h4>{preview.name} {preview.installed ? <span class="chip">already installed</span> : null}</h4>
+          <h4>{preview.name} {preview.installed ? <span class="chip">{replaceBlocked ? `${preview.installed_origin === "local" ? "local" : "unknown origin"} skill` : "already installed"}</span> : null}</h4>
           <p>{preview.description || "No description in SKILL.md frontmatter."}</p>
+          {replaceBlocked ? <p class="dim">This installed skill is {installedOriginText}; a GitHub install cannot replace it. Edit it in place or uninstall it first.</p> : null}
           <p><b>Source:</b> {preview.repo} / {preview.branch}{preview.path ? ` / ${preview.path}` : ""} · <b>License:</b> {preview.license === "unknown" ? "Unknown — review repository terms; not approved for use." : preview.license}</p>
           <p><b>Files ({preview.files.length}):</b> {preview.files.map((f) => f.path).join(", ")}</p>
           {reviewed ? <div class="skill-diff"><h4>Installed SKILL.md versus GitHub preview</h4><div class="skill-diff-columns"><pre><b>Installed{reviewed.skill.modified_files.includes("SKILL.md") ? " (locally edited; will be preserved)" : ""}</b>{reviewed.text}</pre><pre><b>GitHub preview</b>{preview.skill_md}</pre></div></div> : null}
           <details><summary>Preview SKILL.md</summary><pre class="skill-markdown-preview">{preview.skill_md}</pre></details>
-          <button class="btn-ok" disabled={loading || (preview.installed && !reviewed)} onClick={() => void install()}>{preview.installed ? "Confirm update" : "Install skill"}</button>
+          <button class="btn-ok" disabled={loading || replaceBlocked || (preview.installed && !reviewed)} onClick={() => void install()}>{replaceBlocked ? "GitHub cannot replace this skill" : preview.installed ? "Confirm update" : "Install skill"}</button>
         </div> : null}
       </div>
 
@@ -126,7 +163,9 @@ export function MarketplacePane() {
         {visibleSkills.map((skill) => <SkillRow
           key={`${skill.location}:${skill.id}`}
           skill={skill}
-          busy={loading}
+          busy={loading || detaching !== null}
+          detaching={detaching === skill.id}
+          onDetach={skillCanDetach(skill) ? () => void detach(skill) : undefined}
           onToggle={async (enabled) => { try { await cmd.skillSetEnabled(skill.location, skill.id, enabled); await refreshSkills(); bumpComposerSkills(); } catch (err) { toast("error", String(err)); } }}
           onInspect={() => void inspect(skill)}
           onCheckUpdate={() => void checkUpdate(skill)}
@@ -149,6 +188,7 @@ export function MarketplacePane() {
         open
         title={confirm.title}
         message={confirm.message}
+        confirmLabel={confirm.confirmLabel}
         onConfirm={() => {
           confirm.resolve(true);
           return true;

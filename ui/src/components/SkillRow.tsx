@@ -11,6 +11,10 @@ export interface SkillRowProps {
   onCheckUpdate: () => void;
   onUninstall: () => void;
   onReveal?: () => void;
+  /** Only app-library GitHub rows receive this; the parent owns eligibility. */
+  onDetach?: () => void;
+  /** A detach request is in flight for this row. */
+  detaching?: boolean;
   /** Settings-only: local skills are editable in place. */
   onEdit?: () => void;
   /** Rendered inline under the row when the parent has read SKILL.md. */
@@ -51,6 +55,11 @@ export function SkillRow(props: SkillRowProps) {
         {props.onEdit ? <button class="ghost" onClick={() => props.onEdit?.()}>Edit</button> : null}
         <button class="ghost" onClick={() => props.onInspect()}>Inspect</button>
         {skillCanCheckUpdate(skill) ? <button class="ghost" onClick={() => props.onCheckUpdate()}>Check update</button> : null}
+        {props.onDetach ? (
+          <button class="ghost" disabled={props.detaching} onClick={() => props.onDetach?.()}>
+            {props.detaching ? "Detaching…" : "Detach"}
+          </button>
+        ) : null}
         {props.onReveal ? <button class="ghost" onClick={() => props.onReveal?.()}>Reveal</button> : null}
         <button class="ghost danger" onClick={() => props.onUninstall()}>Uninstall</button>
       </div>

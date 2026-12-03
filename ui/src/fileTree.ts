@@ -180,6 +180,34 @@ export function treeKeyAction(
   }
 }
 
+/**
+ * Filter the already-loaded tree by name. Ancestors of a match are kept and
+ * opened, so a deep hit is visible without losing the hierarchy. A folder
+ * whose own name matches keeps its loaded children; unloaded folders cannot
+ * be searched, which is why the filter UI says "loaded files" rather than
+ * implying a disk-wide search.
+ */
+export function filterTree(nodes: TreeNode[], query: string): TreeNode[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return nodes;
+  const walk = (list: TreeNode[]): TreeNode[] => {
+    const kept: TreeNode[] = [];
+    for (const node of list) {
+      const matchingChildren = node.children ? walk(node.children) : [];
+      const selfMatches = node.name.toLowerCase().includes(needle);
+      if (selfMatches) {
+        kept.push(node.dir ? { ...node, open: true } : node);
+        continue;
+      }
+      if (matchingChildren.length) {
+        kept.push({ ...node, open: true, children: matchingChildren });
+      }
+    }
+    return kept;
+  };
+  return walk(nodes);
+}
+
 export function listingMeta(listing: TreeListing): TreeMeta {
   return {
     truncated: !!listing.truncated,

@@ -3,7 +3,7 @@ import { getState, refreshTasks, resetTask, setState, toast, useStore } from "..
 import { cmd } from "../tauri";
 import { Icon, type IconName } from "./Icon";
 import { ConfirmDialog } from "./ui";
-import type { ContextPreview } from "../contextPreview";
+import { contextPreviewRequestKey, formatBytes, type ContextPreview } from "../contextPreview";
 import { ContextPicker } from "./ContextPicker";
 import { extractAttachmentText, validateAttachment, type AttachmentFile } from "../attachments";
 import { isAgentRunning } from "../agentState";
@@ -79,6 +79,7 @@ export function Composer() {
   const [contextToggle, setContextToggle] = useState<boolean | null>(null);
   const [contextExclude, setContextExclude] = useState<string[]>([]);
   const [contextPreview, setContextPreview] = useState<ContextPreview | null>(null);
+  const [contextPreviewKey, setContextPreviewKey] = useState("");
   const [contextScanning, setContextScanning] = useState(false);
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -93,7 +94,7 @@ export function Composer() {
   // Automatic project context must not re-read those exact paths from disk:
   // the user explicitly chose the live draft/range, and a stale disk copy
   // would be a second, contradictory version of the same file.
-  const previewExclude = Array.from(new Set([...contextExclude, ...editorContexts.map((item) => item.path)]));
+  const editorExclude = Array.from(new Set(editorContexts.map((item) => item.path)));
   const hasText = !!s.composerText.trim() || editorContexts.length > 0 ||
     attachments.some((attachment) => attachment.status.startsWith("Ready"));
   const projectName = workspaceName(s.activeWorkspacePath);
@@ -214,25 +215,49 @@ export function Composer() {
     return () => document.removeEventListener("pointerdown", onPointerDown);
   }, [slashOpen]);
 
-  const contextEnabled = contextToggle ?? s.settings?.context?.enabled ?? true;
-  // Preview is advisory and debounced: the backend re-runs the same selection
-  // when the task starts, and the transcript records the authoritative list.
+  const contextEnabled = contextToggle ?? s.settings?.context?.enabled ?? false;
+  const readyAttachments = attachments.filter((attachment) => attachment.status.startsWith("Ready"));
+  const projectContextPrompt = [
+    s.composerText.trim(),
+    formatEditorContext(editorContexts),
+    ...readyAttachments.map((attachment) => attachment.promptText),
+  ].filter(Boolean).join("\n\n");
+  const previewRequestKey = contextPreviewRequestKey({
+    prompt: projectContextPrompt,
+    provider: s.providerSelected,
+    workspace: s.activeWorkspacePath ?? "",
+    exclude: contextExclude,
+    excludeEditor: editorExclude,
+    taskId: continuationTaskId,
+    enabled: contextEnabled,
+  });
+  // One Rust-owned snapshot drives both the visible file preview and the
+  // native confirmation. Its key changes whenever outgoing text, provider,
+  // workspace, task or exclusions change.
   useEffect(() => {
-    const text = s.composerText.trim();
-    if (!text || !s.activeWorkspacePath || !contextEnabled) {
+    if (!projectContextPrompt || !s.activeWorkspacePath || !contextEnabled) {
       setContextPreview(null);
+      setContextPreviewKey("");
       setContextScanning(false);
       return;
     }
     let cancelled = false;
+    setContextPreview(null);
+    setContextPreviewKey("");
     setContextScanning(true);
     const timer = setTimeout(() => {
-      cmd.contextPreview(text, s.providerSelected, previewExclude, continuationTaskId)
-        .then((preview) => { if (!cancelled) { setContextPreview(preview); setContextScanning(false); } })
-        .catch(() => { if (!cancelled) { setContextPreview(null); setContextScanning(false); } });
+      cmd.contextPreview(projectContextPrompt, s.providerSelected, contextExclude, continuationTaskId, contextEnabled, editorExclude)
+        .then((preview) => {
+          if (!cancelled) {
+            setContextPreview(preview);
+            setContextPreviewKey(previewRequestKey);
+            setContextScanning(false);
+          }
+        })
+        .catch(() => { if (!cancelled) { setContextPreview(null); setContextPreviewKey(""); setContextScanning(false); } });
     }, 450);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [s.composerText, s.activeWorkspacePath, s.providerSelected, contextEnabled, previewExclude.join("|"), continuationTaskId]);
+  }, [projectContextPrompt, s.activeWorkspacePath, s.providerSelected, contextEnabled, contextExclude.join("|"), editorExclude.join("|"), continuationTaskId]);
 
   const addEditorDoc = (doc: DocRec) => {
     const current = getState();
@@ -424,14 +449,53 @@ export function Composer() {
       toast("warn", "Choose a project folder with the + button before sending a task.");
       return;
     }
-    if (outgoingSkills.length && current.providerSelected.startsWith("web:") &&
-        !(await ask("Send with skills?", "Selected SKILL.md contents will be included in the first task message sent to the selected web AI provider. Continue?"))) return;
-    if (selectedAttachments.length && current.providerSelected.startsWith("web:") &&
-        !(await ask("Send attachments?", "Extracted document text and image filenames/status notes will be sent to the selected web provider as part of your prompt. Original files stay local; image pixels are not uploaded. Continue?"))) return;
-    if (selectedEditorContexts.length && current.providerSelected.startsWith("web:") &&
-        !(await ask("Send editor context?", "The shared editor context (including any unsaved changes) will be sent to the selected web provider as part of your prompt. Original files stay local. Continue?"))) return;
+    const external = providerIsExternal(current.providerSelected);
+    if (outgoingSkills.length && external &&
+        !(await ask("Send with skills?", "Selected SKILL.md contents will be included in the first task message sent to the selected AI provider. Continue?"))) return;
+    if (selectedAttachments.length && external &&
+        !(await ask("Send attachments?", "Extracted document text and image filenames/status notes will be sent to the selected AI provider as part of your prompt. Original files stay local; image pixels are not uploaded. Continue?"))) return;
+    if (selectedEditorContexts.length && external &&
+        !(await ask("Send editor context?", "The shared editor context (including any unsaved changes) will be sent to the selected AI provider as part of your prompt. Original files stay local. Continue?"))) return;
     const currentBusy = current.taskStartPending || isAgentRunning(current.agentState);
     const sourceTaskId = current.openTask?.id ?? (!currentBusy ? current.taskId : null);
+    const exclude = Array.from(new Set(contextExclude));
+    const excludeEditor = Array.from(new Set(selectedEditorContexts.map((item) => item.path)));
+    // SEC-002 Phase C: project context leaving the machine is authorized by a
+    // NATIVE OS dialog that the backend opens. The renderer cannot approve it:
+    // there is no argument here that claims consent, and the token only exists
+    // if the user answered that dialog. A "Don't send" answer (or a dialog that
+    // cannot be shown) cancels this send, so nothing is transmitted.
+    let consentToken: string | null = null;
+    if (contextEnabled && external) {
+      try {
+        const requestKey = contextPreviewRequestKey({
+          prompt: message,
+          provider: current.providerSelected,
+          workspace: current.activeWorkspacePath,
+          exclude,
+          excludeEditor,
+          taskId: sourceTaskId,
+          enabled: true,
+        });
+        let reviewed = contextPreview;
+        if (!reviewed || contextPreviewKey !== requestKey) {
+          setContextScanning(true);
+          reviewed = await cmd.contextPreview(message, current.providerSelected, exclude, sourceTaskId, true, excludeEditor);
+          setContextPreview(reviewed);
+          setContextPreviewKey(requestKey);
+          setContextScanning(false);
+        }
+        if (reviewed.files.length > 0) {
+          if (!reviewed.preview_id) throw new Error("The backend did not retain this project-context preview. Review the files again.");
+          const confirmation = await cmd.contextConfirm(reviewed.preview_id);
+          consentToken = confirmation.consent_token ?? null;
+        }
+      } catch (error) {
+        setContextScanning(false);
+        toast("error", `Project context was not confirmed: ${String(error)}`);
+        return;
+      }
+    }
     if (!sourceTaskId) resetTask();
     // Reflect what was actually submitted, not the checkbox state afterwards.
     setState({ activeTaskSkills: outgoingSkills.map(skillName) });
@@ -439,7 +503,9 @@ export function Composer() {
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const context = {
       enabled: contextEnabled,
-      exclude: Array.from(new Set([...contextExclude, ...selectedEditorContexts.map((item) => item.path)])),
+      exclude,
+      exclude_editor: excludeEditor,
+      consent_token: consentToken,
     };
     setState({ composerText: message, taskStartPending: true, taskStartRequestId: requestId });
     try {
@@ -466,6 +532,7 @@ export function Composer() {
       // preference. The transcript entry is the authoritative included list.
       setContextExclude([]);
       setContextPreview(null);
+      setContextPreviewKey("");
       setAttachments([]);
       // Prompt-only chips are consumed by the accepted send; checkboxes stay.
       setPromptSkills([]);
@@ -717,11 +784,19 @@ async function loadProviderMenu() {
   } catch (e) { toast("error", `Could not load providers: ${String(e)}`); }
 }
 
+function providerIsExternal(id: string): boolean {
+  return id.startsWith("web:") || id.startsWith("api:") || id === "manual";
+}
+
 function providerLabel(s: any): string {
   const id = s.providerSelected as string;
   if (id.startsWith("web:")) {
     const p = s.providers?.web?.find((w: any) => w.id === id.slice(4));
     return p ? p.name : "Web provider";
+  }
+  if (id.startsWith("api:")) {
+    const p = s.providers?.api?.find((a: any) => a.id === id.slice(4));
+    return p ? `${p.name}${p.model ? ` · ${p.model}` : ""}` : "API provider";
   }
   if (id === "ollama") return `Ollama${s.settings?.providers?.ollama?.model ? ` · ${s.settings.providers.ollama.model}` : ""}`;
   if (id === "lmstudio") return `LM Studio${s.settings?.providers?.lmstudio?.model ? ` · ${s.settings.providers.lmstudio.model}` : ""}`;
@@ -782,8 +857,20 @@ function ModeMenu({ onPick }: { onPick: (mode: string) => void }) {
 function ProviderMenu({ onPick }: { onPick: (provider: string) => void }) {
   const s = useStore();
   const webs: any[] = s.providers?.web ?? [];
+  const apis: any[] = s.providers?.api ?? [];
   return (
     <div class="menu wide capsule-menu" role="menu" aria-label="Provider">
+      <div class="menu-head">API providers</div>
+      {apis.length === 0 ? <div class="menu-note">None yet — add an official API key in Settings → Providers → API providers.</div> : null}
+      {apis.map((provider) => (
+        <button
+          role="menuitem"
+          key={provider.id}
+          disabled={!provider.has_key}
+          title={provider.has_key ? undefined : "Add an API key in Settings → Providers → API providers"}
+          onClick={() => onPick(`api:${provider.id}`)}
+        >{provider.name}{provider.model ? ` · ${provider.model}` : ""}{provider.has_key ? "" : " — key required"}</button>
+      ))}
       <div class="menu-head">Browser sign-in adapters</div>
       {webs.length === 0 ? <div class="menu-note">None yet — add one in Settings.</div> : null}
       {webs.map((provider) => <button role="menuitem" key={provider.id} onClick={() => onPick(`web:${provider.id}`)}>{provider.name}</button>)}

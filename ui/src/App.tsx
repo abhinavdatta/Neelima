@@ -10,6 +10,7 @@ import { createBootController } from "./boot";
 import type { BootController } from "./boot";
 import { clearedTaskView, workspaceSwitchClearsTask } from "./workspaceSwitch";
 import Sidebar from "./components/Sidebar";
+import { GlobalContextMenu } from "./components/GlobalContextMenu";
 import FileTree from "./components/FileTree";
 import TitleBar from "./components/TitleBar";
 import Chat from "./components/Chat";
@@ -18,14 +19,32 @@ import ProviderPane from "./components/ProviderPane";
 import AutomationsPane from "./components/AutomationsPane";
 import MarketplacePane from "./components/MarketplacePane";
 import SearchPane from "./components/SearchPane";
+import TasksPane from "./components/TasksPane";
+import TaskManagerPane from "./components/TaskManagerPane";
+import { isDesktopPlatform } from "./platform";
+import ConsoleLogsPane from "./components/ConsoleLogsPane";
 import SettingsModal from "./components/SettingsModal";
 import TerminalPanel from "./components/TerminalPanel";
+import StatusBar from "./components/StatusBar";
 import DiffModal from "./components/DiffModal";
 import ApprovalAnnouncer from "./components/ApprovalAnnouncer";
 import BootFailure from "./components/BootFailure";
 import { Icon } from "./components/Icon";
 import { workspaceName } from "./shell";
 import { DEFAULT_CUSTOM_THEME, parseCustomTheme, THEME_TOKENS } from "./theme";
+import { normalizeThemeStyle, WALLPAPER_ADAPTIVE_THEME_STYLES } from "./themeStyle";
+import { loadLiquidGlassElement } from "./liquidGlass";
+import {
+  GLOW_TOKENS,
+  REFRESHED_THEME_TOKENS,
+  REFRESHED_VERDE_TOKENS,
+  deriveRefreshedTheme,
+  glowTokens,
+  normalizeAppearance,
+  resolvedCombination,
+  deriveWallpaperTheme,
+  WALLPAPER_THEME_TOKENS,
+} from "./refreshedPalette";
 import { describePushRejection, reduceProviderRequestEvent, reduceStreamEvent } from "./providerStatus";
 import { shouldAcceptApprovalEvent } from "./approvalLifecycle";
 import { appendAgentChange, parseFileChanged } from "./agentChanges";
@@ -40,6 +59,9 @@ import BackgroundCodingNotice from "./components/BackgroundCodingNotice";
 import "./fonts.css";
 import "./styles.css";
 import "./verde.css";
+import "./refreshed.css";
+import "./workspace.css";
+import "./themeStyles.css";
 
 let earlyTaskEvents: any[] = [];
 
@@ -53,9 +75,41 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
   const [modeSession, setModeSession] = useState(createModeSession);
   const [modePending, setModePending] = useState(false);
+  const [systemWallpaperColor, setSystemWallpaperColor] = useState<string | null>(null);
+  const systemWallpaperColorRef = useRef<string | null>(null);
   // One transition at a time: a second click must not race a contradictory
   // session mode while Rust is processing the first command.
   const modeTransition = useRef(false);
+
+  // Read the current wallpaper seed for Mocked Material You. On supported
+  // desktops this follows OS wallpaper changes while the app remains open;
+  // platforms without a public wallpaper-color API keep the local image seed.
+  useEffect(() => {
+    if (!s.settings || !(WALLPAPER_ADAPTIVE_THEME_STYLES as readonly string[]).includes(normalizeThemeStyle(s.settings.theme_style))) {
+      setSystemWallpaperColor(null);
+      return;
+    }
+    let disposed = false;
+    const refresh = async () => {
+      if (document.visibilityState === "hidden") return;
+      try {
+        const color = await cmd.wallpaperColor();
+        if (!disposed) {
+          systemWallpaperColorRef.current = color || null;
+          setSystemWallpaperColor(color || null);
+        }
+      } catch {
+        if (!disposed) {
+          systemWallpaperColorRef.current = null;
+          setSystemWallpaperColor(null);
+        }
+      }
+    };
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 90_000);
+    return () => { disposed = true; window.clearInterval(timer); };
+  }, [s.settings?.theme_style]);
+
 
   // CP9: explicit editor context belongs to the workspace it was captured in.
   // Filtering at render/send already prevents a leak; clearing on a workspace
@@ -88,23 +142,84 @@ export function App() {
       const resolved = requested === "system" ? (media.matches ? "dark" : "light")
         : isPureDark ? "dark" : isCustom ? "custom" : requested;
       const root = document.documentElement;
+      const themeStyle = normalizeThemeStyle(s.settings?.theme_style);
+      root.dataset.style = themeStyle;
+      root.dataset.glassMaterial = s.settings?.glass_material || "standard";
+      if (themeStyle === "liquid_glass") void loadLiquidGlassElement().catch((error) => console.warn("Liquid Glass refraction could not load; using the CSS fallback.", error));
+      const appearance = normalizeAppearance(s.settings?.appearance);
+      // Pure dark is the dark palette on a true-black canvas; both use the
+      // Refreshed dark derivation. Custom mode has no discoverable light/dark
+      // value, so Refreshed Colors renders there on its dark derivation while
+      // the custom theme still supplies any tokens the palette does not own.
+      const paletteMode = resolved === "light" ? "light" : "dark";
+      const paletteActive = appearance.palette === "refreshed";
       root.dataset.theme = resolved;
       root.dataset.themeVariant = isPureDark ? "pure-dark" : "";
+      root.dataset.palette = appearance.palette;
+      root.dataset.combination = appearance.combination;
+      root.dataset.glow = appearance.glow;
       root.style.colorScheme = resolved === "light" ? "light" : "dark";
-      for (const token of THEME_TOKENS) root.style.removeProperty(token);
-      if (isCustom) {
+      for (const token of [
+        ...THEME_TOKENS,
+        ...REFRESHED_THEME_TOKENS,
+        ...REFRESHED_VERDE_TOKENS,
+        ...GLOW_TOKENS,
+        ...WALLPAPER_THEME_TOKENS,
+      ]) root.style.removeProperty(token);
+
+      let customAccent: string | undefined;
+      if (isCustom && !paletteActive) {
         const custom = parseCustomTheme(s.settings?.custom_theme || DEFAULT_CUSTOM_THEME);
         if (!custom.error) {
           for (const [token, color] of Object.entries(custom.colors)) root.style.setProperty(token, color);
+          // Glow tokens are rgba-derived; only a six-digit hex accent can be
+          // converted locally. Other valid CSS colours fall back to the
+          // default accent rather than producing an invalid shadow value.
+          const accent = custom.colors["--theme-accent"];
+          customAccent = accent && /^#[0-9a-f]{6}$/i.test(accent) ? accent : undefined;
         } else {
           root.dataset.theme = "dark";
         }
+      } else if (paletteActive) {
+        // Refreshed Colors is the stronger, explicit palette choice. In Custom
+        // mode it intentionally replaces the user's custom --theme-* tokens so
+        // the selected palette is actually visible; switching back to Cosmic
+        // Glass restores the custom theme immediately.
+        const tokens = deriveRefreshedTheme(resolvedCombination(appearance), paletteMode);
+        for (const [token, color] of Object.entries(tokens)) root.style.setProperty(token, color);
       }
+
+      const wallpaperSeed = appearance.wallpaper_color || systemWallpaperColorRef.current;
+      if ((themeStyle === "material_ui" || themeStyle === "expressive_you") && wallpaperSeed) {
+        const wallpaperTokens = deriveWallpaperTheme(wallpaperSeed, paletteMode);
+        for (const [token, color] of Object.entries(wallpaperTokens)) root.style.setProperty(token, color);
+      }
+
+      // Glow is its own layer: the same setting works with either palette and
+      // with every mode. It never changes the selected palette.
+      // Glow follows the active UI's resolved primary color, including
+      // wallpaper-derived Material palettes, custom colors, and Aero.
+      const primary = getComputedStyle(root).getPropertyValue("--v-accent").trim() || customAccent || "#0ea968";
+      const colors = { purple: primary, gold: primary, teal: primary };
+      const glow = glowTokens(appearance.glow, colors);
+      for (const [token, value] of Object.entries(glow)) root.style.setProperty(token, value);
     };
     apply();
     if (requested === "system") media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [s.settings?.theme, s.settings?.custom_theme]);
+  }, [s.settings?.theme, s.settings?.theme_style, s.settings?.custom_theme, s.settings?.appearance]);
+
+  // Wallpaper polling updates only wallpaper-adaptive theme color tokens. It must not
+  // re-apply the saved design style here, because a theme preview may be active.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!systemWallpaperColor || !(WALLPAPER_ADAPTIVE_THEME_STYLES as readonly string[]).includes(root.dataset.style || "") || !s.settings) return;
+    const requested = s.settings.theme;
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const mode = requested === "light" ? "light" : requested === "system" && !media.matches ? "light" : "dark";
+    const seed = normalizeAppearance(s.settings.appearance).wallpaper_color || systemWallpaperColor;
+    for (const [token, color] of Object.entries(deriveWallpaperTheme(seed, mode))) root.style.setProperty(token, color);
+  }, [systemWallpaperColor, s.settings?.theme, s.settings?.theme_style, s.settings?.appearance]);
 
   // The effect runs after Preact committed the ready shell or BootFailure.
   // The native command performs the single show/focus/close transition.
@@ -148,7 +263,10 @@ export function App() {
         if (disposed) off();
       },
       onError: (error) => {
-        if (!disposed) setBootError(String(error));
+        if (!disposed) {
+          console.error("Application startup failed", error);
+          setBootError(String(error));
+        }
       },
     });
     bootRef.current = controller;
@@ -269,7 +387,7 @@ export function App() {
   };
 
   return (
-    <div id="app">
+    <GlobalContextMenu>
       {bootFailed ? (
         <CodingExperience bootError={bootError} onRetry={() => {
           handoffSent.current = false;
@@ -295,7 +413,7 @@ export function App() {
         <StudyMode study={modeSession.study} onChangeMode={returnToSelection}
           onReturnToCoding={returnToCoding} codingActivity={codingActivity} />
       ) : null}
-      {(modeSession.activeMode === "coding" || bootFailed) ? <SettingsModal /> : null}
+      {(modeSession.activeMode === "coding" || bootFailed) ? <SettingsModal wallpaperColor={systemWallpaperColor} /> : null}
       {(modeSession.activeMode === "coding" || bootFailed) ? <DiffModal /> : null}
       {/* Screen-reader only: announces each newly pending approval once (3Q-4B). */}
       <ApprovalAnnouncer />
@@ -309,7 +427,7 @@ export function App() {
           </div>
         ))}
       </div>
-    </div>
+    </GlobalContextMenu>
   );
 }
 
@@ -341,11 +459,15 @@ function CodingExperience({
               {s.view === "automations" ? <AutomationsPane /> : null}
               {s.view === "marketplace" ? <MarketplacePane /> : null}
               {s.view === "search" ? <SearchPane /> : null}
+              {s.view === "tasks" ? <TasksPane /> : null}
+              {s.view === "task-manager" && isDesktopPlatform() ? <TaskManagerPane /> : null}
+              {s.view === "console-logs" ? <ConsoleLogsPane /> : null}
             </>}
           </section>
           {showComposer ? <Composer /> : null}
           <TerminalPanel visible={s.terminalOpen} />
         </main>
+        <StatusBar />
       </div>
     </>
   );
@@ -357,21 +479,35 @@ function Welcome() {
   return (
     <section class="welcome">
       <div class="welcome-hero">
+        <div class="welcome-mark" aria-hidden="true">N</div>
         {/* 🥚 seven quick clicks tell you a secret (easterEggs.ts) */}
         <h1 onClick={noteSecretClick}>How can I help you today?</h1>
-        {/* The full path stays reachable through the title; only the project
-            name is painted, so the first screen has one line of context. */}
-        <p title={s.activeWorkspacePath ?? undefined}>
+        <p>Start a task, explore your workspace, or ask Neelima anything.</p>
+        <p class="welcome-context" title={s.activeWorkspacePath ?? undefined}>
           {project
             ? <>Working in <b>{project}</b> · private workspace</>
             : "Choose a project folder to give your assistant a place to work."}
         </p>
+        <div class="welcome-actions" aria-label="Quick actions">
+          <button type="button" class="welcome-action" onClick={() => resetTask()}><Icon name="add" size={16} /> New task</button>
+          <button type="button" class="welcome-action" onClick={() => setState({ view: "files" })}><Icon name="folder" size={16} /> Explore files</button>
+          <button type="button" class="welcome-action" onClick={() => setState({ view: "tasks" })}><Icon name="history" size={16} /> Recent tasks</button>
+        </div>
       </div>
     </section>
   );
 }
 
 function inferPreferredProvider(settings: any, providers: any): string {
+  // An explicit API-provider default wins, but only when the provider still
+  // exists and (when the redacted list is available) has a saved key.
+  const apiDefault = settings?.providers?.api_default as string | null | undefined;
+  const configured = Array.isArray(settings?.providers?.api)
+    && settings.providers.api.some((p: any) => p.id === apiDefault);
+  if (apiDefault && configured) {
+    const view = (providers?.api ?? []).find((p: any) => p.id === apiDefault);
+    if (!view || view.has_key) return `api:${apiDefault}`;
+  }
   if (providers?.web?.length) return `web:${providers.web[0].id}`;
   if (settings?.providers?.ollama?.model) return "ollama";
   if (settings?.providers?.lmstudio?.model) return "lmstudio";
@@ -583,12 +719,6 @@ function handleEvent(p: any) {
         providerLoginWaiting: false,
         providerBridgeError: p.reason ?? "Can't reach the embedded provider page",
       });
-      break;
-    case "provider-login-complete":
-      // Keep the persistent provider webview mounted in Rust, but return to
-      // Neelima's own conversation as the single workspace interface.
-      setState({ providerLoginWaiting: false, providerMounted: true, providerLoginState: "logged_in", providerBridgeError: null, providerAuthOpen: false, view: "chat" });
-      toast("success", "Provider session ready. Continue in Neelima chat.");
       break;
     case "adapters-reloaded":
       cmd.adaptersList().then((a) => setState({ adapters: a })).catch(() => {});

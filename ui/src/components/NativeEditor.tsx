@@ -19,6 +19,8 @@ export interface NativeEditorProps {
   /** Whether this document's tab is active; only then may the view take focus. */
   visible?: boolean;
   readOnly?: boolean;
+  /** Publishes the live caret for the application status bar. */
+  onCursor?: (position: { line: number; column: number }) => void;
 }
 
 export function NativeEditor(props: NativeEditorProps) {
@@ -38,6 +40,7 @@ export function NativeEditor(props: NativeEditorProps) {
           value: props.value,
           readOnly: props.readOnly,
           onInput: props.onInput,
+          onCursor: props.onCursor,
         });
         if (disposed) {
           handle.destroy();

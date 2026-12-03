@@ -41,6 +41,14 @@ impl Workspace {
         &self.root
     }
 
+    /// Stable identity for consent and task ownership. `open` already resolves
+    /// symlinks with the filesystem canonicalizer; Windows paths are compared
+    /// case-insensitively while other platforms retain their case-sensitive
+    /// semantics. This is deliberately distinct from `display_name()`.
+    pub fn identity(&self) -> String {
+        identity_from_canonical(&self.root)
+    }
+
     pub fn display_name(&self) -> String {
         self.root
             .file_name()
@@ -122,6 +130,11 @@ impl Workspace {
             .map(|p| p.to_string_lossy().replace('\\', "/"))
             .unwrap_or_else(|_| abs.to_string_lossy().replace('\\', "/"))
     }
+}
+
+pub(crate) fn identity_from_canonical(path: &Path) -> String {
+    let value = path.to_string_lossy().replace('\\', "/");
+    if cfg!(windows) { value.to_lowercase() } else { value }
 }
 
 fn is_windows_device_name(name: &str) -> bool {
@@ -236,5 +249,42 @@ mod tests {
         assert!(ws.resolve("NUL").is_err());
         assert!(ws.resolve("src/COM1").is_err());
         std::fs::remove_dir_all(ws.root()).ok();
+    }
+
+    #[test]
+    fn canonical_identity_uses_full_path_not_basename() {
+        let first = Path::new("C:/work-a/project");
+        let second = Path::new("D:/work-b/project");
+        assert_ne!(identity_from_canonical(first), identity_from_canonical(second));
+    }
+
+    #[test]
+    fn windows_identity_normalizes_separator_and_case() {
+        let upper = identity_from_canonical(Path::new("C:\\Users\\ABHI\\Project"));
+        let lower = identity_from_canonical(Path::new("c:/users/abhi/project"));
+        if cfg!(windows) {
+            assert_eq!(upper, lower);
+        } else {
+            assert_ne!(upper, lower, "non-Windows paths retain case sensitivity");
+        }
+    }
+
+    #[test]
+    fn canonical_identity_fails_when_workspace_cannot_be_opened() {
+        let missing = std::env::temp_dir().join(format!("neelima-missing-{}", uuid::Uuid::new_v4()));
+        assert!(Workspace::open(&missing).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_alias_resolves_to_the_same_workspace_identity() {
+        let base = tmp_ws("identity-symlink");
+        let alias = base.with_file_name(format!("{}-alias", base.file_name().unwrap().to_string_lossy()));
+        std::os::unix::fs::symlink(&base, &alias).unwrap();
+        let original = Workspace::open(&base).unwrap();
+        let linked = Workspace::open(&alias).unwrap();
+        assert_eq!(original.identity(), linked.identity());
+        fs::remove_file(alias).ok();
+        fs::remove_dir_all(base).ok();
     }
 }

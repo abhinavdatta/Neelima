@@ -12,8 +12,10 @@ macOS) pointing at the Unix build of `neelima_native_host`.
 - Windows 10/11 with Chrome or Edge installed.
 - The Neelima desktop app (build with `cargo build --release -p neelima` from
   the repo root, or use a packaged build).
-- No cloud accounts or API keys are required — Neelima runs local models only
+- No cloud account or API key is required. Neelima runs local models
   (Ollama / LM Studio) and, optionally, AI websites you sign into yourself.
+  Official API providers are an extra opt-in; their keys are stored separately
+  from `settings.json` and sealed with Windows DPAPI.
 
 ## 1. Build / locate the artifacts
 
@@ -72,6 +74,15 @@ The extension uses **your normal browser session** for AI websites. Neelima's
 own embedded provider pane signs in separately; signing into a browser window
 does not authenticate the embedded webview, and vice versa. The extension
 never extracts cookies or tokens, and never bypasses sign-in or CAPTCHA.
+
+The embedded provider window only loads the provider's chat host and the
+sign-in hosts configured for that adapter. Unknown top-level navigations and
+all provider popups are blocked inside that window and are never handed to your
+system browser. A provider that requires a popup or a system-browser OAuth flow is
+not supported in the embedded pane today — use an official API provider or the
+manual relay instead of working around the block. If an identity provider
+refuses embedded sign-in, Neelima reports the session as signed out or unknown
+rather than bypassing the restriction.
 
 ## Uninstalling
 

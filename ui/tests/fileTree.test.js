@@ -6,7 +6,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  applyListing, expandedDirPaths, listingMeta, listingNotice, nodesFromEntries,
+  applyListing, expandedDirPaths, filterTree, listingMeta, listingNotice, nodesFromEntries,
   replaceNode, setNodeError, treeKeyAction, visibleRows,
 } from "../src/fileTree.ts";
 
@@ -107,4 +107,26 @@ test("listing metadata is explicit and notices state caps and unreadable entries
     listingNotice({ truncated: true, limit: 400, unreadable: 2 }),
     /first 400 entries.*2 entries could not be read/,
   );
+});
+
+test("filter keeps matching files and opens the ancestors that contain them", () => {
+  const root = nodesFromEntries([entry("src", true, "src"), entry("README.md")]);
+  const loaded = applyListing(root, listing("src", [
+    entry("components", true, "src/components"),
+    entry("main.ts", false, "src/main.ts"),
+  ]));
+  const nested = applyListing(loaded, listing("src/components", [
+    entry("Button.tsx", false, "src/components/Button.tsx"),
+  ]));
+
+  const filtered = filterTree(nested, "button");
+  assert.equal(filtered.length, 1);
+  assert.equal(filtered[0].path, "src");
+  assert.equal(filtered[0].open, true, "an ancestor is opened so the hit is visible");
+  assert.equal(filtered[0].children[0].path, "src/components");
+  assert.equal(filtered[0].children[0].children[0].path, "src/components/Button.tsx");
+  assert.equal(filtered[0].children.some((node) => node.path === "src/main.ts"), false);
+
+  assert.equal(filterTree(nested, "missing").length, 0);
+  assert.deepEqual(filterTree(nested, "   "), nested, "an empty filter is a no-op");
 });

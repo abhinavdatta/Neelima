@@ -47,6 +47,13 @@ export function skillCanCheckUpdate(skill: Skill): boolean {
   return skill.can_update === true && skillOrigin(skill) === "github";
 }
 
+/** Detaching is app-library only and GitHub only. Both installer surfaces use
+ *  this one rule so the action cannot drift between them; Rust still re-checks
+ *  the installed manifest and remains the authority. */
+export function skillCanDetach(skill: Skill): boolean {
+  return skill.location === "app" && skillOrigin(skill) === "github" && !!skill.id;
+}
+
 export const LOCAL_SKILL_LIMITS = {
   files: 50,
   skillMd: 48 * 1024,

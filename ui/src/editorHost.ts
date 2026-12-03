@@ -20,6 +20,8 @@ export interface EditorHostOptions {
   readOnly?: boolean;
   /** Called with the current text whenever the user edits the document. */
   onInput: (text: string) => void;
+  /** Called with the caret's 1-based line/column after a selection change. */
+  onCursor?: (position: { line: number; column: number }) => void;
 }
 
 /**
@@ -39,7 +41,14 @@ export async function createEditorHost(
   // External value syncs (cancel/revert) are marked so the listener never
   // echoes them back as user edits — a reverted draft must stay reverted.
   let insideExternalSync = false;
+  const reportCursor = (state: any) => {
+    if (!options.onCursor) return;
+    const head = state.selection.main.head as number;
+    const line = state.doc.lineAt(head);
+    options.onCursor({ line: line.number, column: head - line.from + 1 });
+  };
   const listener = EditorView.updateListener.of((update: any) => {
+    if (update.selectionSet || update.focusChanged) reportCursor(update.state);
     if (!update.docChanged || insideExternalSync) return;
     options.onInput(update.state.doc.toString());
   });
@@ -56,6 +65,8 @@ export async function createEditorHost(
     state: EditorState.create({ doc: options.value, extensions }),
     parent: host,
   });
+
+  reportCursor(view.state);
 
   // Reachable handle for tests/labels: the contenteditable element.
   const content = host.querySelector(".cm-content") as HTMLElement | null;

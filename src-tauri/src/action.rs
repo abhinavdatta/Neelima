@@ -63,6 +63,9 @@ pub mod category {
     pub const INVALID_CALLER: &str = "invalid_caller";
     pub const UNSUPPORTED_VERSION: &str = "unsupported_version";
     pub const UNSUPPORTED_OPERATION: &str = "unsupported_operation";
+    /// SEC-001: the browser bridge is switched off in Settings; every
+    /// operation on that route is refused before dispatch.
+    pub const BRIDGE_DISABLED: &str = "bridge_disabled";
     pub const UNSUPPORTED_TOOL: &str = "unsupported_tool";
     pub const INVALID_ARGS: &str = "invalid_args";
     pub const FORBIDDEN_IDENTITY: &str = "forbidden_identity";

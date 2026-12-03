@@ -1,5 +1,38 @@
 # Neelima project log — 2026-10-20
-Current status (2026-11-08): Phase 3P Checkpoints 1–10 are complete. CP3–CP10 are accepted and closed by the
+
+## Current status (2026-12-02)
+
+This block is the only maintained status text in this file. Every dated entry
+below it is a historical record and is not rewritten when later work changes an
+outcome; where a heading carried a status word that has since changed, the
+entry itself records the outcome.
+
+- **Repository state at this entry.** Branch `checkpoint/3s4b-closure`, HEAD
+  `59cac07` (`docs(neelima): correct 3S-5J implementation commit status`),
+  0 staged paths, 74 modified tracked files and 106 untracked paths. The working
+  tree carries uncommitted work; nothing is staged, committed or pushed.
+- **Phase status** is maintained in the [phase index](../phases/README.md):
+  3Q-2b accepted and closed; 3R-4E still partial (the native execution panel was
+  not re-run); 3S-4b-5 PASS WITH OBSERVATIONS (2026-11-22); 3S-5 in progress,
+  with GitHub-to-Local detach accepted at code/test level (3S-5J-A to 3S-5J-D)
+  and in the native Windows application (3S-5J-E); 3S-6 not authorized. Local
+  detach dry runs, export/import and 3S-6 remain unauthorized, so 3S-5 is not
+  complete.
+- **Legal & Open Source.** The L-1 audit, the L-1a notice corrections and the
+  consolidated implementation are described in
+  [docs/legal/README.md](../legal/README.md). The three documents remain drafts
+  pending qualified legal review. Install, uninstall and update behaviour was
+  verified from the generated installer script and the build payload, not by
+  executing an install.
+- **This entry (2026-12-02, P0 documentation truth patch).** Documentation only:
+  the README network destinations, the browser-extension record, this header and
+  a stale 3S-4b next-checkpoint sentence were corrected against the current
+  source. No application behaviour, dependency, manifest, permission or test
+  changed.
+
+### Historical status header (2026-11-08, retained unchanged)
+
+Phase 3P Checkpoints 1–10 are complete. CP3–CP10 are accepted and closed by the
 reviewer (CP1 and CP2 are recorded complete in `WORK-LOG-2026-10-19.md`). Checkpoint 10 was accepted after its
 isolation and cleanup follow-up (§11). Checkpoint 11 has NOT been started, and completion of Phase 3P is not
 completion of the Neelima project. The next activity is the Phase 3P acceptance review — consolidated

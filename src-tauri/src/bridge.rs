@@ -110,6 +110,12 @@ impl BridgeHub {
             .unwrap_or(false)
     }
 
+    /// Only the provider's own origin may establish an authenticated session.
+    /// Auth hosts may report loading/signed-out/challenge, never `logged_in`.
+    pub fn primary_origin_allowed(&self, url: &tauri::Url) -> bool {
+        self.origin_allowed(url, true)
+    }
+
     pub(crate) fn note(&self, line: String) {
         {
             let mut log = self.log.lock().unwrap();

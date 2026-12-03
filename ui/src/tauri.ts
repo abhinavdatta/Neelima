@@ -61,6 +61,8 @@ export const cmd = {
   tree: (path: string) => invoke<{ path: string; entries: { name: string; dir: boolean; path: string }[]; truncated?: boolean; limit?: number; unreadable?: number }>("ui_tree", { path }),
   filePreview: (path: string, offset = 0) => invoke<{ path: string; content: string; offset: number; line_limit: number; size_bytes: number; has_more: boolean }>("ui_file_preview", { path, offset }),
   fileText: (path: string) => invoke<{ path: string; content: string; bytes: number }>("ui_file_text", { path }),
+  fileRename: (path: string, newName: string) =>
+    invoke<{ from: string; path: string; name: string }>("ui_file_rename", { path, newName }),
   // Checkpoint 4: `expectedOriginal` is the exact baseline the reviewed diff
   // was computed against; the Rust command re-verifies it against the disk
   // right before the atomic replacement and rejects with "CONFLICT::…" when
@@ -87,18 +89,54 @@ export const cmd = {
   providersClose: () => invoke<void>("ui_providers_close"),
   providerClearSession: (profileId: string) => invoke<void>("ui_provider_clear_session", { profileId }),
   providersList: () => invoke<any>("ui_providers_list"),
+  // Hosted API providers. Every response is redacted: a saved key is never
+  // returned to the webview, only `has_key`.
+  apiProvidersList: () => invoke<{
+    providers: import("./types").ApiProviderView[];
+    catalog: { slug: string; name: string; kind: string; base_url: string; key_hint: string }[];
+    default: string | null;
+    storage_error?: string | null;
+  }>("ui_api_providers_list"),
+  apiProviderSave: (config: import("./types").ApiProviderCfg, apiKey: string | null) =>
+    invoke<{ provider: import("./types").ApiProviderView; key_set: boolean; key_cleared: boolean }>(
+      "ui_api_provider_save",
+      { config, apiKey },
+    ),
+  apiProviderValidate: (id: string) => invoke<{ status: string; message: string; models: string[]; http_status?: number | null }>(
+    "ui_api_provider_validate",
+    { id },
+  ),
+  /** Probe an unsaved provider + key. Nothing is persisted. */
+  apiProviderTest: (config: import("./types").ApiProviderCfg, apiKey: string) =>
+    invoke<{ status: string; message: string; models: string[]; http_status?: number | null }>(
+      "ui_api_provider_test",
+      { config, apiKey },
+    ),
+  apiProviderModels: (id: string) => invoke<string[]>("ui_api_provider_models", { id }),
+  apiProviderSetDefault: (id: string | null) => invoke<{ default: string | null }>("ui_api_provider_set_default", { id }),
+  apiProviderRemove: (id: string) => invoke<{ removed: string; key_removed: boolean }>("ui_api_provider_remove", { id }),
   providerDiagnose: () => invoke<any>("ui_provider_diagnose"),
   requestLog: () => invoke<any[]>("ui_request_log"),
-  providerMarkSignedIn: () => invoke<void>("ui_provider_mark_signed_in"),
   captureReply: () => invoke<{ delivered: boolean; len?: number; reason?: string }>("ui_capture_reply"),
   providerProbe: (providerId: string) => invoke<{ ok: boolean; ready: boolean; reply: string; elapsed_ms: number; request_id: string | null }>("ui_provider_probe", { providerId }),
   modelsLocal: (kind: "ollama" | "lmstudio") => invoke<string[]>("ui_models_local", { kind }),
-  contextPreview: (prompt: string, providerId: string, exclude: string[] = [], taskId: string | null = null) =>
-    invoke<import("./contextPreview").ContextPreview>("ui_context_preview", { prompt, providerId, exclude, taskId }),
-  taskStart: (prompt: string, providerId: string, requestId: string, skillIds: string[] = [], skillBudget = 8192, context: { enabled: boolean; exclude: string[] } = { enabled: true, exclude: [] }) =>
+  contextPreview: (prompt: string, providerId: string, exclude: string[] = [], taskId: string | null = null, enabled = false, excludeEditor: string[] = []) =>
+    invoke<import("./contextPreview").ContextPreview>("ui_context_preview", { prompt, providerId, exclude, excludeEditor, taskId, enabled }),
+  /**
+   * SEC-002 Phase C: the only call that can authorize project context. The
+   * backend recomputes the selection and opens a NATIVE OS dialog; the token it
+   * returns exists only if the user answered that dialog. There is no argument
+   * here that can claim approval, and nothing else mints a token.
+   */
+  contextConfirm: (previewId: string) =>
+    invoke<{ approved: boolean; confirmation_required: boolean; consent_token: string | null; files: number; bytes: number }>(
+      "ui_context_confirm",
+      { previewId },
+    ),
+  taskStart: (prompt: string, providerId: string, requestId: string, skillIds: string[] = [], skillBudget = 8192, context: { enabled: boolean; exclude: string[]; exclude_editor?: string[]; consent_token?: string | null } = { enabled: false, exclude: [] }) =>
     invoke<string>("ui_task_start", { prompt, providerId, skillIds, skillBudget, requestId, context }),
   taskStop: () => invoke<void>("ui_task_stop"),
-  taskContinue: (taskId: string, providerId: string, prompt: string, requestId: string, context: { enabled: boolean; exclude: string[] } = { enabled: true, exclude: [] }, skillIds: string[] = [], skillBudget = 8192) =>
+  taskContinue: (taskId: string, providerId: string, prompt: string, requestId: string, context: { enabled: boolean; exclude: string[]; exclude_editor?: string[]; consent_token?: string | null } = { enabled: false, exclude: [] }, skillIds: string[] = [], skillBudget = 8192) =>
     invoke<string>("ui_task_continue", { taskId, providerId, prompt, requestId, context, skillIds, skillBudget }),
   approve: (decisions: { id: string; approved: boolean }[]) => invoke<void>("ui_approve", { decisions }),
   bridgeApprove: (requestId: string, approved: boolean, reason?: string) => invoke<boolean>("browser_bridge_decide", { requestId, approved, reason: reason ?? null }),
@@ -110,6 +148,15 @@ export const cmd = {
   termWrite: (id: number, data: string) => invoke<void>("ui_terminal_write", { id, data }),
   termResize: (id: number, rows: number, cols: number) => invoke<void>("ui_terminal_resize", { id, rows, cols }),
   termKill: (id: number) => invoke<void>("ui_terminal_kill", { id }),
+  taskManagerSnapshot: () => invoke<import("./taskManager").TaskManagerSnapshot>("ui_task_manager_snapshot"),
+  diagnosticsLog: (record: import("./diagnostics").DiagnosticRecord) =>
+    invoke<void>("ui_diagnostics_log", { level: record.level, source: record.source, message: record.message }),
+  diagnosticsRead: () => invoke<{
+    log_path: string | null;
+    logs: string[];
+    previous_session_ended_uncleanly: boolean;
+  }>("ui_diagnostics_read"),
+  diagnosticsReport: () => invoke<{ path: string; content: string; log_lines: number }>("ui_diagnostics_report"),
   checkpoints: () => invoke<any[]>("ui_checkpoint_list"),
   checkpointCreate: (label: string) =>
     invoke<{ id: string; ts: number; label: string; excluded?: string[] }>("ui_checkpoint_create", { label }),
@@ -123,6 +170,7 @@ export const cmd = {
   taskRename: (id: string, title: string) => invoke<{ id: string; title: string }>("ui_task_rename", { id, title }),
   taskDelete: (id: string) => invoke<{ removed: string }>("ui_task_delete", { id }),
   appInfo: () => invoke<any>("ui_app_info"),
+  wallpaperColor: () => invoke<string | null>("ui_wallpaper_color"),
   skillsList: () => invoke<any[]>("ui_skills_list"),
   skillPreview: (repoUrl: string, branch: string, path: string, location: string) => invoke<any>("ui_skill_preview", { repoUrl, branch, path, location }),
   skillInstall: (preview: any, location: string, replaceExisting: boolean) => invoke<any>("ui_skill_install", { preview, location, replaceExisting }),
@@ -130,6 +178,9 @@ export const cmd = {
   skillUninstall: (location: string, id: string) => invoke<void>("ui_skill_uninstall", { location, id }),
   skillReveal: (location: string, id: string) => invoke<void>("ui_skill_reveal", { location, id }),
   skillUpdatePreview: (location: string, id: string) => invoke<any>("ui_skill_update_preview", { location, id }),
+  /** 3S-5J: app-library only. Rust resolves the root and re-checks that the
+   *  installed manifest is genuinely GitHub; this call never sends a path. */
+  skillDetach: (id: string) => invoke<void>("ui_skill_detach", { id }),
   skillRead: (location: string, id: string) => invoke<string>("ui_skill_read", { location, id }),
   skillLocalCreate: (files: Record<string, string>) => invoke<any>("ui_skill_local_create", { files }),
   skillLocalSave: (id: string, files: Record<string, string>, expectedUpdatedAt: number) => invoke<any>("ui_skill_local_save", { id, files, expectedUpdatedAt }),

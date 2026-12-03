@@ -13,7 +13,7 @@ const source = readFileSync(join(here, "../src/contextPreview.ts"), "utf8");
 const { code } = transformSync(source, { loader: "ts", format: "cjs" });
 const mod = { exports: {} };
 new Function("module", "exports", code)(mod, mod.exports);
-const { formatBytes, contextSummary, contextRows, contextCaveat } = mod.exports;
+const { formatBytes, contextSummary, contextRows, contextCaveat, contextPreviewRequestKey } = mod.exports;
 
 function preview(extra = {}) {
   return {
@@ -78,6 +78,30 @@ test("summary and caveat report truncation, omissions and skips", () => {
     "3 matching file(s) omitted for budget · workspace scan limit reached · skipped 2 binary, 1 oversized, 1 outside workspace · 1 excluded by you",
   );
   assert.equal(contextCaveat(preview()), "");
+  assert.equal(
+    contextCaveat(preview({ skipped: { binary: 0, oversized: 0, unreadable: 0, outside: 0, sensitive: 2 } })),
+    "skipped 2 sensitive",
+  );
+  assert.equal(
+    contextCaveat(preview({ excluded_editor: 1 })),
+    "1 excluded via editor context",
+    "editor-context exclusions are not labelled as user vetoes",
+  );
+});
+
+test("preview caveat reports traversal errors distinctly and marks unavailable context", () => {
+  assert.match(contextCaveat(preview({ traversal_errors: 2 })), /2 directory traversal error\(s\); context unavailable/);
+});
+
+test("preview identity changes with outgoing prompt, workspace, provider or selection exclusions", () => {
+  const base = { prompt: "hello", provider: "api:one", workspace: "C:/project", exclude: [], excludeEditor: [], taskId: null, enabled: true };
+  const key = contextPreviewRequestKey(base);
+  assert.notEqual(contextPreviewRequestKey({ ...base, prompt: "different attachment text" }), key);
+  assert.notEqual(contextPreviewRequestKey({ ...base, workspace: "D:/project" }), key);
+  assert.notEqual(contextPreviewRequestKey({ ...base, provider: "api:two" }), key);
+  assert.notEqual(contextPreviewRequestKey({ ...base, exclude: ["secret.rs"] }), key);
+  assert.notEqual(contextPreviewRequestKey({ ...base, excludeEditor: ["draft.rs"] }), key);
+  assert.notEqual(contextPreviewRequestKey({ ...base, taskId: "task-1" }), key);
 });
 
 test("veto rows keep a removed file visible and unchecked", () => {

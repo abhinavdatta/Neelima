@@ -39,6 +39,10 @@ g.__composerStub = g.__composerStub ?? {
   skills: [],
   skillsError: null,
   preview: null,
+  // SEC-002 Phase C: only contextConfirm mints a token, and the backend owns
+  // the native dialog. The stub stands in for a user who answered it.
+  confirm: { approved: true, confirmation_required: true, consent_token: "c".repeat(64), files: 1, bytes: 128 },
+  confirmError: null,
   tasks: [],
   historyTasksError: null,
 };
@@ -51,6 +55,10 @@ export const cmd = new Proxy({}, {
       return Promise.resolve(g.__composerStub.skills ?? []);
     }
     if (String(prop) === "contextPreview") return Promise.resolve(g.__composerStub.preview);
+    if (String(prop) === "contextConfirm") {
+      if (g.__composerStub.confirmError) return Promise.reject(new Error(g.__composerStub.confirmError));
+      return Promise.resolve(g.__composerStub.confirm);
+    }
     if (String(prop) === "historyTasks") {
       if (g.__composerStub.historyTasksError) return Promise.reject(new Error(g.__composerStub.historyTasksError));
       return Promise.resolve(g.__composerStub.tasks ?? []);
@@ -186,6 +194,9 @@ const reset = () => {
     stub.skills = [];
     stub.skillsError = null;
     stub.taskContinueError = null;
+    stub.preview = null;
+    stub.confirmError = null;
+    stub.confirm = { approved: true, confirmation_required: true, consent_token: "c".repeat(64), files: 1, bytes: 128 };
   }
 };
 
@@ -286,7 +297,8 @@ test("sharing sends the current unsaved draft, excludes its disk path from autom
     assert.equal(payload.attachments[0].path, "src/app.ts");
     assert.equal(payload.attachments[0].content, "new draft text\n", "the exact draft is the data value sent");
     assert.equal(lines[3], "[END EDITOR CONTEXT]");
-    assert.ok(call.args[5].exclude.includes("src/app.ts"), "automatic disk context excludes the explicit path");
+    assert.deepEqual(call.args[5].exclude, [], "editor context is not reported as a user veto");
+    assert.ok(call.args[5].exclude_editor.includes("src/app.ts"), "automatic disk context excludes the explicit path");
 
     await until("composer cleared after accepted send", () => {
       assert.equal(bundle.getState().editorContexts.length, 0);
@@ -347,14 +359,119 @@ test("automatic context preview is asked to exclude the explicitly shared path",
       composerText: "Find the auth flow",
       editorDocs: [{ path: "src/app.ts", original: "a\n", draft: "a\n" }],
       editorActivePath: "src/app.ts",
+      // SEC-002: automatic context is opt-in, so this preview test must
+      // represent a profile that explicitly enabled it.
+      settings: {
+        permission_mode: "ask_all",
+        providers: { ollama: { url: "http://localhost:11434", model: "llama3" } },
+        context: { enabled: true, web_budget_tokens: 6000, local_budget_tokens: 2500, max_files: 12 },
+      },
     });
     await mountComposer();
     await attachFirstDoc();
     await until("debounced context preview excluded the explicit path", () => {
       const preview = stub.calls.filter((call) => call.name === "contextPreview").at(-1);
       assert.ok(preview, "a preview call exists");
-      assert.ok(preview.args[2].includes("src/app.ts"), `exclude=${JSON.stringify(preview.args[2])}`);
+      assert.deepEqual(preview.args[2], [], "editor context is not a user veto");
+      assert.ok(preview.args[5].includes("src/app.ts"), `exclude=${JSON.stringify(preview.args[5])}`);
     }, 4000);
+  });
+});
+
+test("external automatic context asks the backend for a native confirmation and carries its token", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskStartError = null;
+    stub.preview = {
+      enabled: true,
+      external: true,
+      confirmation_required: true,
+      preview_id: "rust-preview-1",
+      consent_token: null,
+      budget_bytes: 4096,
+      bytes: 128,
+      considered: 2,
+      truncated: false,
+      scan_capped: false,
+      omitted: 0,
+      excluded_by_user: 0,
+      skipped: { binary: 0, oversized: 0, unreadable: 0, outside: 0, sensitive: 0 },
+      files: [{ path: "src/auth.rs", start_line: 1, end_line: 4, bytes: 128 }],
+    };
+    bundle.setState({
+      composerText: "Find the auth flow",
+      providerSelected: "manual",
+      settings: {
+        permission_mode: "ask_all",
+        providers: {},
+        context: { enabled: true, web_budget_tokens: 6000, local_budget_tokens: 2500, max_files: 12 },
+      },
+    });
+    await mountComposer();
+
+    buttonByLabel("Send task").click();
+    await until("taskStart after the native confirmation", () => {
+      assert.equal(stub.calls.filter((call) => call.name === "taskStart").length, 1);
+    });
+    // The renderer asks Rust to confirm; it never renders its own consent modal
+    // and never passes a boolean that claims approval.
+    const confirm = stub.calls.filter((call) => call.name === "contextConfirm");
+    assert.equal(confirm.length, 1, "exactly one confirmation request");
+    assert.deepEqual(confirm[0].args, ["rust-preview-1"], "confirmation consumes only the opaque Rust preview id");
+    assert.equal(q(".confirm-body"), null, "no webview modal stands in for consent");
+    const context = stub.calls.find((call) => call.name === "taskStart").args[5];
+    assert.equal(context.enabled, true);
+    assert.equal(context.consent_token, "c".repeat(64), "the backend token reaches the task");
+  });
+});
+
+test("a refused native confirmation sends nothing at all", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    const stub = globalThis.__composerStub;
+    stub.calls.length = 0;
+    stub.taskStartError = null;
+    stub.confirmError = "project context was not confirmed; nothing was sent";
+    stub.preview = {
+      enabled: true,
+      external: true,
+      preview_id: "rust-preview-refused",
+      budget_bytes: 4096,
+      bytes: 128,
+      considered: 1,
+      truncated: false,
+      scan_capped: false,
+      omitted: 0,
+      excluded_by_user: 0,
+      skipped: { binary: 0, oversized: 0, unreadable: 0, outside: 0 },
+      files: [{ path: "src/auth.rs", start_line: 1, end_line: 4, bytes: 128 }],
+    };
+    bundle.setState({
+      composerText: "Find the auth flow",
+      providerSelected: "manual",
+      settings: {
+        permission_mode: "ask_all",
+        providers: {},
+        context: { enabled: true, web_budget_tokens: 6000, local_budget_tokens: 2500, max_files: 12 },
+      },
+    });
+    await mountComposer();
+
+    buttonByLabel("Send task").click();
+    await until("the confirmation was requested", () => {
+      assert.equal(stub.calls.filter((call) => call.name === "contextConfirm").length, 1);
+    });
+    await sleep(30);
+    assert.equal(
+      stub.calls.filter((call) => call.name === "taskStart").length,
+      0,
+      "a declined confirmation must not start a task",
+    );
+    assert.equal(stub.calls.filter((call) => call.name === "taskContinue").length, 0);
   });
 });
 
@@ -419,8 +536,9 @@ test("multiple open files can be attached independently and are all sent", async
     const payload = JSON.parse(lines[2]);
     assert.deepEqual(payload.attachments.map((item) => item.path), ["src/a.ts", "src/b.ts"], "no basename collision");
     assert.deepEqual(payload.attachments.map((item) => item.content), ["a\n", "b\n"]);
-    assert.ok(stub.calls.find((call) => call.name === "taskStart").args[5].exclude.includes("src/a.ts"));
-    assert.ok(stub.calls.find((call) => call.name === "taskStart").args[5].exclude.includes("src/b.ts"));
+    assert.ok(stub.calls.find((call) => call.name === "taskStart").args[5].exclude_editor.includes("src/a.ts"));
+    assert.ok(stub.calls.find((call) => call.name === "taskStart").args[5].exclude_editor.includes("src/b.ts"));
+    assert.deepEqual(stub.calls.find((call) => call.name === "taskStart").args[5].exclude, []);
   });
 });
 

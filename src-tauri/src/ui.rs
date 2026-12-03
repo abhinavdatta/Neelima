@@ -16,8 +16,10 @@ use crate::adapters::{Adapter, AdaptersState};
 use crate::agent::{ActiveAgent, AgentCommand, AgentInput, AgentShared, CallDecision};
 use crate::bridge::BridgeHub;
 use crate::history::{HistoryStore, TaskMeta, TranscriptEntry};
-use crate::providers::{list_models, LocalKind, LocalProvider, ManualProvider, Provider};
-use crate::settings::{Settings, SettingsStore};
+use crate::providers::{
+    list_models, LocalKind, LocalProvider, LocalTarget, ManualProvider, Provider,
+};
+use crate::settings::{ApiProviderCfg, Settings, SettingsStore};
 use crate::skill_author::{self, AuthoringPhase};
 use crate::startup::{StartupLifecycle, StartupPhase, StartupSnapshot};
 use crate::terminal::TermState;
@@ -33,6 +35,46 @@ fn guard(webview: &Webview) -> Result<(), String> {
             webview.label()
         ))
     }
+}
+
+fn api_key_store(app: &AppHandle) -> Result<crate::api_providers::ApiKeyStore, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(crate::api_providers::ApiKeyStore::new(&dir))
+}
+
+/// Redacted API-provider views (never the key). A credential-store failure is
+/// reported separately so one unreadable file does not hide the provider list.
+fn api_provider_views(app: &AppHandle, settings: &Settings) -> (Vec<Value>, Option<String>) {
+    let mut storage_error = None;
+    let store = match api_key_store(app) {
+        Ok(store) => Some(store),
+        Err(e) => {
+            storage_error = Some(e);
+            None
+        }
+    };
+    let views = settings
+        .providers
+        .api
+        .iter()
+        .map(|cfg| {
+            let identity = crate::api_providers::endpoint_identity(cfg);
+            let has_key = match &store {
+                Some(store) => match store.has(&cfg.id, &identity) {
+                    Ok(value) => value,
+                    Err(e) => {
+                        if storage_error.is_none() {
+                            storage_error = Some(e);
+                        }
+                        false
+                    }
+                },
+                None => false,
+            };
+            crate::api_providers::redacted(cfg, has_key)
+        })
+        .collect();
+    (views, storage_error)
 }
 
 fn ws_from(state: &WorkspaceSlot) -> Result<Workspace, String> {
@@ -272,10 +314,16 @@ pub fn ui_boot(
             Err(e) => warnings.push(format!("Saved project folder is unavailable: {e}")),
         }
     }
+    let (api_views, api_storage_error) = api_provider_views(&app, &s);
+    if let Some(error) = api_storage_error {
+        warnings.push(format!("API credentials could not be read: {error}"));
+    }
     let providers = json!({
         "web": s.providers.web,
         "ollama": s.providers.ollama,
         "lmstudio": s.providers.lmstudio,
+        "api": api_views,
+        "api_default": s.providers.api_default,
         "adapters": adapter_list,
     });
     Ok(BootState {
@@ -480,14 +528,17 @@ fn list_workspace_dir(dir: &std::path::Path, rel_path: &str) -> Result<Value, St
         if name.starts_with('.') {
             continue;
         }
-        // Fail closed for unknown types: only a confirmed directory is
-        // expandable; anything else opens through the file-preview path.
-        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
         let child = if rel_path.is_empty() || rel_path == "." {
             name.clone()
         } else {
             format!("{}/{}", rel_path.trim_end_matches('/'), name)
         };
+        if crate::sec::policy::is_sensitive_target(&child, &entry.path()) {
+            continue;
+        }
+        // Fail closed for unknown types: only a confirmed directory is
+        // expandable; anything else opens through the file-preview path.
+        let is_dir = entry.file_type().map(|kind| kind.is_dir()).unwrap_or(false);
         listing.push((name, is_dir, child));
     }
     listing.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
@@ -519,6 +570,9 @@ pub fn ui_tree(
     } else {
         ws.resolve(&path).map_err(|e| e.to_string())?
     };
+    if crate::sec::policy::is_sensitive_target(&path, &dir) {
+        return Err("The file tree cannot enumerate a sensitive credential directory.".into());
+    }
     list_workspace_dir(&dir, &path)
 }
 
@@ -570,7 +624,132 @@ fn is_text_source_extension(extension: &str) -> bool {
             | "graphql"
             | "proto"
             | "lock"
+            | "rb"
+            | "php"
+            | "cs"
+            | "kt"
+            | "kts"
+            | "swift"
+            | "lua"
+            | "pl"
+            | "r"
+            | "tex"
+            | "rst"
+            | "properties"
+            | "gradle"
+            | "tf"
+            | "tfvars"
+            | "hcl"
+            | "dart"
+            | "scala"
+            | "clj"
+            | "ex"
+            | "exs"
+            | "erl"
+            | "hs"
+            | "sol"
+            | "zig"
+            | "asm"
+            | "s"
+            | "cfg"
+            | "config"
+            | "jsonc"
+            | "json5"
+            | "webmanifest"
+            | "svg"
+            | "mjs"
+            | "cjs"
+            | "mts"
+            | "cts"
+            | "htm"
     )
+}
+
+/// A rename changes only the final component. Separators, traversal, Windows
+/// device syntax and control characters are rejected here; the destination is
+/// then resolved through the same workspace confinement before any rename.
+fn validate_new_file_name(new_name: &str) -> Result<String, String> {
+    let name = new_name.trim();
+    if name.is_empty() {
+        return Err("Enter a file name.".into());
+    }
+    if name.chars().count() > 255 {
+        return Err("The file name must be at most 255 characters.".into());
+    }
+    if name == "." || name == ".." {
+        return Err("That is not a file name.".into());
+    }
+    if name
+        .chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'))
+    {
+        return Err("The file name contains a character that is not allowed.".into());
+    }
+    if name.ends_with('.') || name.ends_with(' ') {
+        return Err("A file name cannot end with a dot or a space.".into());
+    }
+    Ok(name.to_string())
+}
+
+fn rename_workspace_file(ws: &Workspace, rel_path: &str, new_name: &str) -> Result<Value, String> {
+    let from = ws
+        .resolve(rel_path)
+        .map_err(|_| "Path is outside the selected workspace or invalid".to_string())?;
+    let metadata = from
+        .symlink_metadata()
+        .map_err(|error| format!("Could not inspect file: {error}"))?;
+    if metadata.file_type().is_symlink() {
+        return Err("Renaming a symlink is not supported; select a regular file.".into());
+    }
+    if !metadata.is_file() {
+        return Err("Only files can be renamed here.".into());
+    }
+    let display_from = ws.display(&from);
+    // Both the typed alias and the resolved file: `from` is canonical here, so
+    // a symlink that survived the confinement check cannot be used to rename
+    // credential material under an ordinary-looking name.
+    if crate::sec::policy::is_sensitive_target(&display_from, &from) {
+        return Err("Sensitive credential files cannot be renamed from the file workspace.".into());
+    }
+    let name = validate_new_file_name(new_name)?;
+    let parent = from
+        .parent()
+        .ok_or_else(|| "The file has no parent directory.".to_string())?;
+    let target = parent.join(&name);
+    let display_to = ws.display(&target);
+    if crate::sec::policy::is_sensitive_rel(&display_to) {
+        return Err("That name is reserved for sensitive credential files.".into());
+    }
+    // Re-resolve the destination so a symlinked/junction parent is checked by
+    // the same confinement rule as every other file operation.
+    let target = ws
+        .resolve(&display_to)
+        .map_err(|_| "The new name escapes the selected workspace.".to_string())?;
+    if crate::sec::policy::is_sensitive_target(&display_to, &target) {
+        return Err("That name is reserved for sensitive credential files.".into());
+    }
+    match target.symlink_metadata() {
+        Ok(_) => return Err(format!("A file named {name} already exists here.")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Could not inspect the destination: {error}")),
+    }
+    std::fs::rename(&from, &target).map_err(|error| format!("Could not rename the file: {error}"))?;
+    Ok(json!({
+        "from": display_from,
+        "path": ws.display(&target),
+        "name": name,
+    }))
+}
+
+#[tauri::command]
+pub fn ui_file_rename(
+    webview: Webview,
+    slot: State<'_, WorkspaceSlot>,
+    path: String,
+    new_name: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    rename_workspace_file(&ws_from(&slot)?, &path, &new_name)
 }
 
 fn read_workspace_file_preview(
@@ -591,6 +770,19 @@ fn read_workspace_file_preview(
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("")
         .to_ascii_lowercase();
+    // SEC-002: the preview is a renderer-facing read, so it applies the same
+    // credential policy as the agent tools, and it runs BEFORE the type gate:
+    // an alias resolving to `.env` has no extension, and naming the real
+    // refusal is more useful than "unsupported type". Without this, a
+    // compromised renderer could read `.env`-class files through the file
+    // explorer and put them in an ordinary prompt, where no context consent
+    // applies.
+    if crate::sec::policy::is_sensitive_target(rel_path, &path) {
+        return Err(format!(
+            "Preview refuses credential material ({}); sensitive files are never shown to the UI or sent to a provider",
+            ws.display(&path)
+        ));
+    }
     if !is_text_source_extension(extension.as_str()) {
         return Err(format!(
             "Preview supports text/source files; .{extension} is not a supported text type. Use Attach files for PDF/DOCX extraction."
@@ -660,6 +852,15 @@ fn read_workspace_file_text(ws: &Workspace, rel_path: &str) -> Result<Value, Str
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("")
         .to_ascii_lowercase();
+    // SEC-002: exact text is the read the editor saves back, so it is gated by
+    // the same policy as the preview, ahead of the type gate. The editor is not
+    // a bypass for reading credential material into the renderer.
+    if crate::sec::policy::is_sensitive_target(rel_path, &path) {
+        return Err(format!(
+            "The editor refuses credential material ({}); sensitive files cannot be opened for editing",
+            ws.display(&path)
+        ));
+    }
     if !is_text_source_extension(extension.as_str()) {
         return Err(format!(
             "The editor supports text/source files; .{extension} is not a supported text type."
@@ -842,6 +1043,14 @@ fn write_workspace_file(
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("")
         .to_ascii_lowercase();
+    // SEC-002: the save path reads the on-disk baseline to build its diff, so
+    // it is a read gate as well as a write gate, checked before the type gate.
+    if crate::sec::policy::is_sensitive_target(rel_path, &path) {
+        return Err(format!(
+            "Saving refuses credential material ({}); sensitive files cannot be edited from the UI",
+            ws.display(&path)
+        ));
+    }
     if !is_text_source_extension(extension.as_str()) {
         return Err(format!(
             "The editor saves text/source files only; .{extension} is not a supported text type."
@@ -1638,26 +1847,6 @@ pub fn log_provider_diagnostic(report: &Value) {
     let _ = crate::app_log::write("provider-diagnose", &summary);
 }
 
-/// Manual "I'm signed in" override (item 4): the user asserts the embedded
-/// session is authenticated after completing sign-in; recorded as LoggedIn.
-#[tauri::command]
-pub fn ui_provider_mark_signed_in(
-    webview: Webview,
-    state: State<'_, Arc<WebviewState>>,
-) -> Result<(), String> {
-    guard(&webview)?;
-    let url = match &*state.login.lock().unwrap() {
-        crate::webprov::LoginState::LoggedIn { url } => url.clone(),
-        crate::webprov::LoginState::LoggedOut { url }
-        | crate::webprov::LoginState::Unknown { url, .. }
-        | crate::webprov::LoginState::Loading { url, .. }
-        | crate::webprov::LoginState::Challenge { url, .. } => url.clone(),
-    };
-    *state.login.lock().unwrap() = crate::webprov::LoginState::LoggedIn { url };
-    state.login_changed.notify_waiters();
-    Ok(())
-}
-
 /// "Capture current reply" (item 7): one-shot read of the provider page's
 /// current reply candidate; delivers it into the reply pipeline if present.
 #[tauri::command]
@@ -1859,11 +2048,18 @@ pub async fn ui_provider_probe(
         w.adapter.response_timeout_ms = w.adapter.response_timeout_ms.min(90_000);
         // The provider webview is kept alive by the task flag claimed above.
         let started = std::time::Instant::now();
+        // Phase B: this path owns a `WebProvider` directly, so it reviews the
+        // fixed probe text itself. `Reviewed` cannot be built any other way.
+        let reviewed = crate::outbound::authorize(
+            crate::outbound::SendKind::Control,
+            PROVIDER_READY_PROMPT,
+        )
+        .map_err(|e| format!("outbound policy: {e}"))?;
         let sent = w
             .send(
                 "neelima-ready-check",
                 "neelima-ready-check",
-                PROVIDER_READY_PROMPT,
+                &reviewed.text,
                 false,
             )
             .await
@@ -1908,18 +2104,224 @@ pub async fn ui_provider_probe(
 #[tauri::command]
 pub fn ui_providers_list(
     webview: Webview,
+    app: AppHandle,
     settings: State<'_, SettingsStore>,
     adapters: State<'_, AdaptersState>,
 ) -> Result<Value, String> {
     guard(&webview)?;
     let s = settings.get();
     let list = adapters.list.lock().unwrap().clone();
+    let (api_views, storage_error) = api_provider_views(&app, &s);
     Ok(json!({
         "web": s.providers.web,
         "ollama": s.providers.ollama,
         "lmstudio": s.providers.lmstudio,
+        "api": api_views,
+        "api_default": s.providers.api_default,
+        "api_storage_error": storage_error,
         "adapters": list,
     }))
+}
+
+/// Hosted API providers. The list is redacted (`has_key`, never the key); the
+/// catalog is static and the default is the id the composer should preselect.
+#[tauri::command]
+pub fn ui_api_providers_list(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let s = settings.get();
+    let (providers, storage_error) = api_provider_views(&app, &s);
+    Ok(json!({
+        "providers": providers,
+        "catalog": crate::api_providers::CATALOG,
+        "default": s.providers.api_default,
+        "storage_error": storage_error,
+    }))
+}
+
+/// Add or update a hosted API provider. A non-empty `api_key` is encrypted with
+/// Windows DPAPI and never returned; changing the kind/host clears the old key
+/// unless a new one is supplied, so a credential can never follow an endpoint
+/// it was not issued for.
+#[tauri::command]
+pub fn ui_api_provider_save(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    mut config: ApiProviderCfg,
+    api_key: Option<String>,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    if config.id.trim().is_empty() {
+        config.id = format!("a{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    }
+    let config = crate::api_providers::validate_config(config)?;
+    let identity = crate::api_providers::endpoint_identity(&config);
+    let current = settings.get();
+    let existing = current
+        .providers
+        .api
+        .iter()
+        .find(|p| p.id == config.id)
+        .cloned();
+    if existing.is_none() && current.providers.api.len() >= crate::api_providers::MAX_API_PROVIDERS
+    {
+        return Err(format!(
+            "at most {} API providers can be configured",
+            crate::api_providers::MAX_API_PROVIDERS
+        ));
+    }
+    let endpoint_changed = existing
+        .as_ref()
+        .map(|old| {
+            crate::api_providers::endpoint_identity(old)
+                != crate::api_providers::endpoint_identity(&config)
+        })
+        .unwrap_or(false);
+    let store = api_key_store(&app)?;
+    let mut key_set = false;
+    if let Some(key) = api_key.as_deref() {
+        if !key.trim().is_empty() {
+            let key = crate::api_providers::validate_api_key(key)?;
+            store.set(&config.id, &key, &identity)?;
+            key_set = true;
+        }
+    }
+    let mut key_cleared = false;
+    if endpoint_changed && !key_set {
+        store.remove(&config.id)?;
+        key_cleared = true;
+    }
+    let replaced = existing.is_some();
+    settings.patch(|st| {
+        if replaced {
+            if let Some(slot) = st.providers.api.iter_mut().find(|p| p.id == config.id) {
+                *slot = config.clone();
+            }
+        } else {
+            st.providers.api.push(config.clone());
+        }
+    })?;
+    let has_key = store.has(&config.id, &identity).unwrap_or(false);
+    Ok(json!({
+        "provider": crate::api_providers::redacted(&config, has_key),
+        "key_set": key_set,
+        "key_cleared": key_cleared,
+    }))
+}
+
+#[tauri::command]
+pub async fn ui_api_provider_validate(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    id: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let cfg = settings
+        .get()
+        .providers
+        .api
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("API provider not found")?;
+    let identity = crate::api_providers::endpoint_identity(&cfg);
+    let key = api_key_store(&app)?
+        .get(&id, &identity)?
+        .ok_or("no API key is saved for this provider")?;
+    let probe = crate::api_providers::probe_models(&cfg, &key).await;
+    serde_json::to_value(probe).map_err(|e| e.to_string())
+}
+
+/// Test a key against a provider that has not been saved yet.
+///
+/// The key is used for this single probe and never written to the credential
+/// store: "Test connection" must not leave a credential behind for an endpoint
+/// the user then abandons. The config is validated with the same rules `save`
+/// applies, so a UI that tests successfully does not get a save failure next.
+#[tauri::command]
+pub async fn ui_api_provider_test(
+    webview: Webview,
+    mut config: ApiProviderCfg,
+    api_key: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    if config.id.trim().is_empty() {
+        config.id = format!("t{}", &uuid::Uuid::new_v4().simple().to_string()[..12]);
+    }
+    if config.name.trim().is_empty() {
+        config.name = "Connection test".into();
+    }
+    let config = crate::api_providers::validate_config(config)?;
+    let key = crate::api_providers::validate_api_key(&api_key)?;
+    let probe = crate::api_providers::probe_models(&config, &key).await;
+    serde_json::to_value(probe).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn ui_api_provider_models(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    id: String,
+) -> Result<Vec<String>, String> {
+    guard(&webview)?;
+    let cfg = settings
+        .get()
+        .providers
+        .api
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("API provider not found")?;
+    let identity = crate::api_providers::endpoint_identity(&cfg);
+    let key = api_key_store(&app)?
+        .get(&id, &identity)?
+        .ok_or("no API key is saved for this provider")?;
+    let probe = crate::api_providers::probe_models(&cfg, &key).await;
+    if probe.status != "connected" {
+        return Err(probe.message);
+    }
+    Ok(probe.models)
+}
+
+#[tauri::command]
+pub fn ui_api_provider_set_default(
+    webview: Webview,
+    settings: State<'_, SettingsStore>,
+    id: Option<String>,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    if let Some(id) = id.as_deref() {
+        if !settings.get().providers.api.iter().any(|p| p.id == id) {
+            return Err("API provider not found".into());
+        }
+    }
+    settings.patch(|st| st.providers.api_default = id.clone())?;
+    Ok(json!({"default": id}))
+}
+
+#[tauri::command]
+pub fn ui_api_provider_remove(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    id: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    if !settings.get().providers.api.iter().any(|p| p.id == id) {
+        return Err("API provider not found".into());
+    }
+    settings.patch(|st| {
+        st.providers.api.retain(|p| p.id != id);
+        if st.providers.api_default.as_deref() == Some(id.as_str()) {
+            st.providers.api_default = None;
+        }
+    })?;
+    let key_removed = api_key_store(&app)?.remove(&id).is_ok();
+    Ok(json!({"removed": id, "key_removed": key_removed}))
 }
 
 #[tauri::command]
@@ -1956,6 +2358,11 @@ pub async fn ui_models_local(
 /// Step 3 preview: run the exact selection the send path would run, so the list
 /// the user inspects and vetoes is the list that is attached to the prompt.
 /// Returns metadata only (paths, line ranges, sizes) — never file contents.
+///
+/// SEC-002 Phase C: this command mints nothing. It used to issue the consent
+/// token, which meant a compromised renderer could call it and authorize an
+/// exfiltration with no human involved. Authorization now requires
+/// `ui_context_confirm`, whose token comes from a native dialog.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub fn ui_context_preview(
@@ -1963,45 +2370,322 @@ pub fn ui_context_preview(
     slot: State<'_, WorkspaceSlot>,
     settings: State<'_, SettingsStore>,
     history: State<'_, Arc<HistoryStore>>,
+    consent: State<'_, Arc<crate::context::ConsentStore>>,
     prompt: String,
     provider_id: String,
     exclude: Vec<String>,
+    exclude_editor: Vec<String>,
     task_id: Option<String>,
+    enabled: Option<bool>,
 ) -> Result<Value, String> {
     guard(&webview)?;
     let settings = settings.get();
     let ws = ws_from(&slot)?;
     let kind = context_kind_for(&settings, &provider_id)?;
-    let prior_prompts: Vec<String> = match task_id.as_deref() {
-        Some(task_id) => history
-            .read_transcript(task_id, 100)?
-            .into_iter()
-            .filter(|e| e.kind == "user_prompt")
-            .map(|e| e.text)
-            .collect(),
-        None => Vec::new(),
-    };
+    let (continuation, task_binding, prior_prompts) =
+        continuation_state(&history, &ws, task_id.as_deref())?;
     let prompt: String = prompt.chars().take(20_000).collect();
     let query = crate::context::query_for(&prompt, &prior_prompts);
+    let context_enabled = enabled.unwrap_or(settings.context.enabled);
     let sel = crate::context::select_for(
         &ws,
         &query,
         &settings,
         kind,
-        &crate::context::Options::sanitized(true, exclude),
+        &crate::context::Options::sanitized_with_editor(
+            context_enabled,
+            exclude,
+            exclude_editor,
+        ),
     );
+    // The preview says whether a confirmation is needed; it never authorizes
+    // one. `confirmation_required` is what the composer used to read off
+    // `consent_token`, which it can no longer obtain here.
+    let external = provider_is_external(&provider_id);
+    let preview_id = if external && !sel.files.is_empty() && sel.traversal_errors == 0 && sel.skipped.unreadable == 0 {
+        Some(consent.store_preview(
+            &provider_id,
+            &ws.identity(),
+            task_binding.as_deref(),
+            continuation,
+            &sel,
+        )?)
+    } else {
+        None
+    };
     Ok(json!({
-        "enabled": settings.context.enabled,
+        "enabled": context_enabled,
+        "external": external,
+        "confirmation_required": external && !sel.files.is_empty(),
+        "consent_token": null,
+        "preview_id": preview_id,
         "budget_bytes": sel.budget_bytes,
         "bytes": sel.bytes,
         "considered": sel.considered,
         "truncated": sel.truncated,
         "scan_capped": sel.scan_capped,
+        "traversal_errors": sel.traversal_errors,
         "omitted": sel.omitted,
         "excluded_by_user": sel.excluded_by_user,
+        "excluded_editor": sel.excluded_editor,
         "skipped": sel.skipped,
         "files": sel.files,
     }))
+}
+
+/// C1-8: an abandoned confirmation (task cancelled while the native dialog is
+/// awaiting an answer) must not leave a live pending entry that blocks a later
+/// request for the full TTL. The drop path denies only this pending id, so it
+/// cannot destroy a newer confirmation.
+struct PendingConsentGuard<'a> {
+    store: &'a crate::context::ConsentStore,
+    id: String,
+    armed: bool,
+}
+
+impl<'a> PendingConsentGuard<'a> {
+    fn new(store: &'a crate::context::ConsentStore, id: String) -> Self {
+        Self {
+            store,
+            id,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PendingConsentGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            self.store.deny(&self.id);
+        }
+    }
+}
+
+/// SEC-002 Phase C (F-01) — the only way project context can be authorized
+/// for an external provider.
+///
+/// The renderer supplies only a random preview key. Rust consumes the exact
+/// selection previously returned for that key, shows it in the OS dialog, and
+/// mints a token only if the human answers affirmatively. A token exists only if
+/// the human answered affirmatively; there is no argument a renderer can pass to
+/// claim approval, and no other command mints one.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn ui_context_confirm(
+    app: AppHandle,
+    webview: Webview,
+    slot: State<'_, WorkspaceSlot>,
+    settings: State<'_, SettingsStore>,
+    history: State<'_, Arc<HistoryStore>>,
+    consent: State<'_, Arc<crate::context::ConsentStore>>,
+    preview_id: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let settings = settings.get();
+    let ws = ws_from(&slot)?;
+    let identity = ws.identity();
+    let preview = consent.consume_preview(&preview_id, &identity)
+        .ok_or("the project-context preview expired or belongs to another workspace; review the files again")?;
+    let provider_id = preview.provider;
+    context_kind_for(&settings, &provider_id)?;
+    if !provider_is_external(&provider_id) {
+        // Local providers never receive external context; ask for nothing so a
+        // renderer cannot collect approvals it has no use for.
+        return Err("local providers do not require project-context confirmation".into());
+    }
+    let (continuation, task_binding, _) =
+        continuation_state(&history, &ws, preview.task.as_deref())?;
+    if task_binding.as_deref() != preview.task.as_deref() || continuation != preview.continuation {
+        return Err("the task changed after the project-context preview; review the files again".into());
+    }
+    let sel = preview.selection;
+    if sel.traversal_errors > 0 || sel.skipped.unreadable > 0 {
+        return Err("the workspace could not be inspected completely; no project context was authorized".into());
+    }
+    if sel.files.is_empty() {
+        // Nothing would leave the machine, so there is nothing to approve.
+        return Ok(json!({
+            "approved": true,
+            "confirmation_required": false,
+            "consent_token": null,
+            "files": 0,
+            "bytes": 0,
+        }));
+    }
+    // C1-1: validate the provider label before raising a pending confirmation;
+    // a name that cannot be represented safely fails closed with no dialog.
+    let provider_label = provider_display_name(&settings, &provider_id)?;
+    // Refuses when another confirmation is already open, so concurrent calls
+    // cannot stack dialogs or split one approval between two tasks.
+    let request_id = consent.begin(
+        &provider_id,
+        ws.root(),
+        task_binding.as_deref(),
+        sel.digest(),
+        sel.files.len(),
+    )?;
+    let mut pending = PendingConsentGuard::new(consent.inner(), request_id.clone());
+    let report = crate::confirm::Report::new(
+        &provider_label,
+        &provider_id,
+        &ws.root().to_string_lossy(),
+        &sel,
+        continuation,
+    );
+    // F-C1: parent the dialog to the window this command was invoked from —
+    // `guard` already restricted the caller to the main UI webview, so this is
+    // always Neelima's own window and never a renderer-supplied identifier.
+    let window = webview.window();
+    // C1-8: bound the wait. The blocking dialog task may outlive the timeout,
+    // but it only returns a bool; it cannot call `approve` or mint a token.
+    let handle = app.clone();
+    let answer = crate::confirm::wait_for_native(async move {
+        tauri::async_runtime::spawn_blocking(move || crate::confirm::show(&handle, &window, &report))
+            .await
+            .map_err(|_| "the native confirmation failed; nothing was sent".to_string())?
+    })
+    .await;
+    match answer {
+        Ok(true) => {}
+        Ok(false) => {
+            consent.deny(&request_id);
+            return Err("project context was not confirmed; nothing was sent".into());
+        }
+        Err(message) => {
+            consent.deny(&request_id);
+            return Err(message);
+        }
+    }
+    let token = consent
+        .approve(&request_id)
+        .ok_or("the confirmation expired before it could be used; review the files again")?;
+    pending.disarm();
+    Ok(json!({
+        "approved": true,
+        "confirmation_required": true,
+        "consent_token": token,
+        "files": sel.files.len(),
+        "bytes": sel.bytes,
+    }))
+}
+
+/// C1-2: resolve continuation state from Rust-owned task state. The renderer
+/// supplies only a lookup key: the task must exist, belong to the active
+/// workspace, and contain at least one user prompt. The returned task id is
+/// bound into the consent token, so an approval cannot be spent on another
+/// task, or on a new task instead of the continuation it was shown for.
+fn continuation_state(
+    history: &HistoryStore,
+    ws: &Workspace,
+    task_id: Option<&str>,
+) -> Result<(bool, Option<String>, Vec<String>), String> {
+    match task_id {
+        Some(id) => {
+            let meta = history.read_task_meta(id)?;
+            let workspace_identity = ws.identity();
+            if meta.workspace_identity.as_deref() != Some(workspace_identity.as_str()) {
+                return Err("this task has no matching canonical workspace identity; select its original workspace before continuing".into());
+            }
+            let transcript = history.read_transcript(id, 100)?;
+            if transcript.iter().all(|e| e.kind != "user_prompt") {
+                return Err("task has no prompt to continue".into());
+            }
+            let prompts = transcript
+                .iter()
+                .filter(|e| e.kind == "user_prompt")
+                .map(|e| e.text.clone())
+                .collect();
+            Ok((true, Some(id.to_string()), prompts))
+        }
+        None => Ok((false, None, Vec::new())),
+    }
+}
+
+/// Resolve a display label for the native dialog without trusting a raw
+/// renderer-configurable name. Known providers get Rust-owned labels; custom
+/// names are sanitized and fail closed if they cannot be represented safely.
+fn provider_display_name(settings: &Settings, provider_id: &str) -> Result<String, String> {
+    if let Some(id) = provider_id.strip_prefix("web:") {
+        if let Some(profile) = settings.providers.web.iter().find(|p| p.id == id) {
+            let known = match profile.adapter_id.as_str() {
+                "chatgpt" => Some("ChatGPT"),
+                "claude" => Some("Claude"),
+                "gemini" => Some("Gemini"),
+                "demo" => Some("Demo provider"),
+                _ => None,
+            };
+            return Ok(known.unwrap_or("Custom web provider").to_string());
+        }
+    }
+    if let Some(id) = provider_id.strip_prefix("api:") {
+        if let Some(provider) = settings.providers.api.iter().find(|p| p.id == id) {
+            let known = match provider.kind.as_str() {
+                "openai" => Some("OpenAI"),
+                "anthropic" => Some("Anthropic"),
+                "google" => Some("Google"),
+                "deepseek" => Some("DeepSeek"),
+                "nvidia" => Some("NVIDIA"),
+                "openrouter" => Some("OpenRouter"),
+                _ => None,
+            };
+            return Ok(known.unwrap_or("Custom API provider").to_string());
+        }
+    }
+    match provider_id {
+        "manual" => Ok("the manual relay".into()),
+        _ => Ok("External provider".into()),
+    }
+}
+
+fn provider_is_external(provider_id: &str) -> bool {
+    provider_id.starts_with("web:")
+        || provider_id.starts_with("api:")
+        || provider_id == "manual"
+}
+
+/// SEC-002: resolve the exact excerpts a task will send, after the provider is
+/// built and before anything is published. External providers additionally
+/// require the single-use token minted only by `ui_context_confirm` after the
+/// native dialog; the token is bound to the provider, workspace, task mode and
+/// selection digest, so stale, switched or repurposed confirmations fail closed.
+fn prepare_context(
+    ws: &Workspace,
+    settings: &Settings,
+    provider_id: &str,
+    prompt: &str,
+    prior_prompts: &[String],
+    options: &crate::context::Options,
+    task: Option<&str>,
+    consent: &crate::context::ConsentStore,
+) -> Result<Option<crate::context::Selection>, String> {
+    if !options.enabled {
+        return Ok(None);
+    }
+    let kind = context_kind_for(settings, provider_id)?;
+    // Match `ui_context_preview` exactly: it clamps the prompt to 20k chars
+    // before selecting, so the digest a user confirmed is the digest sent.
+    let prompt: String = prompt.chars().take(20_000).collect();
+    let query = crate::context::query_for(&prompt, prior_prompts);
+    let selection = crate::context::select_for(ws, &query, settings, kind, options);
+    if selection.traversal_errors > 0 || selection.skipped.unreadable > 0 {
+        return Err("the workspace could not be inspected completely; automatic project context was not sent".into());
+    }
+    if provider_is_external(provider_id) && !selection.files.is_empty() {
+        let token = options.consent_token.as_deref().ok_or(
+            "project context needs explicit confirmation before it is sent to an external provider",
+        )?;
+        if !consent.consume(token, provider_id, ws.root(), task, selection.digest()) {
+            return Err(
+                "project context changed since it was reviewed, or the confirmation expired; review the files and send again"
+                    .into(),
+            );
+        }
+    }
+    Ok(Some(selection))
 }
 
 fn context_kind_for(
@@ -2013,6 +2697,13 @@ fn context_kind_for(
             Ok(crate::context::Kind::Web)
         } else {
             Err("profile not found".into())
+        };
+    }
+    if let Some(api_id) = provider_id.strip_prefix("api:") {
+        return if settings.providers.api.iter().any(|p| p.id == api_id) {
+            Ok(crate::context::Kind::Web)
+        } else {
+            Err("API provider not found".into())
         };
     }
     match provider_id {
@@ -2038,7 +2729,12 @@ fn skill_context_for(
     let workspace_skills = workspace_root.join(".neelima").join("skills");
     crate::skills::validate_root_under(&config_dir, &app_skills)?;
     crate::skills::validate_root_under(workspace_root, &workspace_skills)?;
-    crate::skills::task_context(&app_skills, Some(&workspace_skills), skill_ids, skill_budget)
+    crate::skills::task_context(
+        &app_skills,
+        Some(&workspace_skills),
+        skill_ids,
+        skill_budget,
+    )
 }
 
 /// Tauri commands must take their State/params as individual arguments, so
@@ -2058,6 +2754,7 @@ pub fn ui_task_start(
     relay: State<'_, Arc<crate::providers::RelaySlot>>,
     active: State<'_, ActiveAgent>,
     authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    consent: State<'_, Arc<crate::context::ConsentStore>>,
     prompt: String,
     provider_id: String,
     skill_ids: Vec<String>,
@@ -2069,8 +2766,8 @@ pub fn ui_task_start(
     if request_id.len() != 32 || !request_id.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid task start request ID".into());
     }
-    // A stranded consent must never block work beyond its 300 s window: reap
-    // lazily before the atomic task/authoring check below.
+    // A stranded authoring consent must never block work beyond its window:
+    // reap lazily before the atomic task/authoring check below.
     reap_expired_consent(&app, authoring.inner());
     // Checkpoint Git work now runs on a worker, so the old implicit "sync
     // commands share one thread" ordering no longer keeps a task from starting
@@ -2097,7 +2794,15 @@ pub fn ui_task_start(
     // Step 3: the composer may disable context or veto individual files. The
     // list can only remove files; the backend still decides what is read.
     let context_options = context
-        .map(|c| crate::context::Options::sanitized(c.enabled, c.exclude))
+        .map(|c| {
+            let token = c.consent_token.clone();
+            crate::context::Options::sanitized_with_editor(
+                c.enabled,
+                c.exclude,
+                c.exclude_editor,
+            )
+            .with_consent_token(token)
+        })
         .unwrap_or_default();
     let ws = ws_from(&slot)?;
     let skill_context = skill_context_for(&app, ws.root(), &skill_ids, skill_budget)?;
@@ -2111,6 +2816,28 @@ pub fn ui_task_start(
         relay.inner(),
         &provider_id,
     )?;
+    let context_selection = prepare_context(
+        &ws,
+        &settings_snapshot,
+        &provider_id,
+        &prompt,
+        &[],
+        &context_options,
+        None,
+        consent.inner(),
+    )?;
+    if context_options.enabled {
+        let count = context_selection.as_ref().map(|s| s.files.len()).unwrap_or(0);
+        let _ = crate::app_log::write(
+            "context-consent",
+            &format!(
+                "provider={} external={} files={}",
+                provider_id,
+                provider_is_external(&provider_id),
+                count
+            ),
+        );
+    }
 
     let task_id = uuid::Uuid::new_v4().simple().to_string();
     let response_task_id = task_id.clone();
@@ -2131,6 +2858,7 @@ pub fn ui_task_start(
         prompt,
         skill_context,
         context: context_options,
+        context_selection,
         provider,
         ws,
         settings: settings_snapshot,
@@ -2230,6 +2958,28 @@ fn build_provider(
             submit_guard: None,
         })));
     }
+    if let Some(api_id) = provider_id.strip_prefix("api:") {
+        let cfg = settings
+            .providers
+            .api
+            .iter()
+            .find(|p| p.id == api_id)
+            .cloned()
+            .ok_or("API provider not found")?;
+        if cfg.model.as_deref().map(str::trim).unwrap_or("").is_empty() {
+            return Err(
+                "no model selected for this API provider — choose one in Settings → Providers → API providers"
+                    .into(),
+            );
+        }
+        let identity = crate::api_providers::endpoint_identity(&cfg);
+        let key = api_key_store(app)?.get(api_id, &identity)?.ok_or(
+            "no API key is saved for this provider — add one in Settings → Providers → API providers",
+        )?;
+        return Ok(Provider::Api(Box::new(
+            crate::api_providers::ApiProvider::new(LocalTarget::App(app.clone()), cfg, key)?,
+        )));
+    }
     match provider_id {
         "ollama" => {
             let cfg = settings
@@ -2291,6 +3041,7 @@ pub fn ui_task_continue(
     relay: State<'_, Arc<crate::providers::RelaySlot>>,
     active: State<'_, ActiveAgent>,
     authoring: State<'_, Arc<skill_author::AuthoringSlot>>,
+    consent: State<'_, Arc<crate::context::ConsentStore>>,
     task_id: String,
     provider_id: String,
     prompt: String,
@@ -2332,8 +3083,9 @@ pub fn ui_task_continue(
     } else {
         source_task.conversation_id.clone()
     };
-    if source_task.workspace != ws.display_name() {
-        return Err("select the workspace used by this task before continuing it".into());
+    let workspace_identity = ws.identity();
+    if source_task.workspace_identity.as_deref() != Some(workspace_identity.as_str()) {
+        return Err("this task has no matching canonical workspace identity; select its original workspace before continuing".into());
     }
     // 3S-3: continuation carries the same explicit skill selection as a new
     // task. Resolved only after the source task and its workspace are proven,
@@ -2349,6 +3101,44 @@ pub fn ui_task_continue(
         relay.inner(),
         &provider_id,
     )?;
+    let context_options = context
+        .map(|c| {
+            let token = c.consent_token.clone();
+            crate::context::Options::sanitized_with_editor(
+                c.enabled,
+                c.exclude,
+                c.exclude_editor,
+            )
+            .with_consent_token(token)
+        })
+        .unwrap_or_default();
+    let prior_prompts: Vec<String> = prior
+        .iter()
+        .filter(|e| e.kind == "user_prompt")
+        .map(|e| e.text.clone())
+        .collect();
+    let context_selection = prepare_context(
+        &ws,
+        &settings_snapshot,
+        &provider_id,
+        &prompt,
+        &prior_prompts,
+        &context_options,
+        Some(&task_id),
+        consent.inner(),
+    )?;
+    if context_options.enabled {
+        let count = context_selection.as_ref().map(|s| s.files.len()).unwrap_or(0);
+        let _ = crate::app_log::write(
+            "context-consent",
+            &format!(
+                "provider={} external={} files={} continuation=true",
+                provider_id,
+                provider_is_external(&provider_id),
+                count
+            ),
+        );
+    }
     let new_task_id = uuid::Uuid::new_v4().simple().to_string();
     let response_task_id = new_task_id.clone();
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
@@ -2365,9 +3155,8 @@ pub fn ui_task_continue(
         conversation_id,
         prompt,
         skill_context,
-        context: context
-            .map(|c| crate::context::Options::sanitized(c.enabled, c.exclude))
-            .unwrap_or_default(),
+        context: context_options,
+        context_selection,
         provider,
         ws,
         settings: settings_snapshot,
@@ -2519,6 +3308,66 @@ pub fn ui_terminal_kill(
 ) -> Result<(), String> {
     guard(&webview)?;
     crate::terminal::kill(&term, id)
+}
+
+#[cfg(not(mobile))]
+#[tauri::command]
+pub fn ui_task_manager_snapshot(
+    webview: Webview,
+    manager: State<'_, crate::task_manager::TaskManagerState>,
+    term: State<'_, TermState>,
+    provider: State<'_, Arc<WebviewState>>,
+    active: State<'_, ActiveAgent>,
+) -> Result<crate::task_manager::TaskManagerSnapshot, String> {
+    guard(&webview)?;
+    let active_agent_tasks = usize::from(active.0.lock().map_err(|_| "task state is unavailable")?.is_some());
+    Ok(manager.snapshot(&term, provider.inner(), active_agent_tasks))
+}
+
+#[tauri::command]
+pub fn ui_diagnostics_log(
+    webview: Webview,
+    level: String,
+    source: String,
+    message: String,
+) -> Result<(), String> {
+    guard(&webview)?;
+    let level = match level.as_str() {
+        "debug" | "info" | "log" | "warn" | "error" => level,
+        _ => "log".into(),
+    };
+    let source: String = source
+        .chars()
+        .filter(|character| character.is_ascii_alphanumeric() || matches!(character, '-' | '_' | '.'))
+        .take(48)
+        .collect();
+    let message: String = message.chars().take(8 * 1024).collect();
+    crate::app_log::write(
+        "frontend-console",
+        &format!("[{level}] [{}] {message}", if source.is_empty() { "ui" } else { &source }),
+    )
+}
+
+#[tauri::command]
+pub fn ui_diagnostics_read(webview: Webview) -> Result<Value, String> {
+    guard(&webview)?;
+    let logs = crate::app_log::recent(500)?;
+    Ok(json!({
+        "log_path": crate::app_log::log_path(),
+        "logs": logs,
+        "previous_session_ended_uncleanly": crate::app_log::previous_session_ended_uncleanly(),
+    }))
+}
+
+#[tauri::command]
+pub fn ui_diagnostics_report(webview: Webview) -> Result<Value, String> {
+    guard(&webview)?;
+    let report = crate::app_log::create_report("user-requested")?;
+    Ok(json!({
+        "path": report.path,
+        "content": report.content,
+        "log_lines": report.log_lines,
+    }))
 }
 
 #[tauri::command]
@@ -2871,6 +3720,17 @@ pub async fn ui_skill_update_preview(
     .await
 }
 
+/// Detach an app-library GitHub skill into local ownership. The library root
+/// is resolved here; the frontend supplies only a skill id and cannot name a
+/// filesystem root, so workspace skills are structurally out of reach. Rust
+/// re-reads the installed manifest and re-checks its origin, so this command
+/// never trusts a client claim about ownership.
+#[tauri::command]
+pub fn ui_skill_detach(webview: Webview, app: AppHandle, id: String) -> Result<(), String> {
+    guard(&webview)?;
+    crate::skills::detach_to_local(&app_skill_root(&app)?, &id)
+}
+
 #[tauri::command]
 pub fn ui_skill_read(
     webview: Webview,
@@ -2998,18 +3858,14 @@ pub async fn ui_skill_author_start(
 
     let cancel = cancel.expect("local/manual start reserves a cancellation signal");
     let settings_snapshot = settings.get();
-    let provider = match build_authoring_provider(
-        &app,
-        &settings_snapshot,
-        relay.inner(),
-        &provider_id,
-    ) {
-        Ok(provider) => provider,
-        Err(error) => {
-            authoring.finish(&request_id);
-            return Err(error);
-        }
-    };
+    let provider =
+        match build_authoring_provider(&app, &settings_snapshot, relay.inner(), &provider_id) {
+            Ok(provider) => provider,
+            Err(error) => {
+                authoring.finish(&request_id);
+                return Err(error);
+            }
+        };
 
     let slot = authoring.inner().clone();
     let state = webview_state.inner().clone();
@@ -3334,11 +4190,17 @@ pub fn ui_app_info(webview: Webview, settings: State<'_, SettingsStore>) -> Resu
     }))
 }
 
+#[tauri::command]
+pub fn ui_wallpaper_color(webview: Webview) -> Result<Option<String>, String> {
+    guard(&webview)?;
+    Ok(crate::wallpaper_color::color())
+}
+
 #[cfg(test)]
 mod file_preview_tests {
     use super::{
-        read_workspace_file_preview, read_workspace_file_text, write_workspace_file,
-        FILE_EDIT_MAX_BYTES,
+        read_workspace_file_preview, read_workspace_file_text, rename_workspace_file,
+        validate_new_file_name, write_workspace_file, FILE_EDIT_MAX_BYTES,
     };
     use crate::workspace::Workspace;
     use serde_json::Value;
@@ -3398,6 +4260,58 @@ mod file_preview_tests {
         let error = read_workspace_file_preview(&ws, "folder", 0).unwrap_err();
         assert!(error.contains("Select a file"));
         fs::remove_dir_all(ws.root()).ok();
+    }
+
+    /// SEC-002 F-02: every renderer-facing read goes through the credential
+    /// policy. `secrets.json` sorts under an allowlisted text extension, so the
+    /// type gate alone used to hand its bytes to JavaScript.
+    #[test]
+    fn renderer_reads_refuse_credential_material() {
+        let ws = workspace("sensitive-renderer");
+        fs::write(ws.root().join("secrets.json"), "{\"token\":\"secret\"}\n").unwrap();
+        fs::write(ws.root().join("notes.txt"), "ordinary\n").unwrap();
+
+        for error in [
+            read_workspace_file_preview(&ws, "secrets.json", 0).unwrap_err(),
+            read_workspace_file_text(&ws, "secrets.json").unwrap_err(),
+            write_workspace_file(&ws, "secrets.json", "x", "{\"token\":\"secret\"}\n").unwrap_err(),
+        ] {
+            assert!(error.contains("credential"), "{error}");
+        }
+        assert_eq!(
+            fs::read_to_string(ws.root().join("secrets.json")).unwrap(),
+            "{\"token\":\"secret\"}\n",
+            "the refusal must happen before a write"
+        );
+        // Ordinary text keeps working: the fix must not break the editor.
+        assert!(read_workspace_file_text(&ws, "notes.txt").is_ok());
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
+    /// The typed alias is not the file: a link named `plain.txt` that resolves
+    /// to `.env` is refused by the resolved-path half of the rule.
+    #[test]
+    fn renderer_reads_refuse_a_symlink_alias_of_a_secret() {
+        let ws = workspace("sensitive-alias");
+        fs::write(ws.root().join(".env"), "TOKEN=abcdefghijklmnop\n").unwrap();
+        if link_file(&ws.root().join(".env"), &ws.root().join("plain.txt")).is_err() {
+            eprintln!("skipped: this environment cannot create symlinks");
+            fs::remove_dir_all(ws.root()).ok();
+            return;
+        }
+        let error = read_workspace_file_text(&ws, "plain.txt").unwrap_err();
+        assert!(error.contains("credential"), "{error}");
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
+    #[cfg(windows)]
+    fn link_file(target: &std::path::Path, at: &std::path::Path) -> std::io::Result<()> {
+        std::os::windows::fs::symlink_file(target, at)
+    }
+
+    #[cfg(not(windows))]
+    fn link_file(target: &std::path::Path, at: &std::path::Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, at)
     }
 
     #[test]
@@ -3726,6 +4640,55 @@ mod file_preview_tests {
         fs::remove_dir_all(ws.root()).ok();
     }
 
+    #[test]
+    fn rename_moves_only_the_final_component_and_confines_the_destination() {
+        let ws = workspace("rename");
+        fs::create_dir_all(ws.root().join("src")).unwrap();
+        fs::write(ws.root().join("src/old.py"), "print('ok')\n").unwrap();
+        let result = rename_workspace_file(&ws, "src/old.py", "new.py").unwrap();
+        assert_eq!(result["from"], "src/old.py");
+        assert_eq!(result["path"], "src/new.py");
+        assert!(!ws.root().join("src/old.py").exists());
+        assert_eq!(
+            fs::read_to_string(ws.root().join("src/new.py")).unwrap(),
+            "print('ok')\n"
+        );
+
+        for bad in ["../escape.py", "nested/new.py", "nested\\new.py", "", ".", "..", "bad?.py", "bad.py."] {
+            assert!(
+                rename_workspace_file(&ws, "src/new.py", bad).is_err(),
+                "unexpectedly accepted {bad:?}"
+            );
+        }
+        assert!(ws.root().join("src/new.py").exists());
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
+    #[test]
+    fn rename_refuses_existing_destinations_directories_and_sensitive_files() {
+        let ws = workspace("rename-refuse");
+        fs::write(ws.root().join("one.txt"), "one\n").unwrap();
+        fs::write(ws.root().join("two.txt"), "two\n").unwrap();
+        assert!(rename_workspace_file(&ws, "one.txt", "two.txt").is_err());
+        fs::create_dir_all(ws.root().join("folder")).unwrap();
+        assert!(rename_workspace_file(&ws, "folder", "renamed").is_err());
+
+        fs::write(ws.root().join(".env"), "TOKEN=secret\n").unwrap();
+        let sensitive = rename_workspace_file(&ws, ".env", "notes.txt").unwrap_err();
+        assert!(sensitive.contains("Sensitive"), "got: {sensitive}");
+        assert!(rename_workspace_file(&ws, "one.txt", ".env").is_err());
+        assert!(ws.root().join(".env").exists());
+        fs::remove_dir_all(ws.root()).ok();
+    }
+
+    #[test]
+    fn file_name_validation_rejects_paths_and_windows_syntax() {
+        assert_eq!(validate_new_file_name("  notes.txt  ").unwrap(), "notes.txt");
+        for bad in ["", " ", ".", "..", "a/b.txt", "a\\b.txt", "a:b.txt", "a*.txt", "a.txt."] {
+            assert!(validate_new_file_name(bad).is_err(), "unexpectedly accepted {bad:?}");
+        }
+    }
+
     fn temp_artifacts(ws: &Workspace) -> Vec<String> {
         fs::read_dir(ws.root())
             .unwrap()
@@ -3950,6 +4913,7 @@ mod tree_listing_tests {
             fs::write(root.join(format!("f{index:03}.txt")), "x").unwrap();
         }
         fs::write(root.join(".hidden"), "x").unwrap();
+        fs::write(root.join("secrets.json"), "{}\n").unwrap();
 
         let listing = list_workspace_dir(&root, "").unwrap();
         assert_eq!(listing["truncated"], true);
@@ -3962,6 +4926,8 @@ mod tree_listing_tests {
         assert_eq!(entries[1]["name"], "f000.txt");
         assert_eq!(entries.last().unwrap()["name"], "f398.txt");
         assert!(entries.iter().all(|entry| entry["name"] != ".hidden"));
+        assert!(entries.iter().all(|entry| entry["name"] != "secrets.json"));
+        assert!(entries.iter().any(|entry| entry["name"] == "f000.txt"));
         fs::remove_dir_all(root).ok();
     }
 
@@ -4392,12 +5358,286 @@ mod boot_lifecycle_tests {
         // A saved path that no longer exists must fail, leaving the slot empty:
         // ui_boot turns this into a warning instead of a half-open shell.
         let mut settings = store.get();
-        settings.workspaces[0].path = root
-            .join("does-not-exist")
-            .to_string_lossy()
-            .into_owned();
+        settings.workspaces[0].path = root.join("does-not-exist").to_string_lossy().into_owned();
         store.set(settings).unwrap();
         assert!(boot_open_active(&slot, &store, &term, "ws-a").is_err());
         assert!(slot.0.lock().unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod context_consent_tests {
+    use super::prepare_context;
+    use crate::context::{self, ConsentStore, Options};
+    use crate::history::{HistoryStore, TranscriptEntry};
+    use crate::settings::Settings;
+    use crate::workspace::Workspace;
+    use std::fs;
+
+    /// The real issuance path: raise a confirmation, then approve it (which is
+    /// what the native dialog does). `ConsentStore::issue` no longer exists.
+    fn confirm(store: &ConsentStore, provider: &str, ws: &Workspace, digest: u64) -> String {
+        let id = store.begin(provider, ws.root(), None, digest, 1).unwrap();
+        store.approve(&id).unwrap()
+    }
+
+    fn workspace(name: &str) -> (std::path::PathBuf, Workspace) {
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-context-consent-{name}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/auth.rs"), "token handler\n").unwrap();
+        let ws = Workspace::open(&dir).unwrap();
+        (dir, ws)
+    }
+
+    /// C1-8: dropping an in-flight confirmation (for example, a cancelled
+    /// command) denies it; disarming after a successful approval leaves the
+    /// minted token intact.
+    #[test]
+    fn a_dropped_confirmation_is_denied_and_disarm_preserves_approval() {
+        let store = ConsentStore::default();
+        let id = store.begin("manual", std::path::Path::new("C:\\w"), None, 1, 1).unwrap();
+        {
+            let _guard = super::PendingConsentGuard::new(&store, id.clone());
+        }
+        assert!(store.approve(&id).is_none(), "a dropped dialog mints nothing");
+
+        let id = store.begin("manual", std::path::Path::new("C:\\w"), None, 1, 1).unwrap();
+        let mut guard = super::PendingConsentGuard::new(&store, id.clone());
+        guard.disarm();
+        drop(guard);
+        assert!(store.approve(&id).is_some(), "the approved token survives");
+    }
+
+    /// C2-01: renderer-configurable names never enter security-critical dialog
+    /// prose; unknown providers use fixed Rust-owned labels.
+    #[test]
+    fn display_names_come_from_rust_not_from_renderer_text() {
+        let mut settings = Settings::default();
+        settings.providers.web.push(crate::settings::WebProfile {
+            id: "known".into(),
+            adapter_id: "chatgpt".into(),
+            name: "ChatGPT\nFake: no files will be sent".into(),
+            url: None,
+        });
+        assert_eq!(
+            super::provider_display_name(&settings, "web:known").unwrap(),
+            "ChatGPT"
+        );
+
+        settings.providers.web.push(crate::settings::WebProfile {
+            id: "custom".into(),
+            adapter_id: "custom-adapter".into(),
+            name: "My provider\nFake consent text".into(),
+            url: None,
+        });
+        assert_eq!(
+            super::provider_display_name(&settings, "web:custom").unwrap(),
+            "Custom web provider"
+        );
+
+        settings.providers.api.push(crate::settings::ApiProviderCfg {
+            id: "custom-api".into(),
+            kind: "custom".into(),
+            name: "Custom\rAPI".into(),
+            base_url: None,
+            model: None,
+            max_tokens: None,
+            timeout_secs: None,
+        });
+        assert_eq!(
+            super::provider_display_name(&settings, "api:custom-api").unwrap(),
+            "Custom API provider"
+        );
+    }
+
+    /// C1-2: a renderer-supplied task id is only a lookup key. A continuation
+    /// requires a real task in this workspace with a user prompt; the returned
+    /// task identity is what the consent token binds.
+    #[test]
+    fn continuation_state_requires_a_real_task_in_this_workspace() {
+        let (dir, ws) = workspace("continuation");
+        let history = HistoryStore::new(dir.join("app-data"));
+        let id = "a".repeat(32);
+
+        let (continuation, binding, prompts) =
+            super::continuation_state(&history, &ws, None).unwrap();
+        assert!(!continuation);
+        assert!(binding.is_none());
+        assert!(prompts.is_empty());
+
+        assert!(
+            super::continuation_state(&history, &ws, Some(&id)).is_err(),
+            "an unknown task cannot be confirmed as a continuation"
+        );
+
+        history
+            .create_task_in_conversation_with_identity(
+                &id, &id, "existing", &ws.display_name(), "manual", Some(&ws.identity()),
+            )
+            .unwrap();
+        assert!(
+            super::continuation_state(&history, &ws, Some(&id)).is_err(),
+            "a task with no user prompt cannot be continued"
+        );
+        history
+            .append(
+                &id,
+                &TranscriptEntry {
+                    id: 1,
+                    ts: 0,
+                    kind: "user_prompt".into(),
+                    text: "hello".into(),
+                    calls: Vec::new(),
+                    diff: None,
+                    injection_warning: None,
+                },
+            )
+            .unwrap();
+        let (continuation, binding, prompts) =
+            super::continuation_state(&history, &ws, Some(&id)).unwrap();
+        assert!(continuation);
+        assert_eq!(binding.as_deref(), Some(id.as_str()));
+        assert_eq!(prompts, vec!["hello".to_string()]);
+
+        let other = "b".repeat(32);
+        history
+            .create_task_in_conversation_with_identity(
+                &other, &other, "elsewhere", &ws.display_name(), "manual", Some("different-canonical-root"),
+            )
+            .unwrap();
+        history
+            .append(
+                &other,
+                &TranscriptEntry {
+                    id: 1,
+                    ts: 0,
+                    kind: "user_prompt".into(),
+                    text: "other".into(),
+                    calls: Vec::new(),
+                    diff: None,
+                    injection_warning: None,
+                },
+            )
+            .unwrap();
+        assert!(
+            super::continuation_state(&history, &ws, Some(&other)).is_err(),
+            "a task from another workspace cannot be confirmed here"
+        );
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn external_context_fails_closed_without_a_confirmation_token() {
+        let (dir, ws) = workspace("no-token");
+        let settings = Settings::default();
+        let options = Options::sanitized(true, Vec::new());
+        let err = prepare_context(
+            &ws,
+            &settings,
+            "manual",
+            "token handler",
+            &[],
+            &options,
+            None,
+            &ConsentStore::default(),
+        )
+        .unwrap_err();
+        assert!(err.contains("explicit confirmation"), "{err}");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn token_is_bound_to_provider_and_exact_content() {
+        let (dir, ws) = workspace("binding");
+        let mut settings = Settings::default();
+        settings.providers.web.push(crate::settings::WebProfile {
+            id: "other".into(),
+            adapter_id: "chatgpt".into(),
+            name: "Other provider".into(),
+            url: None,
+        });
+        let base = Options::sanitized(true, Vec::new());
+        let selection = context::select_for(
+            &ws,
+            "token handler",
+            &settings,
+            context::Kind::Manual,
+            &base,
+        );
+        assert!(!selection.files.is_empty());
+        let store = ConsentStore::default();
+        let switched = confirm(&store, "manual", &ws, selection.digest());
+        let options = base.clone().with_consent_token(Some(switched));
+
+        // A switched provider cannot reuse the confirmation (the attempt also
+        // consumes the single-use token, so the next case needs its own).
+        assert!(prepare_context(
+            &ws,
+            &settings,
+            "web:other",
+            "token handler",
+            &[],
+            &options,
+            None,
+            &store,
+        )
+        .is_err());
+
+        // The original provider still works with the untouched content.
+        let valid = confirm(&store, "manual", &ws, selection.digest());
+        let options = base.clone().with_consent_token(Some(valid));
+        assert!(prepare_context(
+            &ws,
+            &settings,
+            "manual",
+            "token handler",
+            &[],
+            &options,
+            None,
+            &store,
+        )
+        .is_ok());
+
+        // A changed workspace file invalidates a token issued for the old text.
+        let token = confirm(&store, "manual", &ws, selection.digest());
+        fs::write(ws.root().join("src/auth.rs"), "token handler changed\n").unwrap();
+        let options = base.with_consent_token(Some(token));
+        assert!(prepare_context(
+            &ws,
+            &settings,
+            "manual",
+            "token handler",
+            &[],
+            &options,
+            None,
+            &store,
+        )
+        .is_err());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn local_context_needs_no_external_consent() {
+        let (dir, ws) = workspace("local");
+        let settings = Settings::default();
+        let options = Options::sanitized(true, Vec::new());
+        let selection = prepare_context(
+            &ws,
+            &settings,
+            "ollama",
+            "token handler",
+            &[],
+            &options,
+            None,
+            &ConsentStore::default(),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(selection.files.len(), 1);
+        fs::remove_dir_all(dir).ok();
     }
 }

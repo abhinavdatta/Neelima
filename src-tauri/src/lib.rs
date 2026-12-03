@@ -1,9 +1,10 @@
 //! Neelima — local-first agentic coding app.
 //!
-//! Network policy (enforced by construction): the only destinations this Rust
-//! binary ever contacts are localhost model servers (Ollama/LM Studio) and the
-//! pages the user loads inside the provider webview. No telemetry, no accounts,
-//! no update pings.
+//! Network policy (enforced by construction): this Rust binary contacts only
+//! localhost model servers (Ollama/LM Studio), the official HTTPS API of an
+//! API provider the user explicitly configured with a key, GitHub for
+//! marketplace skills, and the pages the user loads inside the provider
+//! webview. No telemetry, no Neelima accounts, no update pings.
 
 use std::sync::Arc;
 
@@ -13,14 +14,17 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 pub mod action;
 pub mod adapters;
 pub mod agent;
+pub mod api_providers;
 pub mod app_log;
 pub mod bridge;
 pub mod browser_bridge;
 pub mod checkpoints;
+pub mod confirm;
 pub mod context;
 pub mod exec;
 pub mod history;
 pub mod native_host;
+pub mod outbound;
 pub mod preview;
 pub mod procspawn;
 pub mod protocol;
@@ -33,10 +37,15 @@ pub mod skill_author;
 pub mod skills;
 pub mod startup;
 pub mod terminal;
+// Tauri's `mobile` cfg is set only for Android/iOS app targets; keep desktop
+// process monitoring out of those binaries and their command handler.
+#[cfg(not(mobile))]
+pub mod task_manager;
 pub mod tools;
 pub mod ui;
 pub mod webprov;
 pub mod workspace;
+pub mod wallpaper_color;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// The folder-picker dialog plugin. TEST BUILDS ONLY get a no-op stand-in:
@@ -58,7 +67,8 @@ fn dialog_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 }
 
 pub fn run() {
-    tauri::Builder::default()
+    app_log::install_panic_hook();
+    let app = tauri::Builder::default()
         // F2: a second instance must not fight over the global hotkey — make
         // single-instance the FIRST plugin so it wins the race.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -104,6 +114,7 @@ pub fn run() {
             ui::ui_tree,
             ui::ui_file_preview,
             ui::ui_file_text,
+            ui::ui_file_rename,
             ui::ui_file_save,
             ui::ui_boot,
             ui::ui_startup_status,
@@ -121,8 +132,16 @@ pub fn run() {
             ui::ui_providers_close,
             ui::ui_provider_clear_session,
             ui::ui_providers_list,
+            ui::ui_api_providers_list,
+            ui::ui_api_provider_save,
+            ui::ui_api_provider_validate,
+            ui::ui_api_provider_test,
+            ui::ui_api_provider_models,
+            ui::ui_api_provider_set_default,
+            ui::ui_api_provider_remove,
             ui::ui_models_local,
             ui::ui_context_preview,
+            ui::ui_context_confirm,
             ui::ui_task_start,
             ui::ui_task_stop,
             ui::ui_task_continue,
@@ -135,6 +154,11 @@ pub fn run() {
             ui::ui_terminal_write,
             ui::ui_terminal_resize,
             ui::ui_terminal_kill,
+            #[cfg(not(mobile))]
+            ui::ui_task_manager_snapshot,
+            ui::ui_diagnostics_log,
+            ui::ui_diagnostics_read,
+            ui::ui_diagnostics_report,
             ui::ui_checkpoint_list,
             ui::ui_checkpoint_create,
             ui::ui_checkpoint_restore_preview,
@@ -146,6 +170,7 @@ pub fn run() {
             ui::ui_task_rename,
             ui::ui_task_delete,
             ui::ui_app_info,
+            ui::ui_wallpaper_color,
             ui::ui_skills_list,
             ui::ui_skill_preview,
             ui::ui_skill_install,
@@ -153,6 +178,7 @@ pub fn run() {
             ui::ui_skill_uninstall,
             ui::ui_skill_reveal,
             ui::ui_skill_update_preview,
+            ui::ui_skill_detach,
             ui::ui_skill_read,
             ui::ui_skill_local_create,
             ui::ui_skill_local_save,
@@ -166,7 +192,6 @@ pub fn run() {
             ui::ui_open_github,
             ui::ui_provider_diagnose,
             ui::ui_request_log,
-            ui::ui_provider_mark_signed_in,
             ui::ui_capture_reply,
             ui::ui_provider_probe,
             bridge::lb_bridge,
@@ -245,6 +270,10 @@ pub fn run() {
             // Read once, before the webview exists: the theme is pre-seeded into
             // the document so the first paint is already in the saved theme.
             let boot_theme = settings.get().theme;
+            // SEC-001: read once, before the listener decision below. The
+            // bridge is opt-in, so a fresh install never creates a pipe/socket
+            // for an arbitrary local process to connect to.
+            let browser_bridge_enabled = settings.get().browser_bridge_enabled;
             if let Some(state) = handle.try_state::<startup::StartupLifecycle>() {
                 let theme = serde_json::to_value(boot_theme)
                     .ok()
@@ -267,7 +296,25 @@ pub fn run() {
             // agent loop and the browser bridge. Bounded, metadata-only,
             // in-memory; never an authorization input.
             app.manage(Arc::new(action::ActionLedger::default()));
-            app.manage(Arc::new(history::HistoryStore::new(data_dir.clone())));
+            // SEC-002: single-use, provider/workspace/digest-bound consent for
+            // automatic project context leaving the machine.
+            app.manage(Arc::new(context::ConsentStore::default()));
+            let history_store = Arc::new(history::HistoryStore::new(data_dir.clone()));
+            match history_store.recover_running_tasks() {
+                Ok((recovered, warnings)) if recovered > 0 || !warnings.is_empty() => {
+                    if recovered > 0 {
+                    let _ = app_log::write("history", &format!("marked {recovered} task(s) interrupted by a previous process exit; uncertain work was not resumed"));
+                    }
+                    for warning in warnings {
+                        let _ = app_log::write("history", &warning);
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    let _ = app_log::write("history", &format!("could not fully inspect task recovery metadata: {error}"));
+                }
+            }
+            app.manage(history_store);
             app.manage(Arc::new(providers::RelaySlot::default()));
             app.manage(agent::ActiveAgent::default());
             // Serializes checkpoint Git work (now on a blocking worker) and
@@ -275,10 +322,20 @@ pub fn run() {
             // task start. See checkpoints::CheckpointGate.
             app.manage(Arc::new(checkpoints::CheckpointGate::default()));
             app.manage(terminal::TermState::default());
+            #[cfg(not(mobile))]
+            app.manage(task_manager::TaskManagerState::default());
             app.manage(Arc::new(skill_author::AuthoringSlot::default()));
 
             // ---- native host IPC server (for browser extension native messaging) ----
-            native_host::start_native_host_server(handle.clone());
+            // SEC-001: opt-in only. With the setting off (the default) no
+            // listener is created at all. The handler re-checks the setting per
+            // request, so switching it off also refuses traffic on a listener
+            // that was started earlier in this process.
+            if browser_bridge_enabled {
+                native_host::start_native_host_server(handle.clone());
+            } else {
+                let _ = app_log::write("native_host", "browser bridge disabled; listener not started");
+            }
 
             // ---- adapters (bundled defaults copied on first run) ----
             let adapter_dir = adapters::adapters_dir(&config_dir);
@@ -380,8 +437,13 @@ pub fn run() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .expect("error while running Neelima");
+    app.run(|_, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            app_log::mark_clean_exit();
+        }
+    });
 }
 
 fn report_startup(

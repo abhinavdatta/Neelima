@@ -47,6 +47,9 @@ export function viewLabel(view: string): string {
     automations: "Automations",
     marketplace: "Plugin marketplace",
     search: "Search your task history",
+    tasks: "Tasks · execution history",
+    "task-manager": "Task Manager",
+    "console-logs": "Console Logs",
     task: "Past task · read only",
     files: "Project files",
   } as Record<string, string>)[view] ?? "Neelima";

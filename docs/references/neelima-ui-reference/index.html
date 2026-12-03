@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Neelima — UI Design Reference</title>
+<link rel="stylesheet" href="css/fonts.css"><link rel="stylesheet" href="css/styles.css"><link rel="stylesheet" href="css/verde.css"><link rel="stylesheet" href="css/reference.css"></head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="rail-column">
+      <nav class="rail-nav" aria-label="Main navigation">
+        <button class="rail-button rail-logo" title="Neelima home"><span class="rail-logo-mark">N</span><span class="rail-label">Home</span></button>
+        <button class="rail-button rail-new" title="Project"><span class="rail-glyph">▰</span><span class="rail-label">Project</span></button>
+        <button class="rail-button"><span class="rail-glyph">◉</span><span class="rail-label">Browser</span></button>
+        <button class="rail-button"><span class="rail-glyph">⌕</span><span class="rail-label">Search</span></button>
+        <button class="rail-button" id="toolsToggle"><span class="rail-glyph">▦</span><span class="rail-label">Tools</span></button>
+        <button class="rail-button" id="historyToggle"><span class="rail-glyph">◷</span><span class="rail-label">Tasks</span></button>
+      </nav>
+      <div class="rail-bottom">
+        <button class="rail-button rail-settings" id="openSettings" title="Settings"><span class="rail-glyph">⚙</span><span class="rail-label">Settings</span></button>
+      </div>
+    </div>
+    <div class="rail-popover" id="railPanel" hidden>
+      <div class="rail-popover-head"><strong id="railPanelTitle">Projects</strong><button class="rail-close icon-button" id="closeRail">×</button></div>
+      <div class="rail-popover-section">Projects</div>
+      <div class="project-item active"><button class="pi-open"><span class="ic">▰</span><span>Neelima</span></button><button class="pi-menu">···</button></div>
+      <div class="project-item"><button class="pi-open"><span class="ic">▰</span><span>Study AI</span></button><button class="pi-menu">···</button></div>
+      <button class="rail-add">＋ Add project folder</button>
+      <div class="rail-popover-section">Recent tasks</div>
+      <button class="rail-action rail-view-all">View all tasks ↗</button>
+      <div class="side-empty">No tasks yet</div>
+      <div class="side-section cp-head"><span>Checkpoints</span><button class="ghost icon-button">⌄</button></div>
+    </div>
+  </aside>
+  <div class="window-shell">
+    <main class="main-panel is-home">
+      <header class="titlebar">
+        <div class="titlebar-drag-region"></div>
+        <div class="topbar-left"><span class="titlebar-brand"><span class="titlebar-mark">N</span><span class="titlebar-wordmark">Neelima</span></span></div>
+        <div class="topbar-context">Neelima</div>
+        <div class="topbar-right"><button class="mode-switch-control">Change mode</button><button class="window-button terminal-control" title="Terminal">▤</button><button class="window-button">—</button><button class="window-button">□</button><button class="window-button">×</button></div>
+      </header>
+      <section class="welcome">
+        <div class="welcome-hero"><div><h1>How can I help you today?</h1><p>Working in <b>Neelima</b> · private workspace</p></div></div>
+        <div class="feature-grid">
+          <button class="feature-card"><span class="feature-icon">⌘</span><span><b>Review this project</b><small>Understand the structure and suggest next steps.</small></span></button>
+          <button class="feature-card"><span class="feature-icon">⌁</span><span><b>Explain this codebase</b><small>Explore how the main pieces fit together.</small></span></button>
+          <button class="feature-card"><span class="feature-icon">↗</span><span><b>Plan next steps</b><small>Find useful engineering tasks to tackle next.</small></span></button>
+        </div>
+      </section>
+      <section class="content">
+        <div class="chat">
+          <div class="welcome-empty">
+            <div class="welcome-empty-mark">N</div>
+            <p>Start a conversation with Neelima.</p>
+          </div>
+        </div>
+      </section>
+      <footer class="composer">
+        <div class="composer-box">
+          <div class="capsule-head">
+            <button class="capsule-project"><span class="ic">▰</span><span class="capsule-project-name">Neelima</span><span class="select-chevron">⌄</span></button>
+            <span class="capsule-status">Private workspace · ready</span><span class="capsule-grow"></span>
+            <details class="task-skills-picker capsule-details"><summary>Skills · none</summary><div class="task-skills-panel"><p class="dim">Only selected skills are included in this task.</p></div></details>
+            <button class="capsule-chip"><span>Context</span><span class="select-chevron">⌄</span></button>
+          </div>
+          <div class="capsule-field"><textarea rows="1" placeholder="Ask Neelima anything…"></textarea></div>
+          <div class="composer-input-row capsule-bar">
+            <button class="composer-plus" title="Attach local files">＋</button><button class="composer-plus" title="Add editor context">⌘</button>
+            <button class="capsule-chip"><span>Ask every time</span><span class="select-chevron">⌄</span></button>
+            <button class="capsule-chip"><span>Ideas</span><span class="select-chevron">⌄</span></button>
+            <span class="capsule-grow"></span>
+            <button class="capsule-provider"><span class="capsule-dot"></span><span class="capsule-provider-name">Ollama</span><span class="select-chevron">⌄</span></button>
+            <button class="send-btn" title="Send task">↑</button>
+          </div>
+        </div>
+      </footer>
+    </main>
+  </div>
+  <div class="modal-backdrop" id="settingsBackdrop" hidden>
+    <div class="modal settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="modal-head settings-header"><div><span class="settings-kicker">PREFERENCES</span><h2 id="settings-title">Settings</h2></div><button class="ghost icon-button" id="closeSettings">×</button></div>
+      <div class="settings-layout">
+        <nav class="settings-nav" role="tablist" aria-label="Settings categories">
+          <button class="active" role="tab" data-tab="appearance" aria-selected="true"><span>✧</span>Appearance</button>
+          <button role="tab" data-tab="providers" aria-selected="false"><span>▦</span>Providers <small>2</small></button>
+          <button role="tab" data-tab="models" aria-selected="false"><span>⌘</span>Local models</button>
+          <button role="tab" data-tab="context" aria-selected="false"><span>▣</span>Context</button>
+          <button role="tab" data-tab="skills" aria-selected="false"><span>⌁</span>Skills</button>
+          <button role="tab" data-tab="safety" aria-selected="false"><span>⚙</span>Safety</button>
+          <button role="tab" data-tab="about" aria-selected="false"><span>ⓘ</span>About</button>
+        </nav>
+        <div class="settings-panel" id="settingsPanel" role="tabpanel">
+          <section class="settings-tab-panel active" id="tab-appearance">
+            <h3>Appearance</h3><p class="dim">Choose a built-in theme or define a palette with CSS variables or JSON.</p>
+            <div class="theme-options">
+              <button class="theme-option theme-option-light"><span class="theme-preview"><i></i><i></i><i></i></span><span>Light</span></button>
+              <button class="theme-option theme-option-dark selected"><span class="theme-preview"><i></i><i></i><i></i></span><span>Dark</span></button>
+              <button class="theme-option theme-option-pure_dark"><span class="theme-preview"><i></i><i></i><i></i></span><span>Pure dark</span></button>
+              <button class="theme-option theme-option-system"><span class="theme-preview"><i></i><i></i><i></i></span><span>System</span></button>
+              <button class="theme-option theme-option-custom"><span class="theme-preview"><i></i><i></i><i></i></span><span>Custom</span></button>
+            </div>
+            <div class="settings-group"><h4>Custom theme</h4><p class="dim">CSS variables or JSON theme definition.</p><textarea class="theme-editor" rows="7" spellcheck="false">{
+  "--theme-bg": "#101613",
+  "--theme-surface": "#161d19",
+  "--theme-raised": "#1c2420",
+  "--theme-text": "#e9efe9",
+  "--theme-muted": "#98a79d",
+  "--theme-border": "#26312b",
+  "--theme-hover": "#212b25",
+  "--theme-accent": "#22c07d"
+}</textarea></div>
+          </section>
+          <section class="settings-tab-panel" id="tab-providers" hidden>
+            <section class="provider-settings">
+              <h3>Providers</h3><p class="dim">Manage browser sign-in and official API connections.</p>
+              <div class="provider-subtabs"><button class="active">Browser sign-in</button><button>API providers</button></div>
+              <div class="settings-group"><h4>Browser sign-in</h4><p class="dim">Sign in inside the isolated provider window.</p>
+                <div class="row-item"><b>ChatGPT</b><span class="dim">chatgpt.com</span><span class="api-status ok">Connected</span><button class="ghost">Sign in</button><button class="ghost danger">Remove</button></div>
+                <div class="row-item"><b>Claude</b><span class="dim">claude.ai</span><span class="api-status">Not connected</span><button class="ghost">Sign in</button></div>
+                <div class="row-item"><b>Gemini</b><span class="dim">gemini.google.com</span><span class="api-status">Not connected</span><button class="ghost">Sign in</button></div>
+                <div class="settings-group-head"><h4>Add a provider</h4></div>
+                <div class="preset-row"><button class="preset"><b>ChatGPT</b><span class="dim">chatgpt.com</span></button><button class="preset"><b>Claude</b><span class="dim">claude.ai</span></button><button class="preset"><b>Gemini</b><span class="dim">gemini.google.com</span></button></div>
+              </div>
+              <div class="api-providers">
+                <h3>API providers</h3>
+                <p class="dim">Official provider APIs, called by Neelima's Rust core. Keys are sealed with Windows DPAPI and never written to settings.json, shown again, or returned to this screen. Usage and cost are not exposed by these APIs, so Neelima does not estimate them.</p>
+                <div class="settings-group-head"><h4>Configured <span class="dim">2 endpoints</span></h4></div>
+                <div class="settings-group api-provider">
+                  <div class="settings-group-head"><h4>OpenAI <small class="api-default">default</small></h4><span class="api-status ok">Configured</span></div>
+                  <div class="field-row"><span>Endpoint</span><div class="field-controls"><span class="dim api-endpoint">https://api.openai.com/v1</span></div></div>
+                  <div class="field-row"><span>Model</span><div class="field-controls"><input class="grow" value="gpt-4.1" aria-label="OpenAI model"><button class="ghost">Save model</button></div></div>
+                  <div class="field-row"><span>API key</span><div class="field-controls"><span class="dim">Saved (encrypted)</span><button class="ghost">Replace key</button><button class="ghost">Validate</button><button class="ghost">Load models</button></div></div>
+                  <div class="field-row"><span>Use for new tasks</span><div class="field-controls"><span class="api-default">Default</span><button class="ghost">Clear</button><button class="ghost danger">Remove</button></div></div>
+                </div>
+                <div class="settings-group api-provider">
+                  <div class="settings-group-head"><h4>Anthropic</h4><span class="api-status ok">Configured</span></div>
+                  <div class="field-row"><span>Endpoint</span><div class="field-controls"><span class="dim api-endpoint">https://api.anthropic.com</span></div></div>
+                  <div class="field-row"><span>Model</span><div class="field-controls"><input class="grow" value="claude-sonnet-4-5" aria-label="Anthropic model"><button class="ghost">Save model</button></div></div>
+                  <div class="field-row"><span>API key</span><div class="field-controls"><span class="dim">Saved (encrypted)</span><button class="ghost">Replace key</button><button class="ghost">Validate</button><button class="ghost">Load models</button></div></div>
+                  <div class="field-row"><span>Use for new tasks</span><div class="field-controls"><button class="ghost">Make default</button><button class="ghost danger">Remove</button></div></div>
+                </div>
+                <div class="settings-group-head settings-group-head-split"><h4>Add an API provider</h4></div>
+                <div class="preset-row"><button class="preset"><b>OpenAI</b><span class="dim">api.openai.com</span></button><button class="preset"><b>Anthropic</b><span class="dim">api.anthropic.com</span></button><button class="preset"><b>Gemini</b><span class="dim">generativelanguage.googleapis.com</span></button><button class="preset"><b>DeepSeek</b><span class="dim">api.deepseek.com</span></button><button class="preset"><b>NVIDIA</b><span class="dim">integrate.api.nvidia.com</span></button><button class="preset"><b>OpenRouter</b><span class="dim">openrouter.ai</span></button><button class="preset"><b>Custom</b><span class="dim">HTTPS endpoint</span></button></div>
+                <p class="dim">API access is separate from a website sign-in. Provider terms, quotas, billing and abuse rules still apply to API use.</p>
+              </div>
+            </section>
+          </section>
+          <section class="settings-tab-panel" id="tab-models" hidden><h3>Local models</h3><p class="dim">Configure local inference providers.</p><div class="settings-group"><h4>Ollama</h4><div class="field-row"><span>Endpoint</span><input value="http://localhost:11434"></div><div class="field-row"><span>Model</span><input placeholder="model…"></div><div class="field-row"><span>Context window</span><input value="8192"></div><div class="field-row"><span>Temperature</span><input value="0.7"></div><div class="field-row"><span>Reply timeout</span><input value="120"></div><button class="ghost">Test</button></div><div class="settings-group"><h4>LM Studio</h4><div class="field-row"><span>Endpoint</span><input value="http://localhost:1234"></div><div class="field-row"><span>Model</span><input placeholder="model…"></div><div class="field-row"><span>Reply timeout</span><input value="120"></div><button class="ghost">Test</button></div></section>
+          <section class="settings-tab-panel" id="tab-context" hidden><h3>Context</h3><p class="dim">Control the amount of project information included in each task.</p><div class="settings-group"><div class="row-item"><b>Project context</b><label><input type="checkbox" checked> Enabled</label></div><div class="field-row"><span>Budget</span><input value="6000"> <span class="dim">tokens per task</span></div><div class="field-row"><span>Browser providers</span><input value="2500"> <span class="dim">tokens</span></div><div class="field-row"><span>Local models</span><input value="2500"> <span class="dim">tokens</span></div><div class="field-row"><span>Maximum files per prompt</span><input value="12"></div></div></section>
+          <section class="settings-tab-panel" id="tab-skills" hidden><h3>Skills</h3><p class="dim">Manage installed and enabled task skills.</p><div class="settings-group"><div class="row-item"><b>Code review</b><span class="dim">Workspace skill</span><button class="ghost">Enabled</button></div><div class="row-item"><b>Frontend design</b><span class="dim">Workspace skill</span><button class="ghost">Enabled</button></div><div class="row-item"><b>Test planning</b><span class="dim">Workspace skill</span><button class="ghost">Disabled</button></div></div></section>
+          <section class="settings-tab-panel" id="tab-safety" hidden><h3>Safety</h3><p class="dim">Permissions, approvals and execution limits.</p><div class="settings-group"><div class="field-row"><span>Permission mode</span><select><option>Ask every time (safest)</option><option>Auto-approve reads, ask for writes & commands</option><option>Full access inside workspace</option></select></div><div class="field-row"><span>Emergency-stop hotkey</span><input value="Ctrl + Shift + Esc"></div><div class="field-row"><span>Browser bridge</span><label><input type="checkbox"> Enabled</label></div><div class="field-row"><span>Terminal shell override</span><input placeholder="System default"></div><div class="field-row"><span>Max iterations</span><input value="30"></div><div class="field-row"><span>Result cap (bytes)</span><input value="200000"></div></div></section>
+          <section class="settings-tab-panel" id="tab-about" hidden><h3>Neelima</h3><p class="dim">Local-first desktop coding agent.</p><div class="settings-group"><div class="row-item"><b>Version</b><span class="dim">Development build</span></div><div class="row-item"><b>Runtime</b><span class="dim">Tauri · Rust</span></div></div></section>
+        </div>
+      </div>
+      <div class="settings-actions"><span class="dim">Changes are local until saved.</span><button class="ghost" id="cancelSettings">Cancel</button><button class="btn-ok" id="saveSettings">Save Settings</button></div>
+    </div>
+  </div>
+  <div class="toasts" id="toastArea" role="status" aria-live="polite"></div>
+</div>
+<script src="js/app.js"></script>
+</body></html>
