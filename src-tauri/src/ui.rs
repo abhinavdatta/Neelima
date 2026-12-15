@@ -3055,6 +3055,7 @@ pub async fn ui_study_ask(
     webview_state: State<'_, Arc<WebviewState>>,
     hub: State<'_, Arc<BridgeHub>>,
     relay: State<'_, Arc<crate::providers::RelaySlot>>,
+    study_request: State<'_, crate::study_request::StudyRequestSlot>,
     provider_id: String,
     conversation_id: String,
     question: String,
@@ -3130,18 +3131,39 @@ pub async fn ui_study_ask(
     } else {
         format!("study-{safe_conversation}")
     };
-    provider
-        .send(
-            &task_id,
-            &conversation,
-            &prompt,
-            true,
-            crate::outbound::SendKind::UserFollowUp,
-        )
-        .await
-        .map_err(|error| format!("{provider_id} request failed: {error}"))?;
-    let cancel = Arc::new(tokio::sync::Notify::new());
-    provider.wait_reply(cancel).await
+    let (request_id, cancel) = study_request.begin();
+    let result = async {
+        provider
+            .send(
+                &task_id,
+                &conversation,
+                &prompt,
+                true,
+                crate::outbound::SendKind::UserFollowUp,
+            )
+            .await
+            .map_err(|error| format!("{provider_id} request failed: {error}"))?;
+        provider.wait_reply(cancel).await
+    }
+    .await;
+    study_request.finish(request_id);
+    result
+}
+
+/// Stop waiting for the current Study answer. This path is separate from the
+/// Coding agent stop command and is refused outside Study Mode.
+#[tauri::command]
+pub fn ui_study_stop(
+    webview: Webview,
+    session: State<'_, crate::session_mode::SessionModeState>,
+    study_request: State<'_, crate::study_request::StudyRequestSlot>,
+) -> Result<(), String> {
+    guard(&webview)?;
+    if session.get() != crate::session_mode::SessionMode::Study {
+        return Err("Study answers are only available in Study Mode.".into());
+    }
+    study_request.stop();
+    Ok(())
 }
 
 #[tauri::command]

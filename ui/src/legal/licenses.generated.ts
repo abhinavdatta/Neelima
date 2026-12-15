@@ -3372,7 +3372,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "neelima",
-    "version": "0.6.23",
+    "version": "0.8.4",
     "licence": "MIT",
     "selected": [
       "MIT"

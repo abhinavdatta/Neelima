@@ -73,6 +73,7 @@ import "./themeStyles.css";
 import "./aurora.css";
 import "./motion/motion.css";
 import "./study/study.css";
+import "./study/mobile/study-mobile.css";
 
 let earlyTaskEvents: any[] = [];
 

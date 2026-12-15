@@ -1,7 +1,7 @@
 [package]
 name = "neelima"
 description = "Neelima — local-first agentic coding app. Embeds the AI provider's own web chat (your account, your login), local models, or an opt-in official provider API with a DPAPI-sealed key, and lets them read and modify files in your workspace. No telemetry."
-version = "0.6.23"
+version = "0.8.4"
 edition = "2021"
 license = "MIT"
 default-run = "neelima"

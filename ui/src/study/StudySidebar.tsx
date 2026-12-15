@@ -78,7 +78,7 @@ export function StudySidebar({
         </button>
       </nav>
 
-      <div class="study-segment" role="tablist" aria-label="Sidebar list">
+      <div class="settings-subtabs study-segment" role="tablist" aria-label="Sidebar list">
         <button type="button" role="tab" aria-selected={leftTab === "files"} class={leftTab === "files" ? "active" : ""} onClick={() => onTab("files")}>Files</button>
         <button type="button" role="tab" aria-selected={leftTab === "chats"} class={leftTab === "chats" ? "active" : ""} onClick={() => onTab("chats")}>Chats</button>
       </div>

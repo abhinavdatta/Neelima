@@ -37,6 +37,7 @@ pub mod skill_author;
 pub mod skills;
 pub mod sound;
 pub mod startup;
+pub mod study_request;
 pub mod terminal;
 // Tauri's `mobile` cfg is set only for Android/iOS app targets; keep desktop
 // process monitoring out of those binaries and their command handler.
@@ -149,6 +150,7 @@ pub fn run() {
             ui::ui_approve,
             ui::ui_relay_reply,
             ui::ui_study_ask,
+            ui::ui_study_stop,
             ui::ui_webview_mode,
             ui::ui_webview_rect,
             ui::ui_sync_viewport,
@@ -290,6 +292,7 @@ pub fn run() {
             report_startup(&handle, startup::StartupPhase::Initializing, "Starting background services", None);
             app.manage(settings);
             app.manage(session_mode::SessionModeState::default());
+            app.manage(study_request::StudyRequestSlot::default());
             app.manage(ui::WorkspaceSlot::default());
             app.manage(Arc::new(bridge::BridgeHub::default()));
             app.manage(Arc::new(browser_bridge::BrowserBridgeHub::default()));

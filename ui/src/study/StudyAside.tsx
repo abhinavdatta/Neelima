@@ -95,7 +95,7 @@ export function StudyAside({
 
   return (
     <aside class="study-aside" aria-label="Study panel">
-      <div class="study-aside-tabs" role="tablist" aria-label="Study panel sections">
+      <div class="settings-subtabs study-aside-tabs" role="tablist" aria-label="Study panel sections">
         {TABS.map((item) => (
           <button
             key={item.id}
@@ -144,10 +144,10 @@ export function StudyAside({
               messages.map((message) =>
                 message.role === "user" ? (
                   <div class="study-msg study-msg-user" key={message.id}>
-                    <div class="study-bubble">{message.text}</div>
+                    <div class="bubble-user study-bubble">{message.text}</div>
                   </div>
                 ) : (
-                  <div class={`study-msg study-msg-assistant${message.failed ? " study-msg-failed" : ""}`} key={message.id}>
+                  <div class={`msg-block study-msg study-msg-assistant${message.failed ? " study-msg-failed" : ""}`} key={message.id}>
                     {message.failed ? (
                       <div class="study-msg-error" role="alert">
                         <b>The answer failed.</b>
@@ -169,7 +169,7 @@ export function StudyAside({
           </div>
 
           <form
-            class="study-composer"
+            class="composer-box study-composer"
             onSubmit={(event: Event) => {
               event.preventDefault();
               submit();
@@ -237,7 +237,7 @@ export function StudyAside({
               </button>
               <button
                 type="submit"
-                class="study-send"
+                class="send-btn study-send"
                 disabled={!question.trim() || sending || !providerId}
                 aria-label={sending ? "Waiting for the answer" : "Send question"}
                 title={sending ? "Waiting for the answer" : "Send question"}

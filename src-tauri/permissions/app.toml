@@ -48,6 +48,7 @@ commands.allow = [
   "ui_approve",
   "ui_relay_reply",
   "ui_study_ask",
+  "ui_study_stop",
   "ui_webview_mode",
   "ui_webview_rect",
   "ui_sync_viewport",

@@ -1,5 +1,14 @@
 # Study Mode — Conversation-First Architecture Proposal
 
+> **Where this landed (added 2026-12-15, v0.8.4):** the conversation-first
+> direction below is what got built on desktop — Study has a persistent chat
+> per document, a mode-gated Rust request path (`ui_study_ask`), and one
+> shared Settings dialog. The mobile touch layout also exists now, but there
+> is still no native Android/iOS target, so mobile acceptance (Study-9) is
+> **not** done. Highlights/annotations, Exam/Study/Hybrid modes and quizzes
+> are still unbuilt by design. This is a status note, not a rewrite: the
+> proposal below is kept as it was written.
+
 **Date:** 2026-12-14
 **Owner:** Abhinav Datta
 **Type:** read-only audit and design proposal. No application source changed.

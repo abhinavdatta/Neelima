@@ -57,3 +57,11 @@ export function showsWindowChrome(nav: Pick<Navigator, "userAgent" | "platform" 
   typeof navigator === "undefined" ? undefined : navigator): boolean {
   return isDesktopPlatform(nav);
 }
+
+/** Android and iOS get the touch-first Study experience. This is chosen from
+ *  the runtime operating system, never from a desktop window's width. */
+export function isMobilePlatform(nav: Pick<Navigator, "userAgent" | "platform" | "maxTouchPoints"> | undefined =
+  typeof navigator === "undefined" ? undefined : navigator): boolean {
+  const os = platformOs(nav);
+  return os === "android" || os === "ios";
+}

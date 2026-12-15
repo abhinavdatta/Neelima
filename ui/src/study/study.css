@@ -34,32 +34,38 @@
   line-height: 1.6;
 }
 
-/* ---------- header: one compact band; document tabs sit inside it ---------- */
+/* ---------- header: the Coding titlebar band; document tabs sit inside it ---------- */
 
 #app .study-mode-surface .mode-surface-header {
   flex: none;
-  gap: 10px;
-  height: 44px;
-  min-height: 44px;
-  padding: 0 10px 0 14px;
+  gap: 12px;
+  height: 48px;
+  min-height: 48px;
+  padding: 0 var(--panel-gutter, 24px);
+  background: var(--v-rail);
 }
 
 #app .study-mode-surface .mode-brand {
   flex: none;
   gap: 8px;
-  font-size: 13px;
+  font: inherit;
   white-space: nowrap;
+}
+
+#app .study-header-context {
+  color: var(--v-ink-2);
+  font-family: var(--v-ui);
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: -.005em;
 }
 
 #app .study-mode-surface .mode-header-actions {
   flex: none;
-  gap: 6px;
+  gap: 8px;
 }
 
-#app .study-mode-surface .mode-link-button {
-  padding: 5px 9px;
-  font-size: 12px;
-}
+#app .study-mode-surface .mode-switch-control { flex: none; }
 
 /* ---------- notices ---------- */
 
@@ -116,6 +122,7 @@
   border: 1px solid var(--v-line);
   border-radius: var(--v-r-md);
   background: var(--v-surface);
+  box-shadow: var(--v-shadow);
 }
 
 #app .study-stat-value {
@@ -140,6 +147,7 @@
   border: 1px solid var(--v-line);
   border-radius: var(--v-r-md);
   background: var(--v-surface);
+  box-shadow: var(--v-shadow);
 }
 
 #app .study-card-head {
@@ -206,23 +214,54 @@
   width: 100%;
   min-width: 0;
   min-height: 34px;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border: 1px solid var(--v-line-2);
   border-radius: var(--v-r-sm);
-  background: var(--v-surface-2);
+  background: var(--v-surface);
   color: var(--v-ink);
-  font: inherit;
+  font-family: var(--v-ui);
   font-size: 12.5px;
+  line-height: 1.4;
+  outline: none;
+  transition: border-color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease), background-color var(--v-dur-quick) var(--v-ease);
+}
+
+#app .study-mode-surface select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--v-muted) 50%),
+    linear-gradient(135deg, var(--v-muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
 }
 
 #app .study-mode-surface textarea { resize: vertical; line-height: 1.55; }
 
+#app .study-mode-surface input::placeholder,
+#app .study-mode-surface textarea::placeholder { color: var(--v-faint); }
+
+#app .study-mode-surface select:hover:not(:disabled),
+#app .study-mode-surface input:hover:not(:disabled),
+#app .study-mode-surface textarea:hover:not(:disabled) {
+  border-color: var(--v-line-2);
+  background-color: var(--v-surface);
+}
+
 #app .study-mode-surface select:focus-visible,
 #app .study-mode-surface input:focus-visible,
 #app .study-mode-surface textarea:focus-visible {
-  outline: 2px solid var(--v-accent);
-  outline-offset: 1px;
+  outline: none;
+  border-color: var(--v-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 18%, transparent);
 }
+
+#app .study-mode-surface select:disabled,
+#app .study-mode-surface input:disabled,
+#app .study-mode-surface textarea:disabled { opacity: .55; cursor: not-allowed; }
 
 #app .study-primary {
   min-height: 34px;
@@ -232,23 +271,34 @@
   background: var(--v-accent-fill);
   color: var(--v-accent-ink);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
+  box-shadow: var(--v-shadow-em);
   cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), border-color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease), transform var(--v-dur-quick) var(--v-ease);
 }
 
-#app .study-primary:hover:not(:disabled) { filter: brightness(1.04); }
-#app .study-primary:disabled { opacity: .5; cursor: not-allowed; }
+#app .study-primary:hover:not(:disabled) {
+  background: var(--v-accent-fill-hover);
+  border-color: var(--v-accent-fill-hover);
+}
+#app .study-primary:active:not(:disabled) { transform: translateY(1px); }
+#app .study-primary:disabled { opacity: .52; box-shadow: none; cursor: not-allowed; }
 
 #app .study-mode-surface .ghost {
   min-height: 34px;
   padding: 0 12px;
   border: 1px solid var(--v-line-2);
   border-radius: var(--v-r-sm);
+  background: var(--v-surface);
   color: var(--v-ink-2);
   font-size: 12px;
+  cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), border-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease), transform var(--v-dur-quick) var(--v-ease);
 }
 
-#app .study-mode-surface .ghost:hover:not(:disabled) { background: var(--v-surface-2); }
+#app .study-mode-surface .ghost:hover:not(:disabled) { background: var(--v-surface-2); color: var(--v-ink); }
+#app .study-mode-surface .ghost:active:not(:disabled) { transform: translateY(1px); }
+#app .study-mode-surface .ghost:disabled { opacity: .52; box-shadow: none; cursor: not-allowed; }
 #app .study-mode-surface .study-danger { color: var(--v-danger); }
 
 #app .study-timer-controls {
@@ -309,6 +359,7 @@
   border-left: 3px solid var(--study-subject, var(--v-accent));
   border-radius: var(--v-r-md);
   background: var(--v-surface);
+  box-shadow: var(--v-shadow);
 }
 
 #app .study-subject-head {
@@ -359,6 +410,7 @@
   border: 1px solid var(--v-line);
   border-radius: var(--v-r-md);
   background: var(--v-surface);
+  box-shadow: var(--v-shadow);
   overflow: hidden;
 }
 
@@ -476,8 +528,8 @@
 
 @media (max-width: 620px) {
   #app .study-shell { padding: 18px 14px 28px; }
-  #app .study-mode-surface .mode-surface-header { padding: 6px 14px; }
-  #app .study-mode-surface .mode-brand { font-size: 13px; gap: 6px; }
+  #app .study-mode-surface .mode-surface-header { padding: 0 14px; }
+  #app .study-mode-surface .mode-brand { gap: 6px; }
   #app .study-card { padding: 13px; }
   #app .study-card-head { flex-wrap: wrap; }
   #app .study-timer-clock { font-size: 26px; }
@@ -548,6 +600,7 @@
   border: 1px solid var(--v-line);
   border-radius: var(--v-r-md);
   background: var(--v-surface);
+  box-shadow: var(--v-shadow);
   overflow: hidden;
 }
 
@@ -609,6 +662,7 @@
   border-left: 3px solid var(--study-subject, var(--v-accent));
   border-radius: var(--v-r-md);
   background: var(--v-surface);
+  box-shadow: var(--v-shadow);
 }
 
 #app .study-practice-kind {
@@ -720,6 +774,12 @@
   border-radius: var(--v-r-sm);
   background: var(--v-surface);
   border: 1px solid var(--v-line);
+  transition: border-color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease);
+}
+#app .study-scope:hover { border-color: var(--v-line-2); }
+#app .study-scope:focus-within {
+  border-color: var(--v-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 18%, transparent);
 }
 
 #app .study-scope-mark {
@@ -738,15 +798,21 @@
   flex: 1 1 auto;
   min-width: 0;
   width: auto;
+  min-height: 0;
   appearance: none;
   -webkit-appearance: none;
   border: 0;
   background: transparent;
+  background-image: none;
   padding: 6px 18px 6px 0;
   color: var(--v-ink);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+}
+#app .study-scope select:focus-visible {
+  border-color: transparent;
+  box-shadow: none;
 }
 
 #app .study-scope svg {
@@ -769,42 +835,46 @@
   gap: 10px;
   min-height: 36px;
   padding: 0 10px;
-  border: 0;
-  border-radius: var(--v-r-sm);
+  border: 1px solid transparent;
+  border-radius: var(--v-r-md);
   background: transparent;
   color: var(--v-ink-2);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 550;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), border-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease), transform var(--v-dur-quick) var(--v-ease);
 }
 
-#app .study-nav-item:hover { background: var(--v-surface-2); color: var(--v-ink); }
-#app .study-nav-item.active { background: var(--v-surface); color: var(--v-ink); box-shadow: inset 0 0 0 1px var(--v-line); }
-#app .study-nav-item svg { flex: none; color: var(--v-muted); }
+#app .study-nav-item:hover { background: var(--v-mint); color: var(--v-ink); }
+#app .study-nav-item.active { background: var(--v-mint); border-color: var(--v-mint-line); color: var(--v-accent-deep); }
+#app .study-nav-item:active:not(:disabled) { transform: translateY(1px); }
+#app .study-nav-item svg { flex: none; color: var(--v-muted); transition: color var(--v-dur-quick) var(--v-ease); }
+#app .study-nav-item:hover svg { color: currentColor; }
+#app .study-nav-item.active svg { color: var(--v-accent-deep); }
 
+/* Both tab strips carry the shared .settings-subtabs class (styles, active
+   chip, hover, focus and theme-pack treatment); these rules only compact the
+   neelima settings pill into the sidebar and the right panel. */
 #app .study-segment {
   display: flex;
+  width: 100%;
+  max-width: none;
+  min-height: 0;
   gap: 2px;
-  flex: none;
+  margin: 0;
   padding: 3px;
-  border-radius: 999px;
-  background: var(--v-surface-2);
+  border-radius: 16px;
+  flex: none;
 }
 
 #app .study-segment button {
   flex: 1 1 0;
+  min-width: 0;
   min-height: 28px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--v-muted);
+  padding: 0 8px;
   font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
 }
-
-#app .study-segment button.active { background: var(--v-surface); color: var(--v-ink); box-shadow: var(--v-shadow); }
 
 #app .study-tree {
   flex: 1 1 auto;
@@ -861,15 +931,24 @@
 }
 
 #app .study-tree-doc:hover { background: var(--v-surface-2); color: var(--v-ink); }
-#app .study-tree-doc.active { background: var(--v-surface); color: var(--v-ink); box-shadow: inset 0 0 0 1px var(--v-line); }
+#app .study-tree-doc.active {
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v-accent) 45%, var(--v-line));
+}
 #app .study-tree-doc svg { flex: none; color: var(--v-muted); }
+#app .study-tree-doc.active svg { color: var(--v-accent-deep); }
 #app .study-tree-doc span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 #app .study-tree-empty { margin: 6px 8px; color: var(--v-muted); font-size: 11.5px; line-height: 1.5; }
 
 #app .study-chat-row { display: flex; align-items: center; gap: 2px; border-radius: var(--v-r-sm); }
 #app .study-chat-row:hover { background: var(--v-surface-2); }
-#app .study-chat-row.active { background: var(--v-surface); box-shadow: inset 0 0 0 1px var(--v-line); }
+#app .study-chat-row.active {
+  background: var(--v-mint);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--v-accent) 45%, var(--v-line));
+}
+#app .study-chat-row.active .study-chat-open { color: var(--v-accent-deep); }
 
 #app .study-chat-open {
   flex: 1 1 auto;
@@ -931,6 +1010,8 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  isolation: isolate;
+  overflow: hidden;
   background: var(--v-canvas);
 }
 
@@ -1049,7 +1130,7 @@
   min-height: 40px;
   padding: 4px 12px;
   border-bottom: 1px solid var(--v-line);
-  background: var(--v-canvas);
+  background: var(--v-surface);
 }
 
 #app .study-zoom-group { display: flex; align-items: center; gap: 2px; }
@@ -1219,26 +1300,24 @@
 #app .study-aside-tabs {
   flex: none;
   display: flex;
+  width: auto;
+  max-width: none;
+  min-height: 0;
   gap: 2px;
-  padding: 8px 10px 0;
-  border-bottom: 1px solid var(--v-line);
+  margin: 10px 12px 4px;
+  padding: 4px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
+#app .study-aside-tabs::-webkit-scrollbar { display: none; }
 
 #app .study-aside-tabs button {
   flex: none;
-  min-height: 34px;
-  padding: 0 10px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  background: transparent;
-  color: var(--v-muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
+  min-height: 32px;
+  padding: 0 9px;
+  font-size: 12px;
+  white-space: nowrap;
 }
-#app .study-aside-tabs button:hover { color: var(--v-ink); }
-#app .study-aside-tabs button.active { color: var(--v-ink); border-bottom-color: var(--v-accent); }
 
 #app .study-ask { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
 
@@ -1294,29 +1373,21 @@
   width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--v-line);
-  border-radius: 10px;
-  background: var(--v-canvas);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
   color: var(--v-ink-2);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), border-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease);
 }
-#app .study-chat-examples button:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .study-chat-examples button:hover { border-color: var(--v-mint-line); background: var(--v-mint); color: var(--v-accent-deep); }
 
 #app .study-msg { min-width: 0; }
-#app .study-msg-user { display: flex; justify-content: flex-start; }
-#app .study-bubble {
-  max-width: 100%;
-  padding: 11px 15px;
-  border: 1px solid var(--v-bubble-line, var(--v-line));
-  border-radius: 18px;
-  background: var(--v-bubble, var(--v-surface-2));
-  color: var(--v-ink);
-  font-size: 13px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
+#app .study-msg-user { display: flex; justify-content: flex-end; }
+/* Radius, padding and colours come from Verde .bubble-user; only the pre-wrap
+   text and wrapping are Study-specific. */
+#app .study-bubble { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 #app .study-msg-assistant { color: var(--v-ink-2); font-size: 13px; line-height: 1.6; }
 #app .study-msg-assistant .md-body { font-size: 13px; line-height: 1.6; }
@@ -1330,17 +1401,9 @@
 #app .study-typing i:nth-child(3) { animation-delay: .3s; }
 @keyframes study-typing { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
-#app .study-composer {
-  flex: none;
-  margin: 0 12px 10px;
-  padding: 9px 10px 8px;
-  border: 1px solid var(--v-line-2, var(--v-line));
-  border-radius: 16px;
-  background: var(--v-surface);
-  box-shadow: var(--v-shadow);
-}
-
-#app .study-composer:focus-within { border-color: var(--v-accent); }
+/* Border, radius, surface, padding, focus ring and glow come from the shared
+   Verde .composer-box; width and margins fit it to the side panel. */
+#app .study-composer { flex: none; width: auto; max-width: none; margin: 0 12px 10px; }
 
 #app .study-composer-chip {
   display: flex;
@@ -1349,7 +1412,8 @@
   max-width: 100%;
   margin: 0 0 6px;
   padding: 4px 6px 4px 8px;
-  border-radius: 9px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-sm);
   background: var(--v-surface-2);
   color: var(--v-ink-2);
   font-size: 11.5px;
@@ -1381,32 +1445,43 @@
   background: transparent;
   color: var(--v-ink);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.55;
   resize: none;
   box-shadow: none;
 }
-#app .study-composer textarea:focus-visible { outline: none; box-shadow: none; }
+#app .study-composer textarea:hover:not(:disabled) { border-color: transparent; background-color: transparent; }
+#app .study-composer textarea:focus-visible { outline: none; border-color: transparent; box-shadow: none; }
 
 #app .study-composer-bar { display: flex; align-items: center; gap: 6px; }
 
-#app .study-model { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+#app .study-model { position: relative; display: inline-flex; align-items: center; min-width: 0; color: var(--v-ink-2); }
 #app .study-model select {
   width: auto;
+  min-height: 0;
   max-width: 210px;
   appearance: none;
   -webkit-appearance: none;
-  padding: 4px 22px 4px 8px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--v-ink);
-  font-size: 12.5px;
-  font-weight: 600;
+  padding: 4px 22px 4px 10px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background-color: var(--v-surface-2);
+  background-image: none;
+  color: var(--v-ink-2);
+  font-family: var(--v-mono);
+  font-size: 10px;
+  line-height: 1.4;
+  letter-spacing: .03em;
   text-overflow: ellipsis;
   cursor: pointer;
+  transition: border-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease), background-color var(--v-dur-quick) var(--v-ease);
 }
-#app .study-model select:hover { background: var(--v-surface-2); }
-#app .study-model svg { position: absolute; right: 4px; pointer-events: none; color: var(--v-muted); }
+#app .study-mode-surface .study-model select:hover:not(:disabled) {
+  border-color: var(--v-mint-line);
+  background-color: var(--v-surface-2);
+  color: var(--v-accent-deep);
+}
+#app .study-model svg { position: absolute; right: 7px; pointer-events: none; color: var(--v-muted); }
+#app .study-model:hover svg { color: var(--v-accent-deep); }
 
 #app .study-composer-gap { flex: 1 1 auto; }
 
@@ -1417,28 +1492,18 @@
   width: 30px;
   height: 30px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--v-r-sm);
   background: transparent;
-  color: var(--v-ink-2);
+  color: var(--v-muted);
   font-size: 13px;
   cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease);
 }
 #app .study-composer-icon:hover { background: var(--v-surface-2); color: var(--v-ink); }
 
-#app .study-send {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--v-accent-fill);
-  color: var(--v-accent-ink);
-  cursor: pointer;
-}
-#app .study-send:hover:not(:disabled) { background: var(--v-accent-fill-hover); }
-#app .study-send:disabled { opacity: .45; cursor: not-allowed; }
+/* Size, fill, radius, shadow, hover and press come from Verde .send-btn; the
+   shared class also inherits the refreshed glow and expressive theme rules. */
+#app .study-send { flex: none; display: grid; place-items: center; }
 
 #app .study-composer-note { margin: 0 14px 12px; color: var(--v-muted); font-size: 11.5px; line-height: 1.5; }
 
@@ -1470,16 +1535,24 @@
   border-radius: var(--v-r-sm);
   background: var(--v-surface);
   color: var(--v-muted);
+  transition: border-color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease);
+}
+#app .study-search-bar:focus-within {
+  border-color: var(--v-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 18%, transparent);
 }
 #app .study-search-bar input {
   flex: 1 1 auto;
   width: auto;
+  min-height: 0;
   border: 0;
   background: transparent;
   color: var(--v-ink);
   padding: 9px 0;
   font-size: 13px;
 }
+#app .study-search-bar input:hover:not(:disabled) { border-color: transparent; background-color: transparent; }
+#app .study-search-bar input:focus-visible { outline: none; border-color: transparent; box-shadow: none; }
 #app .study-search .study-doc-open span { white-space: normal; overflow-wrap: anywhere; }
 
 /* ---------- practice overlay ---------- */
@@ -1493,15 +1566,16 @@
   justify-content: center;
   padding: 36px 24px;
   overflow: auto;
-  background: rgba(10, 18, 16, .48);
+  background: rgba(19, 24, 21, .32);
   backdrop-filter: blur(2px);
 }
+[data-theme="dark"] #app .study-practice-overlay { background: rgba(0, 0, 0, .55); }
 
 #app .study-practice-dialog {
   width: min(760px, 100%);
   padding: 22px;
   border: 1px solid var(--v-line);
-  border-radius: var(--v-r-lg, var(--v-r-md));
+  border-radius: var(--v-r-lg);
   background: var(--v-surface);
   box-shadow: var(--v-shadow-lg);
 }
@@ -1516,7 +1590,7 @@
 @media (max-width: 860px) {
   /* The brand keeps the mark and the app name; tabs need the room. */
   #app .study-mode-surface .study-brand-suffix { display: none; }
-  #app .study-mode-surface .mode-surface-header { padding: 0 8px 0 10px; gap: 6px; }
+  #app .study-mode-surface .mode-surface-header { padding: 0 8px 0 10px; gap: 8px; }
   #app .study-mode-surface { overflow: auto; }
   #app .study-workspace,
   #app .study-workspace.aside-closed { display: flex; flex-direction: column; flex: none; min-height: auto; }
