@@ -1,0 +1,769 @@
+/** Study Mode domain data and rules.
+ *
+ * Pure: no DOM, no storage, no Tauri. The Study surface renders only what
+ * these helpers return, so the limits, the timer arithmetic, session saving
+ * and the statistics are all unit-testable without a browser.
+ *
+ * Study data is namespaced and separate from Coding state: subjects, materials
+ * and study sessions never touch workspaces, tasks or the Coding store.
+ */
+
+export type StudyKind = "focus" | "review";
+
+export interface StudySubject {
+  id: string;
+  name: string;
+  color: string;
+  createdAt: number;
+}
+
+export type StudyDocumentKind = "text" | "pdf";
+
+export interface StudyDocument {
+  id: string;
+  subjectId: string;
+  title: string;
+  text: string;
+  addedAt: number;
+  /** A PDF keeps its original bytes in the renderer file store; text material
+   *  has no pages. Older records without the field read as text. */
+  kind: StudyDocumentKind;
+  /** Number of PDF pages, or 0 while it is not known yet. */
+  pages: number;
+  /** The student's notes for this document. */
+  notes: string;
+}
+
+export type StudyMessageRole = "user" | "assistant";
+
+export interface StudyMessage {
+  id: string;
+  role: StudyMessageRole;
+  text: string;
+  at: number;
+  /** True when the answer failed; text then holds the message shown to the student. */
+  failed?: boolean;
+}
+
+/** One Study conversation. It belongs to Study only and never links to a
+ *  Coding task, workspace or transcript. */
+export interface StudyConversation {
+  id: string;
+  title: string;
+  subjectId: string | null;
+  documentId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  messages: StudyMessage[];
+}
+
+export interface StudySessionRecord {
+  id: string;
+  subjectId: string | null;
+  kind: StudyKind;
+  startedAt: number;
+  endedAt: number;
+  seconds: number;
+  notes: string;
+}
+
+export type StudyCardKind = "card" | "question";
+
+/** A flashcard (front, then reveal the back) or a question card (the person
+ * types an answer before the back is shown). `box` is the practice stage: a
+ * higher box means the card comes back later. */
+export interface StudyCard {
+  id: string;
+  subjectId: string;
+  documentId: string | null;
+  kind: StudyCardKind;
+  front: string;
+  back: string;
+  createdAt: number;
+  box: number;
+  dueAt: number;
+  reviews: number;
+  lastReviewedAt: number | null;
+}
+
+/** The one running (or paused) timer. Two timers can never exist at once, and
+ * the elapsed time is derived, never ticked into storage every second. */
+export interface StudyTimer {
+  startedAt: number | null;
+  accumulatedSeconds: number;
+  subjectId: string | null;
+  kind: StudyKind;
+}
+
+export interface StudyData {
+  version: typeof STUDY_SCHEMA_VERSION;
+  subjects: StudySubject[];
+  documents: StudyDocument[];
+  cards: StudyCard[];
+  sessions: StudySessionRecord[];
+  conversations: StudyConversation[];
+  timer: StudyTimer;
+}
+
+export const STUDY_SCHEMA_VERSION = 1 as const;
+export const MAX_SUBJECTS = 40;
+export const MAX_DOCUMENTS = 200;
+export const MAX_SESSIONS = 500;
+export const MAX_SUBJECT_NAME = 80;
+export const MAX_DOCUMENT_TITLE = 120;
+/** One authoritative limit for study text. It matches
+ * `attachments.MAX_ATTACHMENT_TEXT_CHARS`, so what the importer can extract and
+ * what a material may hold are the same number. 24,000 characters is about
+ * 48 KB of a WebView string, which keeps a full study space inside the local
+ * storage quota. Do not raise it without measuring that cost. */
+export const MAX_DOCUMENT_TEXT = 24_000;
+/** Text saved under the earlier 60,000-character limit stays readable: a lower
+ * limit must never cut material a person already has. Only new text is held to
+ * MAX_DOCUMENT_TEXT. */
+const MAX_STORED_DOCUMENT_TEXT = 60_000;
+export const MAX_SESSION_NOTES = 4_000;
+export const MIN_SESSION_SECONDS = 30;
+export const MAX_SESSION_SECONDS = 12 * 60 * 60;
+export const MAX_CARDS = 2_000;
+export const MAX_CARD_FRONT = 500;
+export const MAX_CARD_BACK = 2_000;
+export const MAX_DOCUMENT_NOTES = 4_000;
+export const MAX_CONVERSATIONS = 200;
+export const MAX_MESSAGES_PER_CONVERSATION = 200;
+export const MAX_MESSAGE_TEXT = 20_000;
+export const MAX_CONVERSATION_TITLE = 80;
+/** Stage 0 is due again at once; each later box waits longer. */
+export const MAX_CARD_BOX = 5;
+const CARD_BOX_DAYS = [0, 1, 3, 7, 16, 35] as const;
+const PRACTICE_DUE_LIMIT = 20;
+const PRACTICE_ALL_LIMIT = 100;
+/** A timer that is still "running" after this long was not paused by a person
+ * (the app was closed on it); it is restored paused instead of counting days. */
+export const STALE_TIMER_MS = 6 * 60 * 60 * 1000;
+export const SUBJECT_COLORS = [
+  "#14a866",
+  "#536ba8",
+  "#b26b2f",
+  "#7b5bb8",
+  "#2f8f9d",
+  "#c0495f",
+] as const;
+
+export type StudyChange<T = undefined> = {
+  ok: boolean;
+  data: StudyData;
+  error?: string;
+  value?: T;
+};
+
+let idCounter = 0;
+
+/** Stable, sortable ids without a dependency. */
+export function studyId(prefix: string): string {
+  idCounter += 1;
+  return `${prefix}-${Date.now().toString(36)}-${idCounter.toString(36)}`;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const cleanText = (value: unknown, max: number): string =>
+  typeof value === "string" ? value.replace(/\u0000/g, "").trim().slice(0, max) : "";
+
+/** Like cleanText but keeps leading and trailing spaces: a chat message or a
+ *  note must not lose its indentation while the person is still typing. */
+const cleanKeep = (value: unknown, max: number): string =>
+  typeof value === "string" ? value.replace(/\u0000/g, "").slice(0, max) : "";
+
+const stamp = (value: unknown): number => {
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+};
+
+const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+const kindOf = (value: unknown): StudyKind => (value === "review" ? "review" : "focus");
+
+const colorOf = (value: unknown, index: number): string =>
+  typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value)
+    ? value.toLowerCase()
+    : SUBJECT_COLORS[index % SUBJECT_COLORS.length];
+
+export function emptyStudyData(): StudyData {
+  return {
+    version: STUDY_SCHEMA_VERSION,
+    subjects: [],
+    documents: [],
+    cards: [],
+    sessions: [],
+    conversations: [],
+    timer: { startedAt: null, accumulatedSeconds: 0, subjectId: null, kind: "focus" },
+  };
+}
+
+/** Tolerant read: unknown, old or hand-edited records are repaired or dropped,
+ * never allowed to throw. A missing or broken field never clears the rest. */
+export function normalizeStudyData(raw: unknown, now = Date.now()): StudyData {
+  const source = isRecord(raw) ? raw : {};
+  const subjects: StudySubject[] = [];
+  for (const [index, item] of list(source.subjects).entries()) {
+    if (!isRecord(item)) continue;
+    const name = cleanText(item.name, MAX_SUBJECT_NAME);
+    if (!name) continue;
+    let id = cleanText(item.id, 64) || studyId("subject");
+    if (subjects.some((subject) => subject.id === id)) id = studyId("subject");
+    subjects.push({ id, name, color: colorOf(item.color, index), createdAt: stamp(item.createdAt) || now });
+    if (subjects.length === MAX_SUBJECTS) break;
+  }
+
+  const subjectIds = new Set(subjects.map((subject) => subject.id));
+  const documents: StudyDocument[] = [];
+  for (const item of list(source.documents)) {
+    if (!isRecord(item)) continue;
+    const subjectId = cleanText(item.subjectId, 64);
+    if (!subjectIds.has(subjectId)) continue;
+    const text = cleanText(item.text, MAX_STORED_DOCUMENT_TEXT);
+    if (!text) continue;
+    documents.push({
+      id: cleanText(item.id, 64) || studyId("document"),
+      subjectId,
+      title: cleanText(item.title, MAX_DOCUMENT_TITLE) || "Untitled material",
+      text,
+      addedAt: stamp(item.addedAt) || now,
+      kind: item.kind === "pdf" ? "pdf" : "text",
+      pages: Math.max(0, Math.min(10_000, Math.round(Number(item.pages) || 0))),
+      notes: cleanKeep(item.notes, MAX_DOCUMENT_NOTES),
+    });
+    if (documents.length === MAX_DOCUMENTS) break;
+  }
+
+  const documentIds = new Set(documents.map((document) => document.id));
+
+  const conversations: StudyConversation[] = [];
+  const conversationIds = new Set<string>();
+  for (const item of list(source.conversations)) {
+    if (!isRecord(item)) continue;
+    let id = cleanText(item.id, 64) || studyId("chat");
+    if (conversationIds.has(id)) id = studyId("chat");
+    conversationIds.add(id);
+    const subjectId = cleanText(item.subjectId, 64);
+    const documentId = cleanText(item.documentId, 64);
+    const messages: StudyMessage[] = [];
+    for (const raw of list(item.messages)) {
+      if (!isRecord(raw)) continue;
+      const text = cleanKeep(raw.text, MAX_MESSAGE_TEXT);
+      if (!text.trim()) continue;
+      messages.push({
+        id: cleanText(raw.id, 64) || studyId("message"),
+        role: raw.role === "assistant" ? "assistant" : "user",
+        text,
+        at: stamp(raw.at) || stamp(item.createdAt) || now,
+        ...(raw.failed === true ? { failed: true } : {}),
+      });
+      if (messages.length === MAX_MESSAGES_PER_CONVERSATION) break;
+    }
+    conversations.push({
+      id,
+      title: cleanText(item.title, MAX_CONVERSATION_TITLE) || "New chat",
+      subjectId: subjectIds.has(subjectId) ? subjectId : null,
+      documentId: documentIds.has(documentId) ? documentId : null,
+      createdAt: stamp(item.createdAt) || now,
+      updatedAt: stamp(item.updatedAt) || stamp(item.createdAt) || now,
+      messages,
+    });
+    if (conversations.length === MAX_CONVERSATIONS) break;
+  }
+  conversations.sort((a, b) => b.updatedAt - a.updatedAt);
+
+  const cards: StudyCard[] = [];
+  const cardIds = new Set<string>();
+  for (const item of list(source.cards)) {
+    if (!isRecord(item)) continue;
+    const subjectId = cleanText(item.subjectId, 64);
+    if (!subjectIds.has(subjectId)) continue;
+    const front = cleanText(item.front, MAX_CARD_FRONT);
+    const back = cleanText(item.back, MAX_CARD_BACK);
+    if (!front || !back) continue;
+    let id = cleanText(item.id, 64) || studyId("card");
+    if (cardIds.has(id)) id = studyId("card");
+    cardIds.add(id);
+    // A removed material must not delete the person's card; the link is dropped.
+    const documentId = cleanText(item.documentId, 64);
+    cards.push({
+      id,
+      subjectId,
+      documentId: documentIds.has(documentId) ? documentId : null,
+      kind: item.kind === "question" ? "question" : "card",
+      front,
+      back,
+      createdAt: stamp(item.createdAt) || now,
+      box: Math.min(MAX_CARD_BOX, Math.max(0, Math.round(Number(item.box) || 0))),
+      dueAt: stamp(item.dueAt) || now,
+      reviews: Math.max(0, Math.round(Number(item.reviews) || 0)),
+      lastReviewedAt: stamp(item.lastReviewedAt) || null,
+    });
+    if (cards.length === MAX_CARDS) break;
+  }
+
+  const sessions: StudySessionRecord[] = [];
+  for (const item of list(source.sessions)) {
+    if (!isRecord(item)) continue;
+    const seconds = Math.min(MAX_SESSION_SECONDS, Math.max(0, Math.round(Number(item.seconds) || 0)));
+    if (seconds < MIN_SESSION_SECONDS) continue;
+    const subjectId = cleanText(item.subjectId, 64);
+    sessions.push({
+      id: cleanText(item.id, 64) || studyId("session"),
+      subjectId: subjectIds.has(subjectId) ? subjectId : null,
+      kind: kindOf(item.kind),
+      startedAt: stamp(item.startedAt) || now - seconds * 1000,
+      endedAt: stamp(item.endedAt) || now,
+      seconds,
+      notes: cleanText(item.notes, MAX_SESSION_NOTES),
+    });
+    if (sessions.length === MAX_SESSIONS) break;
+  }
+  sessions.sort((a, b) => b.startedAt - a.startedAt);
+
+  const timerRaw = isRecord(source.timer) ? source.timer : {};
+  const startedAt = stamp(timerRaw.startedAt);
+  const fresh = startedAt > 0 && now - startedAt <= STALE_TIMER_MS ? startedAt : null;
+  const timerSubject = cleanText(timerRaw.subjectId, 64);
+  const timer: StudyTimer = {
+    startedAt: fresh,
+    accumulatedSeconds: Math.min(
+      MAX_SESSION_SECONDS,
+      Math.max(0, Math.round(Number(timerRaw.accumulatedSeconds) || 0)),
+    ),
+    subjectId: subjectIds.has(timerSubject) ? timerSubject : null,
+    kind: kindOf(timerRaw.kind),
+  };
+
+  return { version: STUDY_SCHEMA_VERSION, subjects, documents, cards, sessions, conversations, timer };
+}
+
+export function addSubject(data: StudyData, name: string, now = Date.now()): StudyChange<StudySubject> {
+  const trimmed = cleanText(name, MAX_SUBJECT_NAME);
+  if (!trimmed) return { ok: false, data, error: "Enter a subject name." };
+  if (data.subjects.length >= MAX_SUBJECTS) {
+    return { ok: false, data, error: `You can keep up to ${MAX_SUBJECTS} subjects.` };
+  }
+  if (data.subjects.some((subject) => subject.name.toLowerCase() === trimmed.toLowerCase())) {
+    return { ok: false, data, error: `“${trimmed}” already exists.` };
+  }
+  const subject: StudySubject = {
+    id: studyId("subject"),
+    name: trimmed,
+    color: SUBJECT_COLORS[data.subjects.length % SUBJECT_COLORS.length],
+    createdAt: now,
+  };
+  return { ok: true, data: { ...data, subjects: [...data.subjects, subject] }, value: subject };
+}
+
+/** Removing a subject removes its material and its sessions, and clears the
+ * timer if it pointed at that subject. Nothing is left orphaned. */
+export function removeSubject(data: StudyData, subjectId: string): StudyData {
+  const timer: StudyTimer =
+    data.timer.subjectId === subjectId ? { ...data.timer, subjectId: null } : data.timer;
+  return {
+    ...data,
+    subjects: data.subjects.filter((subject) => subject.id !== subjectId),
+    documents: data.documents.filter((document) => document.subjectId !== subjectId),
+    cards: data.cards.filter((card) => card.subjectId !== subjectId),
+    sessions: data.sessions.filter((session) => session.subjectId !== subjectId),
+    conversations: data.conversations.map((conversation) =>
+      conversation.subjectId === subjectId ? { ...conversation, subjectId: null } : conversation,
+    ),
+    timer,
+  };
+}
+
+export function addDocument(
+  data: StudyData,
+  input: { subjectId: string; title: string; text: string; kind?: StudyDocumentKind; pages?: number },
+  now = Date.now(),
+): StudyChange<StudyDocument> {
+  if (!data.subjects.some((subject) => subject.id === input.subjectId)) {
+    return { ok: false, data, error: "Choose a subject first." };
+  }
+  const text = cleanText(input.text, MAX_STORED_DOCUMENT_TEXT);
+  if (!text) return { ok: false, data, error: "This material has no readable text." };
+  // Refused, never cut: a silently shortened chapter is worse than a refusal.
+  if (text.length > MAX_DOCUMENT_TEXT) {
+    return {
+      ok: false,
+      data,
+      error: `Material must be ${MAX_DOCUMENT_TEXT.toLocaleString()} characters or fewer.`,
+    };
+  }
+  if (data.documents.length >= MAX_DOCUMENTS) {
+    return { ok: false, data, error: `You can keep up to ${MAX_DOCUMENTS} materials.` };
+  }
+  const document: StudyDocument = {
+    id: studyId("document"),
+    subjectId: input.subjectId,
+    title: cleanText(input.title, MAX_DOCUMENT_TITLE) || "Untitled material",
+    text,
+    addedAt: now,
+    kind: input.kind === "pdf" ? "pdf" : "text",
+    pages: Math.max(0, Math.min(10_000, Math.round(Number(input.pages) || 0))),
+    notes: "",
+  };
+  return { ok: true, data: { ...data, documents: [...data.documents, document] }, value: document };
+}
+
+export function removeDocument(data: StudyData, documentId: string): StudyData {
+  return {
+    ...data,
+    documents: data.documents.filter((document) => document.id !== documentId),
+    cards: data.cards.map((card) => (card.documentId === documentId ? { ...card, documentId: null } : card)),
+    conversations: data.conversations.map((conversation) =>
+      conversation.documentId === documentId ? { ...conversation, documentId: null } : conversation,
+    ),
+  };
+}
+
+/** Notes are stored on the document without trimming, so trailing spaces and
+ *  indentation survive while the person types. */
+export function setDocumentNotes(data: StudyData, documentId: string, notes: string): StudyData {
+  const value = cleanKeep(notes, MAX_DOCUMENT_NOTES);
+  return { ...data, documents: data.documents.map((doc) => (doc.id === documentId ? { ...doc, notes: value } : doc)) };
+}
+
+export function setDocumentPages(data: StudyData, documentId: string, pages: number): StudyData {
+  const count = Math.max(0, Math.min(10_000, Math.round(Number(pages) || 0)));
+  return { ...data, documents: data.documents.map((doc) => (doc.id === documentId ? { ...doc, pages: count } : doc)) };
+}
+
+export function conversationTitleFrom(text: string): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  if (!line) return "New chat";
+  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
+}
+
+export function createConversation(
+  data: StudyData,
+  input: { subjectId?: string | null; documentId?: string | null } = {},
+  now = Date.now(),
+): StudyChange<StudyConversation> {
+  if (data.conversations.length >= MAX_CONVERSATIONS) {
+    return { ok: false, data, error: `You can keep up to ${MAX_CONVERSATIONS} conversations. Delete an old one first.` };
+  }
+  const subjectId = input.subjectId && data.subjects.some((subject) => subject.id === input.subjectId) ? input.subjectId : null;
+  const documentId = input.documentId && data.documents.some((document) => document.id === input.documentId) ? input.documentId : null;
+  const conversation: StudyConversation = {
+    id: studyId("chat"),
+    title: "New chat",
+    subjectId,
+    documentId,
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+  };
+  return { ok: true, data: { ...data, conversations: [conversation, ...data.conversations] }, value: conversation };
+}
+
+/** Appends one message and moves the conversation to the top. The first user
+ *  message names the conversation. An assistant message may keep markdown
+ *  whitespace, so its text is stored as written. */
+export function appendConversationMessage(
+  data: StudyData,
+  conversationId: string,
+  input: { role: StudyMessageRole; text: string; failed?: boolean },
+  now = Date.now(),
+): StudyChange<StudyMessage> {
+  const conversation = data.conversations.find((item) => item.id === conversationId);
+  if (!conversation) return { ok: false, data, error: "This conversation no longer exists." };
+  const text = cleanKeep(input.text, MAX_MESSAGE_TEXT);
+  if (!text.trim()) return { ok: false, data, error: "The message is empty." };
+  if (conversation.messages.length >= MAX_MESSAGES_PER_CONVERSATION) {
+    return { ok: false, data, error: "This conversation is full. Start a new chat." };
+  }
+  const message: StudyMessage = {
+    id: studyId("message"),
+    role: input.role === "assistant" ? "assistant" : "user",
+    text,
+    at: now,
+    ...(input.failed === true ? { failed: true } : {}),
+  };
+  const title = conversation.messages.length === 0 && message.role === "user" ? conversationTitleFrom(text) : conversation.title;
+  const updated: StudyConversation = {
+    ...conversation,
+    title,
+    updatedAt: now,
+    messages: [...conversation.messages, message],
+  };
+  return {
+    ok: true,
+    data: { ...data, conversations: [updated, ...data.conversations.filter((item) => item.id !== conversationId)] },
+    value: message,
+  };
+}
+
+export function renameConversation(data: StudyData, conversationId: string, title: string, now = Date.now()): StudyChange<StudyConversation> {
+  const conversation = data.conversations.find((item) => item.id === conversationId);
+  if (!conversation) return { ok: false, data, error: "This conversation no longer exists." };
+  const nextTitle = cleanText(title, MAX_CONVERSATION_TITLE) || "New chat";
+  const updated = { ...conversation, title: nextTitle, updatedAt: now };
+  return { ok: true, data: { ...data, conversations: [updated, ...data.conversations.filter((item) => item.id !== conversationId)] }, value: updated };
+}
+
+export function deleteConversation(data: StudyData, conversationId: string): StudyData {
+  return { ...data, conversations: data.conversations.filter((item) => item.id !== conversationId) };
+}
+
+const cardKindOf = (value: unknown): StudyCardKind => (value === "question" ? "question" : "card");
+
+/** A card is due when its scheduled time has passed. Duplicate prompts in one
+ * subject are refused, because two identical prompts hide each other. */
+export function addCard(
+  data: StudyData,
+  input: { subjectId: string; documentId?: string | null; kind?: StudyCardKind; front: string; back: string },
+  now = Date.now(),
+): StudyChange<StudyCard> {
+  if (!data.subjects.some((subject) => subject.id === input.subjectId)) {
+    return { ok: false, data, error: "Choose a subject first." };
+  }
+  const front = cleanText(input.front, MAX_CARD_FRONT);
+  const back = cleanText(input.back, MAX_CARD_BACK);
+  if (!front) return { ok: false, data, error: "Enter the prompt or question." };
+  if (!back) return { ok: false, data, error: "Enter the answer." };
+  if (data.cards.length >= MAX_CARDS) {
+    return { ok: false, data, error: `You can keep up to ${MAX_CARDS} cards.` };
+  }
+  if (data.cards.some((card) => card.subjectId === input.subjectId && card.front.toLowerCase() === front.toLowerCase())) {
+    return { ok: false, data, error: "This subject already has a card with that prompt." };
+  }
+  const documentId = input.documentId && data.documents.some((document) => document.id === input.documentId)
+    ? input.documentId
+    : null;
+  const card: StudyCard = {
+    id: studyId("card"),
+    subjectId: input.subjectId,
+    documentId,
+    kind: cardKindOf(input.kind),
+    front,
+    back,
+    createdAt: now,
+    box: 0,
+    dueAt: now,
+    reviews: 0,
+    lastReviewedAt: null,
+  };
+  return { ok: true, data: { ...data, cards: [...data.cards, card] }, value: card };
+}
+
+export function removeCard(data: StudyData, cardId: string): StudyData {
+  return { ...data, cards: data.cards.filter((card) => card.id !== cardId) };
+}
+
+export type StudyCardGrade = "again" | "good" | "easy";
+
+/** Grading moves the card between boxes: again sends it back to 0 and it is due
+ * at once, good moves one box, easy moves two. The next due time comes from the
+ * box, so a well-known card stops appearing in every practice session. */
+export function gradeCard(data: StudyData, cardId: string, grade: StudyCardGrade, now = Date.now()): StudyData {
+  const cards = data.cards.map((card) => {
+    if (card.id !== cardId) return card;
+    const step = grade === "again" ? -MAX_CARD_BOX : grade === "easy" ? 2 : 1;
+    const box = Math.min(MAX_CARD_BOX, Math.max(0, card.box + step));
+    return {
+      ...card,
+      box,
+      dueAt: now + CARD_BOX_DAYS[box] * 24 * 60 * 60 * 1000,
+      reviews: card.reviews + 1,
+      lastReviewedAt: now,
+    };
+  });
+  return { ...data, cards };
+}
+
+/** The practice order: due cards first, lowest box first. `includeFuture` takes
+ * cards that are not due yet, for a deliberate extra round. */
+export function practiceQueue(
+  data: StudyData,
+  options: { subjectId?: string | null; includeFuture?: boolean; limit?: number } = {},
+  now = Date.now(),
+): StudyCard[] {
+  const requested = options.limit ?? (options.includeFuture ? PRACTICE_ALL_LIMIT : PRACTICE_DUE_LIMIT);
+  const limit = Math.min(MAX_CARDS, Math.max(1, Math.round(requested)));
+  return data.cards
+    .filter(
+      (card) =>
+        (!options.subjectId || card.subjectId === options.subjectId) &&
+        (options.includeFuture === true || card.dueAt <= now),
+    )
+    .sort((a, b) => a.box - b.box || a.dueAt - b.dueAt || a.createdAt - b.createdAt)
+    .slice(0, limit);
+}
+
+export interface StudyCardStats {
+  total: number;
+  due: number;
+  perSubject: Record<string, { total: number; due: number }>;
+}
+
+export function cardStats(data: StudyData, now = Date.now()): StudyCardStats {
+  const stats: StudyCardStats = { total: 0, due: 0, perSubject: {} };
+  for (const card of data.cards) {
+    const due = card.dueAt <= now;
+    stats.total += 1;
+    if (due) stats.due += 1;
+    const entry = stats.perSubject[card.subjectId] ?? { total: 0, due: 0 };
+    entry.total += 1;
+    if (due) entry.due += 1;
+    stats.perSubject[card.subjectId] = entry;
+  }
+  return stats;
+}
+
+/** Sessions shorter than 30 seconds are noise, not study time. Newest first. */
+export function addSession(
+  data: StudyData,
+  input: {
+    subjectId: string | null;
+    kind: StudyKind;
+    startedAt: number;
+    endedAt: number;
+    seconds: number;
+    notes?: string;
+  },
+): StudyChange<StudySessionRecord> {
+  const seconds = Math.min(MAX_SESSION_SECONDS, Math.max(0, Math.round(input.seconds)));
+  if (seconds < MIN_SESSION_SECONDS) {
+    return { ok: false, data, error: "A session under 30 seconds is not saved." };
+  }
+  const subjectId =
+    input.subjectId && data.subjects.some((subject) => subject.id === input.subjectId)
+      ? input.subjectId
+      : null;
+  const session: StudySessionRecord = {
+    id: studyId("session"),
+    subjectId,
+    kind: kindOf(input.kind),
+    startedAt: input.startedAt,
+    endedAt: input.endedAt,
+    seconds,
+    notes: cleanText(input.notes, MAX_SESSION_NOTES),
+  };
+  const sessions = [session, ...data.sessions].slice(0, MAX_SESSIONS);
+  return { ok: true, data: { ...data, sessions }, value: session };
+}
+
+export function startTimer(data: StudyData, subjectId: string | null, kind: StudyKind, now = Date.now()): StudyData {
+  return {
+    ...data,
+    timer: {
+      startedAt: now,
+      accumulatedSeconds: 0,
+      subjectId: subjectId && data.subjects.some((subject) => subject.id === subjectId) ? subjectId : null,
+      kind: kindOf(kind),
+    },
+  };
+}
+
+export function pauseTimer(data: StudyData, now = Date.now()): StudyData {
+  if (data.timer.startedAt === null) return data;
+  const accumulatedSeconds = Math.min(
+    MAX_SESSION_SECONDS,
+    data.timer.accumulatedSeconds + Math.max(0, Math.round((now - data.timer.startedAt) / 1000)),
+  );
+  return { ...data, timer: { ...data.timer, startedAt: null, accumulatedSeconds } };
+}
+
+export function resumeTimer(data: StudyData, now = Date.now()): StudyData {
+  if (data.timer.startedAt !== null) return data;
+  if (data.timer.accumulatedSeconds <= 0) return startTimer(data, data.timer.subjectId, data.timer.kind, now);
+  return { ...data, timer: { ...data.timer, startedAt: now } };
+}
+
+export function resetTimer(data: StudyData): StudyData {
+  return {
+    ...data,
+    timer: { startedAt: null, accumulatedSeconds: 0, subjectId: data.timer.subjectId, kind: data.timer.kind },
+  };
+}
+
+export function elapsedSeconds(timer: StudyTimer, now = Date.now()): number {
+  const live = timer.startedAt === null ? 0 : Math.max(0, Math.round((now - timer.startedAt) / 1000));
+  return Math.min(MAX_SESSION_SECONDS, timer.accumulatedSeconds + live);
+}
+
+/** Stops the timer and saves the session in one step. A too-short session
+ * returns an error and leaves the timer untouched, so the user can keep going. */
+export function finishTimer(data: StudyData, notes: string, now = Date.now()): StudyChange<StudySessionRecord> {
+  const timer = data.timer;
+  const seconds = elapsedSeconds(timer, now);
+  const startedAt = timer.startedAt === null
+    ? now - timer.accumulatedSeconds * 1000
+    : now - seconds * 1000;
+  const saved = addSession(data, {
+    subjectId: timer.subjectId,
+    kind: timer.kind,
+    startedAt,
+    endedAt: now,
+    seconds,
+    notes,
+  });
+  if (!saved.ok) return saved;
+  return { ...saved, data: resetTimer(saved.data) };
+}
+
+export interface StudyStats {
+  subjectCount: number;
+  documentCount: number;
+  sessionCount: number;
+  totalSeconds: number;
+  weekSeconds: number;
+  weekSessions: number;
+  subjectTotals: Record<string, number>;
+}
+
+/** `weekSeconds` covers the last seven days, measured from each session's end. */
+export function studyStats(data: StudyData, now = Date.now()): StudyStats {
+  const weekStart = now - 7 * 24 * 60 * 60 * 1000;
+  const subjectTotals: Record<string, number> = {};
+  let totalSeconds = 0;
+  let weekSeconds = 0;
+  let weekSessions = 0;
+  for (const session of data.sessions) {
+    totalSeconds += session.seconds;
+    if (session.subjectId) subjectTotals[session.subjectId] = (subjectTotals[session.subjectId] ?? 0) + session.seconds;
+    if (session.endedAt >= weekStart) {
+      weekSeconds += session.seconds;
+      weekSessions += 1;
+    }
+  }
+  return {
+    subjectCount: data.subjects.length,
+    documentCount: data.documents.length,
+    sessionCount: data.sessions.length,
+    totalSeconds,
+    weekSeconds,
+    weekSessions,
+    subjectTotals,
+  };
+}
+
+export function formatStudyDuration(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  if (safe < 60) return `${safe} s`;
+  if (safe < 3600) return `${Math.round(safe / 60)} min`;
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.round((safe % 3600) / 60);
+  return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
+}
+
+/** Timer readout: 04:12, or 1:04:12 past the hour. */
+export function formatClock(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const rest = safe % 60;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return hours > 0 ? `${hours}:${pad(minutes)}:${pad(rest)}` : `${pad(minutes)}:${pad(rest)}`;
+}
+
+export function documentTitleFromFile(fileName: string): string {
+  const base = fileName.replace(/^.*[\\/]/, "").replace(/\.[^.]+$/, "").trim();
+  return (base || "Untitled material").slice(0, MAX_DOCUMENT_TITLE);
+}

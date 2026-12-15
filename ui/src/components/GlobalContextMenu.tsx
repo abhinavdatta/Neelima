@@ -4,7 +4,7 @@ import { resetTask, setState } from "../store";
 import { addWorkspace } from "./Sidebar";
 import { Icon } from "./Icon";
 import { ContextMenu } from "./ContextMenu";
-import { isDesktopPlatform } from "../platform";
+import { isDesktopPlatform, platformOs } from "../platform";
 
 /** App-wide right-click actions. Editable controls and file rows retain their
  * native or specialized menus, while all other app surfaces share one menu. */
@@ -17,7 +17,10 @@ export function GlobalContextMenu({ children }: { children: ComponentChildren })
     const row = target.closest<HTMLElement>(".ft-row");
     return !!row && !row.hasAttribute("aria-expanded");
   };
-  return <div id="app" onContextMenu={(event: MouseEvent) => {
+  // The runtime OS is published on the app root so the stylesheet can keep the
+  // mobile bottom navigation for mobile builds without switching a narrow
+  // desktop window into it.
+  return <div id="app" data-platform={platformOs()} onContextMenu={(event: MouseEvent) => {
     const target = event.target as HTMLElement | null;
     if (!target || target.closest(".context-menu")) return;
     if (editable(target) || fileRowOwnsMenu(target)) return;

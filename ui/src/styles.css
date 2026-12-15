@@ -542,6 +542,10 @@ code, pre { font: 12px/1.45 "Cascadia Code", Consolas, monospace; }
 .provider-return { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 32px; padding: 0 10px; border-radius: 8px; color: #59766b; white-space: nowrap; }
 .provider-return:hover { background: #f1f6f4; color: #273530; }
 .provider-host { position: relative; display: flex; flex: 1; min-height: 0; align-items: center; justify-content: center; overflow: hidden; }
+/* Notifications while the native provider webview is open. This strip is part of
+   the page flow above the host, so it can never be painted over by the webview. */
+.provider-notices { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 8px 18px 0; max-height: 40vh; overflow-y: auto; }
+.provider-notices .toast { display: flex; align-items: flex-start; gap: 8px; max-width: none; }
 .provider-auth-card { width: min(100% - 32px, 430px); display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 30px; border: 1px solid #e8edeb; border-radius: 18px; background: rgba(255,255,255,.88); box-shadow: 0 14px 42px rgba(48, 73, 64,.08); text-align: center; }
 .provider-auth-mark { display: grid; place-items: center; width: 46px; height: 46px; border-radius: 14px; background: #8fd9b6; color: #14a866; }
 .provider-status-line { display: flex; align-items: center; gap: 8px; color: #728a81; font-size: 12px; }
@@ -1352,6 +1356,39 @@ button { color: inherit; }
 .theme-file-button { position: relative; display: inline-flex; align-items: center; min-height: 30px; padding: 0 9px; border: 1px solid #dee4e2; border-radius: 8px; cursor: pointer; }
 .theme-file-button:hover { background: #f3f6f5; }
 .theme-file-button input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+/* Custom palette → aurora colours: three colour pickers that write the
+   --theme-aurora-* tokens into the theme code. Round swatch, label beside it. */
+.custom-theme-aurora {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.custom-theme-aurora .custom-theme-swatch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #dee4e2;
+  border-radius: 10px;
+  background: #f8faf9;
+  font-size: 11px;
+  cursor: pointer;
+}
+.custom-theme-aurora .custom-theme-swatch .dim { display: block; }
+.custom-theme-aurora input[type="color"] {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--v-line-2, #cfd8d3);
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.custom-theme-aurora input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+.custom-theme-aurora input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 50%; }
+[data-theme="dark"] .custom-theme-aurora .custom-theme-swatch { background: #171f1c; border-color: #41524c; }
+[data-theme="custom"] .custom-theme-aurora .custom-theme-swatch { background: var(--theme-raised); border-color: var(--theme-border); }
 .custom-theme-editor textarea { width: 100%; min-height: 190px; resize: vertical; padding: 11px; border: 1px solid #dee4e2; border-radius: 10px; color: #2e3e38; background: #f8faf9; font: 12px/1.5 "Cascadia Code", Consolas, monospace; }
 .custom-theme-help, .custom-theme-error { margin: 0; color: #738d83; font-size: 11px; line-height: 1.45; }
 .custom-theme-error { color: #b43c3c; }
@@ -1372,35 +1409,7 @@ button { color: inherit; }
 
 @media (max-width: 767px) {
   body { overflow: hidden; }
-  #app { display: block; }
-  .sidebar {
-    position: fixed;
-    z-index: 100;
-    left: 10px;
-    right: 10px;
-    /* The application status footer owns the last 26px of the viewport.
-       Keep the floating navigation above it instead of covering it. */
-    bottom: 36px;
-    width: auto;
-    min-width: 0;
-    height: 64px;
-    padding: 0 12px;
-    flex-direction: row;
-    border: 1px solid rgba(255,255,255,.8);
-    border-radius: 22px;
-    background: rgba(255,255,255,.94);
-    box-shadow: 0 8px 24px rgba(48, 73, 64,.12);
-    backdrop-filter: blur(18px);
-  }
-  .rail-column { width: auto; min-width: 0; height: 100%; flex: 1; flex-direction: row; align-items: center; overflow: visible; }
-  .rail-nav { width: auto; flex: 1; flex-direction: row; justify-content: space-around; gap: 6px; padding: 0; }
-  .rail-footer { display: flex; align-items: center; width: auto; height: 100%; margin-top: 0; padding: 0 0 0 8px; border-top: 0; border-left: 1px solid rgba(90, 119, 107, .2); background: transparent; }
-  .rail-bottom { flex: none; flex-direction: row; gap: 4px; margin: 0; padding: 0; }
-  .rail-button, .rail-logo { width: 40px; min-width: 40px; height: 40px; flex-direction: row; gap: 0; border-radius: 13px; }
-  .rail-label { display: none; }
-  .rail-popover { left: 10px; right: 10px; bottom: 84px; top: auto; width: auto; max-height: 56dvh; }
   .window-shell { height: 100dvh; }
-  .main-panel { width: auto; height: calc(100dvh - 110px); margin: 10px 10px 10px; padding: 0 18px; border-radius: 24px; overflow-y: auto; }
   .titlebar { height: 54px; grid-template-columns: 1fr auto; gap: 6px; }
   .topbar-context { display: none; }
   .topbar-right { gap: 3px; }
@@ -1430,6 +1439,69 @@ button { color: inherit; }
   .prompt-chips button { height: 28px; font-size: 10.5px; }
   .filetree { width: 100%; }
 }
+
+/* The floating bottom navigation and its card shell are mobile-OS patterns.
+   A narrow desktop window keeps the desktop rail and the flex shell, so
+   resizing never switches the navigation mode. The runtime OS is published on
+   #app by GlobalContextMenu, so these rules are OS-scoped and NOT inside a
+   width query: a 1024 px Android tablet keeps the touch navigation, and a
+   700 px Windows window keeps its desktop rail. The safe-area insets keep the
+   bar above a notch or a gesture bar on iOS and Android. */
+#app[data-platform="android"],
+#app[data-platform="ios"] { display: block; }
+#app[data-platform="android"] .sidebar,
+#app[data-platform="ios"] .sidebar {
+  position: fixed;
+  z-index: 100;
+  left: 10px;
+  right: 10px;
+  /* The application status footer owns the last 26px of the viewport.
+     Keep the floating navigation above it instead of covering it, and add
+     the device safe area at the bottom edge. */
+  bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+    width: auto;
+    min-width: 0;
+    height: 64px;
+    padding: 0 12px;
+    flex-direction: row;
+    border: 1px solid rgba(255,255,255,.8);
+    border-radius: 22px;
+    background: rgba(255,255,255,.94);
+    box-shadow: 0 8px 24px rgba(48, 73, 64,.12);
+    backdrop-filter: blur(18px);
+  }
+  #app[data-platform="android"] .rail-column,
+  #app[data-platform="ios"] .rail-column { width: auto; min-width: 0; height: 100%; flex: 1; flex-direction: row; align-items: center; overflow: visible; }
+  #app[data-platform="android"] .rail-nav,
+  #app[data-platform="ios"] .rail-nav { width: auto; flex: 1; flex-direction: row; justify-content: space-around; gap: 6px; padding: 0; }
+  #app[data-platform="android"] .rail-footer,
+  #app[data-platform="ios"] .rail-footer { display: flex; align-items: center; width: auto; height: 100%; margin-top: 0; padding: 0 0 0 8px; border-top: 0; border-left: 1px solid rgba(90, 119, 107, .2); background: transparent; }
+  #app[data-platform="android"] .rail-bottom,
+  #app[data-platform="ios"] .rail-bottom { flex: none; flex-direction: row; gap: 4px; margin: 0; padding: 0; }
+  #app[data-platform="android"] .rail-button,
+  #app[data-platform="android"] .rail-logo,
+  #app[data-platform="ios"] .rail-button,
+  #app[data-platform="ios"] .rail-logo { width: 40px; min-width: 40px; height: 40px; flex-direction: row; gap: 0; border-radius: 13px; }
+  #app[data-platform="android"] .rail-label,
+  #app[data-platform="ios"] .rail-label { display: none; }
+  #app[data-platform="android"] .rail-popover,
+  #app[data-platform="ios"] .rail-popover { left: 10px; right: 10px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); top: auto; width: auto; max-height: 56dvh; }
+  #app[data-platform="android"] .main-panel,
+  #app[data-platform="ios"] .main-panel { width: auto; height: calc(100dvh - 110px - env(safe-area-inset-bottom, 0px)); margin: 10px 10px 10px; padding: 0 18px; border-radius: 24px; overflow-y: auto; }
+
+/* A phone-width desktop window keeps the desktop shell, so it must not reserve
+   the mobile dock's band. Only the mobile OSes get that padding. */
+@media (max-width: 767px) {
+  #app[data-platform="android"] .window-shell,
+  #app[data-platform="ios"] .window-shell { padding-bottom: 108px; }
+}
+@media (pointer: coarse) and (min-width: 768px) {
+  #app[data-platform="android"] .rail-button,
+  #app[data-platform="ios"] .rail-button,
+  #app[data-platform="android"] .rail-logo,
+  #app[data-platform="ios"] .rail-logo { width: 44px; min-width: 44px; height: 44px; }
+}
+
 @media (max-width: 420px) {
   .main-panel { padding-left: 14px; padding-right: 14px; }
   .titlebar { gap: 2px; }
@@ -2094,3 +2166,106 @@ html.party-mode #app { animation: egg-party 2s linear infinite; }
 [data-theme="dark"] .slash-skill-picker button { color: #eef2f1; }
 [data-theme="dark"] .slash-skill-picker button small, [data-theme="dark"] .slash-skill-note { color: #90a79f; }
 [data-theme="dark"] .slash-skill-picker button:hover, [data-theme="dark"] .slash-skill-picker .slash-skill-active { background: #3a4943; }
+
+/* Settings → Sound effects stacks its tiles in one column: Sounds, then Event
+   sounds, then the folder. Nothing sits side by side, so a tile never becomes
+   narrow enough to squeeze a control into a 30 px strip.
+
+   Specificity is load-bearing here. `themeStyles.css` sets
+   `:root[data-style="…"] #app .settings-block` to a 190 px + 1fr grid and is
+   imported after this file, so an equal-specificity rule here loses and every
+   tile returns to two columns (the copy in the narrow rail, the controls
+   crushed beside it). Each rule below therefore adds the `section` element to
+   `#app .settings-panel > section.sound-settings`, which is one element more
+   than that theme rule. Keep the shape when editing.
+
+   The tiles stack label above control and every control takes the full tile
+   width, so one layout serves desktop, tablet and phone. */
+#app .settings-panel > section.sound-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  /* The page is the canvas; the tiles are its only surfaces. */
+  padding: 18px 0 0;
+  background: transparent;
+  border: 0;
+}
+#app .settings-panel > section.sound-settings .settings-page-head { margin-bottom: 2px; }
+#app .settings-panel > section.sound-settings .settings-block,
+#app .settings-panel > section.sound-settings .settings-block:first-of-type {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--v-line, #e4e9e4);
+  border-radius: var(--v-r-md, 14px);
+  background: var(--v-surface, #ffffff);
+  align-items: stretch;
+}
+#app .settings-panel > section.sound-settings .settings-copy p { max-width: 62ch; }
+#app .settings-panel > section.sound-settings .sound-controls,
+#app .settings-panel > section.sound-settings .sound-events,
+#app .settings-panel > section.sound-settings .sound-folder {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+#app .settings-panel > section.sound-settings .glow-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+#app .settings-panel > section.sound-settings .field-row,
+#app .settings-panel > section.sound-settings .field-row:first-of-type {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 0;
+  border-top: 0;
+}
+#app .settings-panel > section.sound-settings .field-controls {
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#app .settings-panel > section.sound-settings .sound-volume .field-controls { align-items: center; }
+#app .settings-panel > section.sound-settings input[type="range"] {
+  width: 100%;
+  max-width: 320px;
+  accent-color: var(--v-accent, #14a866);
+}
+#app .settings-panel > section.sound-settings .sound-events .field-controls select {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+#app .settings-panel > section.sound-settings .sound-events .field-controls .ghost { flex: 0 0 auto; }
+#app .settings-panel > section.sound-settings .sound-dir {
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--v-muted, #8ba098);
+  overflow-wrap: anywhere;
+}
+#app .settings-panel > section.sound-settings .sound-folder .inline-icon-button { justify-content: flex-start; }
+#app .settings-panel > section.sound-settings .row-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+}
+
+/* Phone widths keep the stack; only the breathing room shrinks. */
+@media (max-width: 700px) {
+  #app .settings-panel > section.sound-settings .settings-block { padding: 14px; }
+  #app .settings-panel > section.sound-settings .sound-events .field-controls select { flex: 1 1 100%; }
+}
+
+/* Touch screens: every sound control keeps a full-width, 40 px target. */
+@media (pointer: coarse) {
+  #app .settings-panel > section.sound-settings .field-row select,
+  #app .settings-panel > section.sound-settings .field-row button,
+  #app .settings-panel > section.sound-settings .glow-option { min-height: 40px; }
+  #app .settings-panel > section.sound-settings input[type="range"] { height: 32px; }
+}

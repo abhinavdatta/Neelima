@@ -8,8 +8,11 @@ export const THEME_STYLES = ["material_you", "expressive_you", "material_ui", "l
 /** Styles withdrawn from the picker. Their saved id is kept on disk, but the
  *  application resolves it to DEFAULT_THEME_STYLE, so a user who selected one
  *  gets a working interface rather than a style that is no longer offered.
- *  Removing an id from this list re-enables the style with no other change. */
-export const UNAVAILABLE_THEME_STYLES = ["material_ui", "liquid_glass"] as const satisfies readonly ThemeStyle[];
+ *  Removing an id from this list re-enables the style with no other change.
+ *
+ *  Theme development is paused for now: only the Original Neelima UI is drawn.
+ *  The experimental implementations remain in the codebase, inactive. */
+export const UNAVAILABLE_THEME_STYLES = ["expressive_you", "material_ui", "liquid_glass"] as const satisfies readonly ThemeStyle[];
 
 /** Styles the picker may offer. Derived from the two lists above. */
 export const AVAILABLE_THEME_STYLES = THEME_STYLES.filter(

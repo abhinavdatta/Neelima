@@ -4,12 +4,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
-import type { AppearanceSettings, ColorPalette, CustomCombination, GlassMaterial, GlowIntensity, Settings, ThemeStyle } from "../types";
+import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, CustomCombination, GlowIntensity, Settings } from "../types";
 import { Icon } from "./Icon";
-import { loadLiquidGlassElement } from "../liquidGlass";
-import { DEFAULT_CUSTOM_THEME, parseCustomTheme } from "../theme";
-import { THEME_PRESETS, activePreset, presetThemeJson, swatchColors } from "../themePresets";
+import { DEFAULT_CUSTOM_THEME, parseCustomTheme, setThemeColor, themeColorHex } from "../theme";
+import type { ThemeToken } from "../theme";
+import { DARK_THEME_PRESETS, LIGHT_THEME_PRESETS, THEME_PRESETS, activePreset, presetThemeJson, swatchColors } from "../themePresets";
 import {
+  AURORA_BRIGHTNESSES,
+  AURORA_SPEEDS,
+  AURORA_STYLES,
   CUSTOM_COMBINATION_ID,
   DEFAULT_APPEARANCE,
   REFRESHED_COLORS,
@@ -26,6 +29,10 @@ import {
   WALLPAPER_THEME_TOKENS,
 } from "../refreshedPalette";
 import {
+  withAurora,
+  withAuroraBrightness,
+  withAuroraSpeed,
+  withAuroraStyle,
   withCombination,
   withCosmicPreset,
   withCustomCombination,
@@ -38,13 +45,28 @@ import { ApiProvidersPane } from "./ApiProvidersPane";
 import type { LegalPageId } from "../legal/legal";
 import { ConfirmDialog } from "./ui";
 import { trapTab } from "../focusTrap";
-import { isThemeStyleAvailable, normalizeThemeStyle, storedThemeStyleIsUnavailable, THEME_STYLE_OPTIONS, WALLPAPER_ADAPTIVE_THEME_STYLES } from "../themeStyle";
+import { normalizeThemeStyle } from "../themeStyle";
+import { openMotionLab } from "../motion/labUnlock";
+import {
+  DEVELOPER_VISIBILITY_EVENT,
+  developerEnabled,
+  developerHidden,
+  disableDeveloper,
+  enableDeveloper,
+  openDeveloper,
+  setDeveloperHidden,
+} from "../developer/open";
+import { usesAutoHideNavigation } from "../platform";
+import { NAV_HIDE_DELAY_OPTIONS, navHideDelayMs } from "../navAutoHide";
+import type { SoundEventId, SoundEffectsSettings } from "../types";
+import { SOUND_EVENTS, SOUND_TONES, clearSoundCache, normalizeSoundEffects, playSoundEvent } from "../soundEffects";
+import { AuroraFlower } from "./AuroraFlower";
 
 // SEC-002: automatic project context is opt-in. A missing setting must never
 // read as enabled in the UI either, even before the backend snapshot arrives.
 const DEFAULT_CONTEXT = { enabled: false, web_budget_tokens: 6000, local_budget_tokens: 2500, max_files: 12 };
 
-export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | null } = {}) {
+export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperColor?: string | null; mode?: "coding" | "study" } = {}) {
   const s = useStore();
   const [draft, setDraft] = useState<Settings | null>(s.settings);
   const [adding, setAdding] = useState(false);
@@ -53,11 +75,26 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
   const [newAdapter, setNewAdapter] = useState("");
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState("appearance");
-  const [appearanceSubTab, setAppearanceSubTab] = useState<"mode" | "themes">("mode");
-  const [previewingTheme, setPreviewingTheme] = useState<ThemeStyle | null>(null);
+  const [appearanceSubTab, setAppearanceSubTab] = useState<"main" | "aurora">("main");
   const [providerSubTab, setProviderSubTab] = useState<"browser" | "api">("browser");
   const [aboutTab, setAboutTab] = useState<"overview" | "changelog">("overview");
   const [legalPage, setLegalPage] = useState<LegalPageId>("terms");
+  const [devEnabled, setDevEnabled] = useState(() => developerEnabled());
+  const [devHidden, setDevHidden] = useState(() => developerHidden());
+  // Settings stays mounted while closed, so re-read the developer flags each
+  // time the dialog opens instead of trusting the boot-time snapshot.
+  useEffect(() => {
+    if (s.settingsOpen) {
+      setDevEnabled(developerEnabled());
+      setDevHidden(developerHidden());
+    }
+  }, [s.settingsOpen]);
+  // The shortcut can reveal a hidden entry while this dialog is open.
+  useEffect(() => {
+    const onVisibility = () => setDevHidden(developerHidden());
+    window.addEventListener(DEVELOPER_VISIBILITY_EVENT, onVisibility);
+    return () => window.removeEventListener(DEVELOPER_VISIBILITY_EVENT, onVisibility);
+  }, []);
   // The licence inventory is a few hundred kilobytes of generated data. Load
   // it only when the Legal tab is opened so the app shell stays small.
   const [legalPane, setLegalPane] = useState<null | typeof import("./LegalPane").LegalSettings>(null);
@@ -72,6 +109,9 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
   const [localModels, setLocalModels] = useState<{ ollama: string[]; lmstudio: string[] }>({ ollama: [], lmstudio: [] });
   const [localStatus, setLocalStatus] = useState<{ ollama: string; lmstudio: string }>({ ollama: "", lmstudio: "" });
   const [appInfo, setAppInfo] = useState<{ version?: string; tauri?: string; os?: string } | null>(null);
+  const [soundFiles, setSoundFiles] = useState<{ file: string; name: string; bytes: number }[]>([]);
+  const [soundDir, setSoundDir] = useState("");
+  const [soundError, setSoundError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string; danger?: boolean; confirmLabel?: string } | null>(null);
   const ask = (title: string, message: string, danger?: boolean, confirmLabel?: string): Promise<boolean> =>
     new Promise((resolve) => setConfirm({ resolve, title, message, danger, confirmLabel }));
@@ -101,22 +141,20 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
     })();
     return () => { alive = false; };
   }, [s.settingsOpen]);
+  // The sound folder is user-owned: rescan it every time the tab opens so a
+  // file dropped while the app runs appears without a restart.
+  useEffect(() => {
+    if (!s.settingsOpen || activeTab !== "sounds") return;
+    void refreshSoundFiles();
+  }, [s.settingsOpen, activeTab]);
   const dirty = !!draft && !!s.settings && JSON.stringify(draft) !== JSON.stringify(s.settings);
+  // Theme selection is frozen to the Original UI. Experimental styles stay in
+  // the codebase but no Settings surface can apply them.
   const restoreSavedThemeStyle = () => {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.style = normalizeThemeStyle(s.settings?.theme_style);
-      document.documentElement.dataset.glassMaterial = s.settings?.glass_material || "standard";
+      document.documentElement.dataset.glassMaterial = "standard";
     }
-    setPreviewingTheme(null);
-  };
-  const previewThemeStyle = (style: ThemeStyle) => {
-    if (style === "liquid_glass") void loadLiquidGlassElement().catch((error) => console.warn("Liquid Glass refraction could not load; using the CSS fallback.", error));
-    if (typeof document !== "undefined") document.documentElement.dataset.style = style;
-    setPreviewingTheme(style);
-  };
-  const chooseThemeStyle = (style: ThemeStyle) => {
-    setDraft((current) => current ? { ...current, theme_style: style } : current);
-    previewThemeStyle(style);
   };
   const close = async () => {
     if (dirty && !(await ask("Discard your unsaved Settings changes?", "Your edits to these Settings will be lost. Saved settings stay as they are."))) return;
@@ -132,7 +170,6 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
   useLayoutEffect(() => {
     if (!s.settingsOpen) return;
     setActiveTab("appearance");
-    setAppearanceSubTab("mode");
     restoreFocus.current = document.activeElement as HTMLElement | null;
     document.getElementById("settings-tab-appearance")?.focus();
     return () => {
@@ -141,11 +178,6 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
       queueMicrotask(() => target?.focus?.());
     };
   }, [s.settingsOpen]);
-  useEffect(() => {
-    if (previewingTheme && s.settingsOpen && typeof document !== "undefined") {
-      document.documentElement.dataset.style = previewingTheme;
-    }
-  }, [previewingTheme, s.settingsOpen, s.settings?.theme, s.settings?.appearance]);
   useEffect(() => {
     if (typeof document !== "undefined" && draft) document.documentElement.dataset.glassMaterial = draft.glass_material || "standard";
   }, [draft?.glass_material, s.settingsOpen]);
@@ -167,7 +199,7 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
     if ((root.dataset.style === "material_ui" || root.dataset.style === "expressive_you") && seed) {
       for (const [token, color] of Object.entries(deriveWallpaperTheme(seed, mode))) root.style.setProperty(token, color);
     }
-  }, [draft?.appearance, draft?.theme, previewingTheme, s.settingsOpen, wallpaperColor, s.settings?.theme, s.settings?.theme_style, s.settings?.appearance, s.settings?.custom_theme]);
+  }, [draft?.appearance, draft?.theme, s.settingsOpen, wallpaperColor, s.settings?.theme, s.settings?.theme_style, s.settings?.appearance, s.settings?.custom_theme]);
   useLayoutEffect(() => {
     if (!s.settingsOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -181,13 +213,52 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
   if (!s.settingsOpen || !draft) return null;
 
   const save = (next: Settings) => setDraft(next);
+  // The auto-hide delay applies to the live rail immediately, so it is saved
+  // on change rather than waiting for the dialog's Save button. Only this field
+  // is written: other unsaved edits in the dialog stay in the draft.
+  const applyNavDelay = async (value: number) => {
+    const ms = navHideDelayMs(value);
+    setDraft((current) => current ? { ...current, nav_autohide_delay_ms: ms } : current);
+    if (!s.settings) return;
+    try {
+      const saved = await cmd.settingsSet({ ...s.settings, nav_autohide_delay_ms: ms });
+      // The draft already carries this value, so the sync effect must not treat
+      // this save as a reason to discard the dialog's other unsaved edits.
+      syncedSettings.current = saved;
+      setState({ settings: saved });
+      toast("success", ms === 0 ? "Navigation will stay visible." : `Navigation hides after ${ms / 1000} s.`);
+    } catch (error) {
+      toast("error", `The navigation delay was not saved: ${String(error)}`);
+    }
+  };
+  // Function declaration (hoisted) so the tab effect above can call it.
+  async function refreshSoundFiles(announce = false) {
+    try {
+      const result = await cmd.soundEffectsList();
+      setSoundDir(result.dir);
+      setSoundFiles(result.files);
+      setSoundError(null);
+      clearSoundCache();
+      if (announce) {
+        toast("info", result.files.length === 1 ? "1 sound file found." : `${result.files.length} sound files found.`);
+      }
+    } catch (error) {
+      setSoundError(`The sound folder could not be read: ${String(error)}`);
+    }
+  }
   const appearance: AppearanceSettings = normalizeAppearance(draft.appearance);
-  // The rendered style, not the raw stored id: a withdrawn style must not
-  // expose controls that belong to an interface the user is not seeing.
-  const renderedThemeStyle = normalizeThemeStyle(draft.theme_style);
-  const wallpaperAdaptiveTheme = (WALLPAPER_ADAPTIVE_THEME_STYLES as readonly string[]).includes(renderedThemeStyle);
-  const unavailableSavedStyle = storedThemeStyleIsUnavailable(draft.theme_style);
-  const chooseGlassMaterial = (glass_material: GlassMaterial) => save({ ...draft, glass_material });
+  const sounds = normalizeSoundEffects(draft.sound_effects);
+  const updateSoundEffects = (patch: Partial<SoundEffectsSettings>) =>
+    save({ ...draft, sound_effects: normalizeSoundEffects({ ...sounds, ...patch }) });
+  const updateSoundEvent = (event: SoundEventId, choice: string) =>
+    updateSoundEffects({ events: { ...sounds.events, [event]: choice } });
+  const previewSound = (event: SoundEventId) => {
+    void playSoundEvent(event, sounds.events[event] ?? "off", sounds.volume);
+  };
+  const openSoundFolder = async () => {
+    try { await cmd.soundEffectsOpenFolder(); }
+    catch (error) { toast("error", `Could not open the sound folder: ${String(error)}`); }
+  };
   // A preset is stored as a custom palette, so the picker has to compare the
   // palette itself rather than the theme name.
   const chosenPreset = draft.theme === "custom" ? activePreset(draft.custom_theme) : null;
@@ -197,9 +268,38 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
     const preset = THEME_PRESETS.find((item) => item.id === id);
     if (preset) save(withCosmicPreset(draft, presetThemeJson(preset)));
   };
+  // Dark and light presets are separate rows so the picker reads as two
+  // intentional families instead of one long mixed strip of circles.
+  const presetSwatches = (presets: typeof THEME_PRESETS, label: string) => (
+    <div class="theme-preset-group">
+      <span class="theme-preset-group-label">{label}</span>
+      <div class="theme-swatches" role="group" aria-label={`${label} colour theme presets`}>
+        {presets.map((preset) => {
+          const tone = swatchColors(preset.colors);
+          const selected = chosenPreset?.id === preset.id;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              class={`theme-swatch theme-preset-${preset.id} ${selected ? "selected" : ""}`}
+              style={{ "--sw-face": tone.face, "--sw-base": tone.base } as any}
+              title={preset.name}
+              aria-label={preset.name}
+              aria-pressed={selected}
+              onClick={() => choosePreset(preset.id)}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
   const choosePalette = (palette: ColorPalette) => save(withPalette(draft, palette));
   const chooseCombination = (combination: string) => save(withCombination(draft, combination));
   const chooseGlow = (glow: GlowIntensity) => save(withGlow(draft, glow));
+  const chooseAurora = (aurora_enabled: boolean) => save(withAurora(draft, aurora_enabled));
+  const chooseAuroraSpeed = (aurora_speed: AuroraSpeed) => save(withAuroraSpeed(draft, aurora_speed));
+  const chooseAuroraStyle = (aurora_style: AuroraStyle) => save(withAuroraStyle(draft, aurora_style));
+  const chooseAuroraBrightness = (aurora_brightness: AuroraBrightness) => save(withAuroraBrightness(draft, aurora_brightness));
   const sampleWallpaper = async (file?: File) => {
     if (!file || !draft) return;
     try {
@@ -290,7 +390,6 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
       const saved = await cmd.settingsSet(draft);
       setState({ settings: saved });
       setDraft(saved);
-      setPreviewingTheme(null);
       const providers = await cmd.providersList();
       setState({ providers });
       toast("success", "Settings saved.");
@@ -356,16 +455,33 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
     }
   };
 
-  const settingsTabs = [
+  const allSettingsTabs = [
     { id: "appearance", label: "Appearance", icon: "spark" },
+    { id: "sounds", label: "Sound effects", icon: "play" },
     { id: "providers", label: "Providers", icon: "grid" },
     { id: "models", label: "Local models", icon: "terminal" },
     { id: "context", label: "Context", icon: "layers" },
     { id: "skills", label: "Skills", icon: "code" },
     { id: "safety", label: "Safety", icon: "shield" },
+    { id: "developer", label: "Developer", icon: "terminal" },
     { id: "legal", label: "Legal & Open Source", icon: "file" },
     { id: "about", label: "About", icon: "info" },
   ] as const;
+  // Study Mode uses the same Settings dialog but hides Coding-only categories
+  // (project context, skills, developer tools). The panels and their stored
+  // values stay intact for Coding.
+  const studyHiddenTabs: string[] = ["context", "skills", "developer"];
+  // Hiding Developer Mode removes its entry from normal Settings navigation;
+  // the panel, its diagnostics and its saved data stay intact.
+  const settingsTabs = allSettingsTabs.filter((tab) =>
+    !(mode === "study" && studyHiddenTabs.includes(tab.id)) && !(tab.id === "developer" && devHidden),
+  );
+  const hideDeveloperMode = () => {
+    setDeveloperHidden(true);
+    setDevHidden(true);
+    setActiveTab("about");
+    toast("info", "Developer Mode is hidden. Press Ctrl + Shift + Alt + D to bring it back.");
+  };
 
   const openLegalDocument = (page: LegalPageId) => {
     setLegalPage(page);
@@ -373,7 +489,7 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
   };
 
   const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? "Settings";
-  const appVersion = appInfo?.version || "0.6.19";
+  const appVersion = appInfo?.version || "0.6.23";
   const appPlatform = appInfo?.os ? appInfo.os.toUpperCase() : "Desktop";
 
   const moveTab = (event: KeyboardEvent) => {
@@ -417,6 +533,7 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
                 role="tab"
                 aria-selected={activeTab === tab.id}
                 aria-label={tab.label}
+                title={tab.label}
                 aria-controls="settings-panel"
                 tabIndex={activeTab === tab.id ? 0 : -1}
                 class={activeTab === tab.id ? "active" : ""}
@@ -434,11 +551,12 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
           <div id="settings-panel" class="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
         {activeTab === "appearance" ? <section class="appearance-settings">
           <SettingsPageHead eyebrow="Interface" title="Appearance">Choose the look and feel of Neelima.</SettingsPageHead>
-          <div class="appearance-subtabs" role="tablist" aria-label="Appearance settings">
-            <button type="button" role="tab" aria-selected={appearanceSubTab === "mode"} class={appearanceSubTab === "mode" ? "active" : ""} onClick={() => setAppearanceSubTab("mode")}>Mode</button>
-            <button type="button" role="tab" aria-selected={appearanceSubTab === "themes"} class={appearanceSubTab === "themes" ? "active" : ""} onClick={() => setAppearanceSubTab("themes")}>Themes</button>
+          <div class="settings-subtabs" role="tablist" aria-label="Appearance section">
+            <button role="tab" type="button" aria-selected={appearanceSubTab === "main"} class={appearanceSubTab === "main" ? "active" : ""} onClick={() => setAppearanceSubTab("main")}>Appearance</button>
+            <button role="tab" type="button" aria-selected={appearanceSubTab === "aurora"} class={appearanceSubTab === "aurora" ? "active" : ""} onClick={() => setAppearanceSubTab("aurora")}>Aurora</button>
           </div>
-          {appearanceSubTab === "mode" ? <div class="appearance-mode-panel" role="tabpanel">
+          {appearanceSubTab === "main" ? <>
+          <div class="appearance-mode-panel" role="tabpanel">
           {/* Two stacked sections: the base mode (cards) first, then the
               preset palette row. They stay separate because they answer
               different questions — white/dark/black/system is the canvas,
@@ -600,6 +718,14 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
             </div>
           </div>
 
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Aurora background</h4><p>A soft ambient color wash behind the main panel — violet and teal, like the reference home screen. It renders with every theme; custom themes can recolor it with the aurora tokens in the theme code. Open the Aurora subsection above to turn it on or off and set the wave speed.</p></div>
+            <div>
+              <p class="palette-option-note">Current: {appearance.aurora_enabled === false ? "Off" : "On"} · {appearance.aurora_style === "bloom" ? "Bloom" : "Waves"} · {appearance.aurora_speed === "calm" ? "Calm" : appearance.aurora_speed === "lively" ? "Lively" : "Normal"} speed · {appearance.aurora_brightness === "dim" ? "Dim" : appearance.aurora_brightness === "bright" ? "Bright" : "Normal"} brightness.</p>
+              <button type="button" class="ghost" onClick={() => setAppearanceSubTab("aurora")}>Open Aurora settings</button>
+            </div>
+          </div>
+
           {draft.theme === "custom" && appearance.palette === "cosmic" ? <div class="settings-block">
             <div class="settings-copy"><h4>Cosmic Glass presets</h4><p>Start from a preset swatch, or open the custom palette below.</p></div>
             <div class="theme-picker">
@@ -616,38 +742,29 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
                   <Icon name="refresh" size={13} /> Restore default
                 </button>
               </div>
-              <div class="theme-swatches" role="group" aria-label="Colour theme presets">
-                {THEME_PRESETS.map((preset) => {
-                  const tone = swatchColors(preset.colors);
-                  const selected = chosenPreset?.id === preset.id;
-                  return (
+              <div class="theme-preset-groups">
+                {presetSwatches(DARK_THEME_PRESETS, "Dark")}
+                {presetSwatches(LIGHT_THEME_PRESETS, "Light")}
+                <div class="theme-preset-group">
+                  <span class="theme-preset-group-label">Custom</span>
+                  <div class="theme-swatches" role="group" aria-label="Custom palette">
                     <button
-                      key={preset.id}
                       type="button"
-                      class={`theme-swatch theme-preset-${preset.id} ${selected ? "selected" : ""}`}
-                      style={{ "--sw-face": tone.face, "--sw-base": tone.base } as any}
-                      title={preset.name}
-                      aria-label={preset.name}
-                      aria-pressed={selected}
-                      onClick={() => choosePreset(preset.id)}
-                    />
-                  );
-                })}
-                <button
-                  type="button"
-                  class={`theme-swatch theme-swatch-custom ${draft.theme === "custom" && !chosenPreset ? "selected" : ""}`}
-                  title="Custom palette"
-                  aria-label="Custom palette"
-                  aria-pressed={draft.theme === "custom" && !chosenPreset}
-                  onClick={() => chooseTheme("custom")}
-                ><span aria-hidden="true">+</span></button>
+                      class={`theme-swatch theme-swatch-custom ${draft.theme === "custom" && !chosenPreset ? "selected" : ""}`}
+                      title="Custom palette"
+                      aria-label="Custom palette"
+                      aria-pressed={draft.theme === "custom" && !chosenPreset}
+                      onClick={() => chooseTheme("custom")}
+                    ><span aria-hidden="true">+</span></button>
+                  </div>
+                </div>
               </div>
               <p class="theme-picker-note">
                 {chosenPreset
                   ? `${chosenPreset.name} preset — edit the palette below to make it your own.`
                   : draft.theme === "custom"
                     ? "Custom palette — edit the tokens below."
-                    : "Presets install as a custom palette, so the mode above stays the canvas."}
+                    : "Dark and light presets install as a custom palette, so the mode above stays the canvas."}
               </p>
             </div>
           </div> : null}
@@ -658,52 +775,236 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
               onChange={(custom_theme) => save({ ...draft, custom_theme })}
             />
           </div> : null}
-          </div> : <div class="theme-style-panel" role="tabpanel">
-            <div class="settings-copy"><h4>Visual theme</h4><p>Choose a design language independently of System, Light, Dark, Pure dark, or Custom mode. Save settings to keep the choice after restarting.</p></div>
-            {unavailableSavedStyle ? <p class="theme-picker-note" role="status">Material UI and Minimalistic Aero are not available in this build. Your saved choice is kept and falls back to Original Neelima UI; it returns if those styles are re-enabled.</p> : null}
-            <div class="theme-style-grid">
-              {THEME_STYLE_OPTIONS.map((option) => {
-                const selected = normalizeThemeStyle(draft.theme_style) === option.id;
-                const active = normalizeThemeStyle(s.settings?.theme_style) === option.id;
-                const previewTheme = draft.theme === "system" ? (window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light") : draft.theme === "pure_dark" || draft.theme === "custom" ? "dark" : draft.theme;
-                return <article key={option.id} class={`theme-style-card ${selected ? "selected" : ""}`}>
-                  <div class="theme-style-preview" data-style={option.id} data-theme={previewTheme} aria-label={`${option.name} application preview`}>
-                    <img src="/theme-demo.png" alt="Neelima app demonstration" loading="lazy" />
-                    <div class="theme-style-demo-chat" aria-hidden="true">
-                      <div class="theme-style-demo-assistant"><b>NEELIMA</b><span>I reviewed the workspace and found a clear next step.</span></div>
-                      <div class="theme-style-demo-user">Show me the changes</div>
-                    </div>
-                  </div>
-                  <div class="theme-style-card-copy"><div><h4>{option.name}</h4><p>{option.description}</p></div>{active ? <span class="theme-style-active">Active</span> : null}</div>
-                  <div class="theme-style-actions">
-                    <button type="button" onClick={() => previewThemeStyle(option.id)}>{previewingTheme === option.id ? "Previewing" : "Preview"}</button>
-                    <button type="button" class="settings-primary-button" aria-pressed={selected} onClick={() => chooseThemeStyle(option.id)}>{selected ? "Selected" : "Use this theme"}</button>
-                  </div>
-                </article>;
-              })}
+          {usesAutoHideNavigation() ? <div class="settings-block">
+            <div class="settings-copy"><h4>Main Navigation Auto-Hide Delay</h4><p>How long the main navigation stays visible after you stop using it. Move the pointer to the window's left edge to bring it back.</p></div>
+            <div class="field-row">
+              <span>Hide after</span>
+              <select
+                aria-label="Main Navigation Auto-Hide Delay"
+                value={String(navHideDelayMs(draft.nav_autohide_delay_ms))}
+                onChange={(event: any) => void applyNavDelay(Number(event.currentTarget.value))}
+              >
+                {NAV_HIDE_DELAY_OPTIONS.map((ms) => (
+                  <option key={ms} value={String(ms)}>
+                    {ms === 0 ? "Never automatically hide" : `${ms / 1000} second${ms === 1000 ? "" : "s"}`}
+                  </option>
+                ))}
+                {/* A hand-edited settings.json can hold a valid in-range value
+                    that is not one of the offered options (for example 4000).
+                    Render it as a custom entry instead of letting the select go
+                    blank — a blank select looks like a broken setting. */}
+                {!NAV_HIDE_DELAY_OPTIONS.includes(navHideDelayMs(draft.nav_autohide_delay_ms)) ? (
+                  <option value={String(navHideDelayMs(draft.nav_autohide_delay_ms))}>
+                    {`${navHideDelayMs(draft.nav_autohide_delay_ms) / 1000} seconds (custom)`}
+                  </option>
+                ) : null}
+              </select>
             </div>
-            {isThemeStyleAvailable("liquid_glass") && draft.theme_style === "liquid_glass" ? <div class="settings-block glass-material-block">
-              <div class="settings-copy"><h4>Material intensity</h4><p>Choose how much translucency and blur Minimalistic Aero uses. Opaque keeps the same layout with solid surfaces.</p></div>
-              <div class="glass-material-options" role="group" aria-label="Minimalistic Aero material intensity">
-                {([
-                  { id: "standard" as const, label: "Standard", description: "Balanced blur and translucency" },
-                  { id: "reduced" as const, label: "Reduced", description: "Less blur and transparency" },
-                  { id: "opaque" as const, label: "Opaque", description: "Solid surfaces, no blur" },
-                ]).map((material) => <button type="button" class={`glass-material-option ${draft.glass_material === material.id || (!draft.glass_material && material.id === "standard") ? "selected" : ""}`} aria-pressed={(draft.glass_material || "standard") === material.id} onClick={() => chooseGlassMaterial(material.id)}>
-                  <b>{material.label}</b><span>{material.description}</span>
-                </button>)}
+            <p class="dim">Pinned navigation ignores this delay. This is a Windows desktop preference; mobile navigation never auto-hides.</p>
+          </div> : null}
+          </div>
+          </> : null}
+
+          {appearanceSubTab === "aurora" ? <>
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Aurora background</h4><p>Animated waves behind the main panel — violet top-left, teal bottom-right, green mid-right. They move slowly on their own loops. The aurora renders with every theme; custom themes can recolor it with the aurora tokens in the theme code.</p></div>
+            <div>
+              <div class="glow-options aurora-options" role="group" aria-label="Aurora background">
+                <button
+                  type="button"
+                  class={`glow-option aurora-option-on ${appearance.aurora_enabled !== false ? "selected" : ""}`}
+                  aria-pressed={appearance.aurora_enabled !== false}
+                  onClick={() => chooseAurora(true)}
+                >
+                  <span class="glow-dot aurora-dot" aria-hidden="true" />
+                  <span><b>On</b><br /><span class="dim">Aurora waves on all themes</span></span>
+                </button>
+                <button
+                  type="button"
+                  class={`glow-option aurora-option-off ${appearance.aurora_enabled === false ? "selected" : ""}`}
+                  aria-pressed={appearance.aurora_enabled === false}
+                  onClick={() => chooseAurora(false)}
+                >
+                  <span class="glow-dot" aria-hidden="true" />
+                  <span><b>Off</b><br /><span class="dim">Flat canvas background</span></span>
+                </button>
               </div>
-            </div> : null}
-            {wallpaperAdaptiveTheme ? <div class="settings-block wallpaper-color-block">
-              <div class="settings-copy"><h4>Wallpaper colors</h4><p>Mocked Material You follows the current wallpaper automatically on supported desktops. Choose an image to sample its colors locally on other platforms; the image itself is not saved.</p></div>
-              <div class="wallpaper-color-controls">
-                <label class="settings-secondary-button wallpaper-image-label" for="material-you-wallpaper-image">Choose wallpaper image</label>
-                <input id="material-you-wallpaper-image" class="wallpaper-image-input" type="file" accept="image/png,image/jpeg,image/webp,image/avif" onChange={(event) => { const input = event.currentTarget; void sampleWallpaper(input.files?.[0]); input.value = ""; }} />
-                {appearance.wallpaper_color ? <><span class="wallpaper-color-swatch" style={{ background: appearance.wallpaper_color }} aria-label={`Sampled wallpaper color ${appearance.wallpaper_color}`} /><span class="wallpaper-color-value">Image seed · {appearance.wallpaper_color}</span><button type="button" class="wallpaper-reset" onClick={() => save({ ...draft, appearance: { ...appearance, wallpaper_color: null } })}>Reset</button></> : wallpaperColor ? <><span class="wallpaper-color-swatch" style={{ background: wallpaperColor }} aria-label={`Current wallpaper color ${wallpaperColor}`} /><span class="wallpaper-color-value">Following wallpaper · {wallpaperColor}</span></> : <span class="wallpaper-color-value">Choose an image if automatic wallpaper colors are unavailable.</span>}
+              <p class="glow-note">Custom themes: set <code>--theme-aurora-1</code>, <code>--theme-aurora-2</code> and <code>--theme-aurora-3</code> in the theme code to recolor the violet, teal and green lights. Leave them out to keep the theme's default aurora.</p>
+            </div>
+          </div>
+
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Aurora style</h4><p>Waves are the shipped drifting curtains of light. Bloom centers each light on its point and pulses it outward with a faint ring. Both use the same colors and strengths, and both follow the speed and brightness below.</p></div>
+            <div>
+              <div class="glow-options aurora-options" role="group" aria-label="Aurora style">
+                {AURORA_STYLES.map((style) => {
+                  const selected = appearance.aurora_style === style.id;
+                  return (
+                    <button
+                      key={style.id}
+                      type="button"
+                      class={`glow-option aurora-style-card aurora-style-${style.id} ${selected ? "selected" : ""}`}
+                      aria-pressed={selected}
+                      onClick={() => chooseAuroraStyle(style.id)}
+                    >
+                      {/* The whole button is the preview: the light runs across
+                          its full surface, so the user sees the motion itself. */}
+                      <span class={`aurora-preview aurora-preview-${style.id}`} aria-hidden="true">
+                        <span class="aurora-preview-violet" />
+                        <span class="aurora-preview-teal" />
+                        <span class="aurora-preview-green" />
+                        {style.id === "flower" ? <AuroraFlower /> : null}
+                      </span>
+                      <span class="aurora-style-copy"><b>{style.label}</b><span class="dim">{style.description}</span></span>
+                    </button>
+                  );
+                })}
               </div>
-            </div> : null}
-            <p class="theme-picker-note">Preview changes only the temporary appearance. “Use this theme” changes the unsaved selection; Save settings persists it.</p>
-          </div>}
+              <p class="glow-note">Style changes the motion only. It never changes the colors, the strengths, or the On/Off choice.</p>
+            </div>
+          </div>
+
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Wave speed</h4><p>How fast the three aurora waves drift. Calm takes longer loops; Lively runs the same loops faster. On and Off above still decide whether the aurora shows at all.</p></div>
+            <div>
+              <div class="glow-options aurora-speed-options" role="group" aria-label="Aurora wave speed">
+                {AURORA_SPEEDS.map((speed) => {
+                  const selected = appearance.aurora_speed === speed.id;
+                  return (
+                    <button
+                      key={speed.id}
+                      type="button"
+                      class={`glow-option aurora-speed-${speed.id} ${selected ? "selected" : ""}`}
+                      aria-pressed={selected}
+                      onClick={() => chooseAuroraSpeed(speed.id)}
+                    >
+                      <span>[{speed.label}]</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p class="glow-note">Speed changes the loop length only. It never changes the colors, the strengths, or the On/Off choice.</p>
+            </div>
+          </div>
+
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Aurora brightness</h4><p>How strong the aurora light is, on top of the theme. Dim is calmer; Bright makes the wash and the header tint stronger. Normal is the shipped look. On and Off above still decide whether the aurora shows at all.</p></div>
+            <div>
+              <div class="glow-options aurora-speed-options aurora-brightness-options" role="group" aria-label="Aurora brightness">
+                {AURORA_BRIGHTNESSES.map((brightness) => {
+                  const selected = appearance.aurora_brightness === brightness.id;
+                  return (
+                    <button
+                      key={brightness.id}
+                      type="button"
+                      class={`glow-option aurora-brightness-${brightness.id} ${selected ? "selected" : ""}`}
+                      aria-pressed={selected}
+                      onClick={() => chooseAuroraBrightness(brightness.id)}
+                    >
+                      <span>[{brightness.label}]</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p class="glow-note">Brightness changes the light strength only. It never changes the motion, the speed, or the On/Off choice.</p>
+            </div>
+          </div>
+          </> : null}
+        </section> : null}
+
+        {activeTab === "sounds" ? <section class="sound-settings">
+          <SettingsPageHead eyebrow="Feedback" title="Sound effects">Play a short sound when a task finishes, fails, stops or needs your approval.</SettingsPageHead>
+          <div class="settings-block bento-sounds">
+            <div class="settings-copy"><h4>Sounds</h4><p>Sounds are feedback only. They never replace the visual status, and you can mute them here at any time.</p></div>
+            <div class="sound-controls">
+            <div class="glow-options" role="group" aria-label="Sound effects">
+              <button
+                type="button"
+                class={`glow-option ${sounds.enabled ? "selected" : ""}`}
+                aria-pressed={sounds.enabled}
+                onClick={() => updateSoundEffects({ enabled: true })}
+              >
+                <span class="glow-dot" aria-hidden="true" />
+                <span><b>On</b><br /><span class="dim">Play the chosen sound for each event</span></span>
+              </button>
+              <button
+                type="button"
+                class={`glow-option ${sounds.enabled ? "" : "selected"}`}
+                aria-pressed={!sounds.enabled}
+                onClick={() => updateSoundEffects({ enabled: false })}
+              >
+                <span class="glow-dot" aria-hidden="true" />
+                <span><b>Off</b><br /><span class="dim">Keep the settings, play nothing</span></span>
+              </button>
+            </div>
+            <div class="field-row sound-volume">
+              <span>Volume</span>
+              <div class="field-controls">
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  aria-label="Sound effects volume"
+                  value={sounds.volume}
+                  onInput={(e: any) => updateSoundEffects({ volume: Number(e.currentTarget.value) })}
+                />
+                <span class="dim">{sounds.volume}%</span>
+              </div>
+            </div>
+            </div>
+          </div>
+
+          <div class="settings-block bento-events">
+            <div class="settings-copy"><h4>Event sounds</h4><p>Pick a built-in tone or one of your own files for each chat event. Preview plays the draft choice, saved or not.</p></div>
+            <div class="sound-events">
+            {SOUND_EVENTS.map((event) => {
+              const choice = sounds.events[event.id] ?? "off";
+              const known = choice === "off" || choice.startsWith("builtin:") || soundFiles.some((file) => file.file === choice);
+              return (
+                <div class="field-row" key={event.id}>
+                  <div class="provider-name"><b>{event.label}</b><span class="dim">{event.description}</span></div>
+                  <div class="field-controls">
+                    <select
+                      aria-label={`${event.label} sound`}
+                      value={choice}
+                      onChange={(e: any) => updateSoundEvent(event.id, e.currentTarget.value)}
+                    >
+                      <option value="off">Off</option>
+                      {SOUND_TONES.map((tone) => (
+                        <option key={tone.id} value={`builtin:${tone.id}`}>{`Built-in: ${tone.label}`}</option>
+                      ))}
+                      {soundFiles.length > 0 ? (
+                        <optgroup label="Your files">
+                          {soundFiles.map((file) => (
+                            <option key={file.file} value={file.file}>{file.name}</option>
+                          ))}
+                        </optgroup>
+                      ) : null}
+                      {!known ? <option value={choice}>{`${choice} (not in the folder)`}</option> : null}
+                    </select>
+                    <button class="ghost" onClick={() => previewSound(event.id)}>Preview</button>
+                  </div>
+                </div>
+              );
+            })}
+            </div>
+          </div>
+
+          <div class="settings-block bento-folder">
+            <div class="settings-copy"><h4>Sound folder</h4><p>Drop .wav, .mp3, .ogg, .m4a, .flac, .aac or .opus files into this folder. Files stay on your computer. Press Rescan after you add one.</p></div>
+            <div class="sound-folder">
+            <div class="field-row">
+              <span>Folder</span>
+              <div class="field-controls"><code class="sound-dir">{soundDir || "App data sound-effects folder"}</code></div>
+            </div>
+            <div class="row-item">
+              <button class="ghost inline-icon-button" onClick={() => void openSoundFolder()}><Icon name="folder" size={16} /> Open folder</button>
+              <button class="ghost inline-icon-button" onClick={() => void refreshSoundFiles(true)}><Icon name="refresh" size={16} /> Rescan folder</button>
+            </div>
+            {soundError ? <p class="dim">{soundError}</p> : <p class="dim">{soundFiles.length === 1 ? "1 file found." : `${soundFiles.length} files found.`}</p>}
+            </div>
+          </div>
         </section> : null}
 
         {activeTab === "providers" ? <section>
@@ -1004,6 +1305,55 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
           <p class="dim safety-note">All content from files, command output and web pages is treated as data, never instructions. Suspected prompt-injection attempts are flagged with a warning badge.</p>
         </section> : null}
 
+        {activeTab === "developer" && !devHidden ? <section class="developer-settings">
+          <SettingsPageHead eyebrow="Developer" title="Developer">Diagnostics, inspection and testing for this build. Debug Mode observes the running app without reloading it.</SettingsPageHead>
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Debug Mode</h4><p>A dedicated diagnostic workspace with runtime errors, event inspection, UI measurement, animation testing, performance sampling and in-app checks.</p></div>
+            <div class="dev-settings-body">
+              <div class="dev-settings-actions">
+                <button type="button" class="btn-quiet" onClick={() => openDeveloper("overview")}><Icon name="terminal" size={14} /> Open Debug Mode</button>
+                <span class="dev-settings-key">Ctrl + Shift + Alt + D</span>
+              </div>
+              <label class="dev-settings-toggle">
+                <input
+                  type="checkbox"
+                  checked={devEnabled}
+                  onChange={(event: any) => {
+                    const next = !!event.currentTarget.checked;
+                    setDevEnabled(next);
+                    if (next) enableDeveloper(); else disableDeveloper();
+                  }}
+                /> Enable the global Debug Mode shortcut
+              </label>
+              <p class="dev-settings-note">Debug Mode is off during normal use: the panel is never mounted until you open it here or press the shortcut. Nothing is uploaded and no source file is modified.</p>
+            </div>
+          </div>
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Visibility</h4><p>Hide the Developer entry from Settings and the About shortcut card. The panel, its diagnostics and its saved data stay intact.</p></div>
+            <div class="dev-settings-body">
+              <div class="dev-settings-actions">
+                <button type="button" class="btn-quiet" onClick={hideDeveloperMode}><Icon name="lock" size={14} /> Hide Developer Mode</button>
+              </div>
+              <p class="dev-settings-note">Press Ctrl + Shift + Alt + D to reveal it again. The shortcut keeps working while the entry is hidden.</p>
+            </div>
+          </div>
+          <div class="settings-block">
+            <div class="settings-copy"><h4>Workspaces</h4><p>Jump straight to one diagnostic surface.</p></div>
+            <div class="dev-settings-grid">
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("diagnostics")}><Icon name="shield" size={14} /> Runtime errors</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("events")}><Icon name="layers" size={14} /> Event inspector</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("inspector")}><Icon name="search" size={14} /> UI inspector</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("menus")}><Icon name="menu" size={14} /> Context menus</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("buttons")}><Icon name="grid" size={14} /> Button audit</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("performance")}><Icon name="activity" size={14} /> Performance</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("tests")}><Icon name="check" size={14} /> In-app checks</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("reports")}><Icon name="file" size={14} /> Reports</button>
+              <button type="button" class="btn-quiet" onClick={() => openMotionLab()}><Icon name="spark" size={14} /> Animation laboratory</button>
+            </div>
+          </div>
+          <p class="dev-settings-note">Security diagnostics are read-only. Tauri capabilities, CSP and approval rules are enforced outside this webview and are not modified by Developer Mode.</p>
+        </section> : null}
+
         {activeTab === "legal" ? (
           legalPane
             ? (() => {
@@ -1078,7 +1428,21 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
           </> : <>
           <div class="about-section-head"><div><h3>Release history</h3><p>What changed in this and earlier builds.</p></div></div>
           <div class="about-changelog" role="region" aria-label="Release history">
-            <div class="release-row"><div><b>v{appVersion} · Theme &amp; Wallpaper Fixes</b><span class="release-tag">Current build</span></div><time>2026-12-02 18:50:00 IST</time></div>
+            <div class="release-row"><div><b>v{appVersion} · Developer Mode, Activity Bar &amp; OS-Aware Navigation</b><span class="release-tag">Current build</span></div><time>2026-12-10 22:15:41 IST</time></div>
+            <ul>
+              <li>Added Developer Mode (Ctrl + Shift + Alt + D, or Settings → Developer) with diagnostics, events, UI inspection, control and menu audits, motion coverage, frame sampling, in-app checks, security facts and exportable reports. It can be hidden from Settings and About and revealed again with the same shortcut.</li>
+              <li>Rebuilt the collapsed explorer as an activity bar with independent collapse, Explorer, Search, Source Control, Extensions and Editor Settings controls, and added project-wide search over file names and contents.</li>
+              <li>Gave the editor line numbers, active-line highlighting and an undo/redo/find/wrap/save toolbar, and moved editor preferences into their own Editor Settings scope.</li>
+              <li>Added Windows-style auto-hide for the main navigation with edge reveal, pin/unpin and a configurable delay (default 3 seconds) under Application Settings → Appearance. Platform behaviour follows the runtime OS, so mobile keeps touch navigation and no window chrome.</li>
+              <li>Context menus now flip, shift and clamp to the window instead of clipping, and the Settings entrance animations are enabled again.</li>
+            </ul>
+            <div class="release-row"><div><b>v0.6.20 · Liquid Glass Layout &amp; Surface Refinement</b><span class="release-tag">Previous</span></div><time>2026-12-02 19:13:21 IST</time></div>
+            <ul>
+              <li>Added consistent inner spacing to Liquid Glass Settings cards and kept descriptions and controls inside the rounded panel edges.</li>
+              <li>Reflowed Appearance notes and Glow choices to the Settings pane width, and reduced nested blur on small controls while keeping larger surfaces translucent.</li>
+              <li>Kept message surfaces lightly frosted and the main canvas transparent so Liquid Glass reads consistently across the conversation and Settings.</li>
+            </ul>
+            <div class="release-row"><div><b>v0.6.19 · Theme &amp; Wallpaper Fixes</b><span class="release-tag">Previous</span></div><time>2026-12-02 18:50:00 IST</time></div>
             <ul>
               <li>Minimalistic Aero now uses coordinated light/dark surface colors instead of mixing its blue glass backdrop with emerald Material You panels. Theme previews remain selected while wallpaper colors refresh.</li>
               <li>Removed the unused right-side Settings gutter and hid the scrollbar without disabling scrolling.</li>
@@ -1134,6 +1498,16 @@ export function SettingsModal({ wallpaperColor }: { wallpaperColor?: string | nu
             <span>Platform</span><b>{appPlatform}</b>
             <span>Runtime</span><b>Desktop · Local workspace</b>
           </div>
+          {!devHidden ? <div class="about-shortcut">
+            <span class="about-shortcut-icon" aria-hidden="true"><Icon name="terminal" size={15} /></span>
+            <div>
+              <span class="settings-eyebrow">Developer Mode</span>
+              <p aria-label="Keyboard shortcut: Ctrl plus Shift plus Alt plus D">
+                <kbd>Ctrl</kbd><span aria-hidden="true">+</span><kbd>Shift</kbd><span aria-hidden="true">+</span><kbd>Alt</kbd><span aria-hidden="true">+</span><kbd>D</kbd>
+              </p>
+            </div>
+            <small>Opens the diagnostics workspace. Also in Settings → Developer.</small>
+          </div> : null}
           <div class="about-bottom"><span>Made for focused, permission-aware development.</span><span>© Neelima</span></div>
         </section> : null}
           </div>
@@ -1229,6 +1603,15 @@ function CustomCombinationBuilder({ custom, onChange }: { custom: CustomCombinat
   );
 }
 
+/** The three aurora lights a custom theme can recolour. The pickers write
+ *  --theme-aurora-1/2/3 into the theme code; the fallbacks are the shipped
+ *  hues, shown when the token is missing or is not a hex colour. */
+const AURORA_COLOR_FIELDS: readonly { token: ThemeToken; label: string; hint: string; fallback: string }[] = [
+  { token: "--theme-aurora-1", label: "Aurora 1", hint: "Violet light", fallback: "#8f7bf0" },
+  { token: "--theme-aurora-2", label: "Aurora 2", hint: "Teal light", fallback: "#2fbfa4" },
+  { token: "--theme-aurora-3", label: "Aurora 3", hint: "Green light", fallback: "#67c46a" },
+] as const;
+
 function CustomThemeEditor({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const parsed = parseCustomTheme(value);
   return (
@@ -1248,9 +1631,25 @@ function CustomThemeEditor({ value, onChange }: { value: string; onChange: (valu
         </label>
       </div>
       <textarea id="custom-theme-code" spellcheck={false} value={value} onInput={(event: any) => onChange(event.currentTarget.value)} />
+      {/* Aurora colours: the three lights behind the main panel. The pickers
+          write the same --theme-aurora-* tokens into the theme code, so the
+          text and the swatches always agree. */}
+      <div class="custom-theme-aurora" role="group" aria-label="Aurora colors">
+        {AURORA_COLOR_FIELDS.map((field) => (
+          <label class="custom-theme-swatch" key={field.token}>
+            <input
+              type="color"
+              aria-label={`${field.label} aurora color`}
+              value={themeColorHex(parsed.colors[field.token], field.fallback)}
+              onInput={(event: any) => onChange(setThemeColor(value, field.token, event.currentTarget.value))}
+            />
+            <span><b>{field.label}</b><span class="dim">{field.hint}</span></span>
+          </label>
+        ))}
+      </div>
       {parsed.error
         ? <p class="custom-theme-error" role="alert">{parsed.error}</p>
-        : <p class="custom-theme-help">Allowed tokens: background, surfaces, text, muted text, borders, hover, and accent. JavaScript, selectors, URLs, and other CSS are rejected.</p>}
+        : <p class="custom-theme-help">Allowed tokens: background, surfaces, text, muted text, borders, hover, accent, and the aurora hues (--theme-aurora-1/2/3). JavaScript, selectors, URLs, and other CSS are rejected.</p>}
       <button type="button" class="ghost" onClick={() => onChange(DEFAULT_CUSTOM_THEME)}>Reset custom palette</button>
     </div>
   );

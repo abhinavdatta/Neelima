@@ -52,6 +52,7 @@ options.debounceRendering = (fn) => fn();
 export { SettingsModal } from "./src/components/SettingsModal.tsx";
 export { ConfirmDialog } from "./src/components/ui/ConfirmDialog.tsx";
 export { getState, setState } from "./src/store.ts";
+export { developerHidden, setDeveloperHidden } from "./src/developer/open.ts";
 export { h, render } from "preact";
 `;
 
@@ -167,9 +168,21 @@ async function openSettings(bundle) {
 }
 
 const withDom = async (run) => {
-  const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+  // A real origin is required for localStorage: jsdom throws on about:blank.
+  const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true, url: "http://localhost/" });
+  // The navigation auto-hide block is gated on the runtime OS, and the bundled
+  // component reads the NODE global navigator (Node.js/24 on Linux here), not
+  // jsdom's. Swap in a Windows identity so the gated Settings section renders
+  // and its contract is exercised on every dev machine and in CI.
+  const windowsNavigator = {
+    userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    platform: "Win32",
+    maxTouchPoints: 0,
+  };
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { value: windowsNavigator, configurable: true, writable: true });
   const previous = {};
-  for (const name of ["document", "window", "CustomEvent", "Event", "Node", "Element", "HTMLElement", "HTMLButtonElement", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
+  for (const name of ["document", "window", "localStorage", "CustomEvent", "Event", "Node", "Element", "HTMLElement", "HTMLButtonElement", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"]) {
     try {
       previous[name] = globalThis[name];
       globalThis[name] = dom.window[name];
@@ -187,6 +200,8 @@ const withDom = async (run) => {
     }
     await sleep(30);
     globalThis.document.body.innerHTML = "";
+    if (previousNavigator) Object.defineProperty(globalThis, "navigator", previousNavigator);
+    else delete globalThis.navigator;
     for (const name of Object.keys(previous)) {
       if (previous[name] === undefined) delete globalThis[name];
       else globalThis[name] = previous[name];
@@ -602,6 +617,11 @@ test("Refreshed Colors changes palette and glow without resetting the mode", asy
       combination: "nebula_galaxy",
       custom: { dominant: "tanzanite", secondary: "lilac", accent: "gilded" },
       glow: "enhanced",
+      wallpaper_color: null,
+      aurora_enabled: true,
+      aurora_speed: "normal",
+      aurora_style: "waves",
+      aurora_brightness: "normal",
     });
     assert.equal(bundle.getState().settings.appearance.glow, "enhanced", "the saved preference reaches the store");
   });
@@ -697,6 +717,47 @@ test("confirming a discard does not resurrect the prompt when Settings reopens",
   });
 });
 
+// The Motion Lab easter egg is retired: Settings chrome unlocks nothing now.
+// The lab is reached from Settings → Developer, which Developer Mode owns.
+test("Settings chrome no longer unlocks the Motion Lab", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    let unlocks = 0;
+    const onUnlock = () => { unlocks += 1; };
+    globalThis.window.addEventListener("neelima:motion-lab-unlock", onUnlock);
+    try {
+      const kicker = q(".settings-kicker");
+      for (let step = 0; step < 4; step += 1) click(kicker);
+      click(q(".settings-local-note"));
+      await sleep(80);
+      assert.equal(unlocks, 0, "the retired sequence dispatches nothing");
+    } finally {
+      globalThis.window.removeEventListener("neelima:motion-lab-unlock", onUnlock);
+    }
+  });
+});
+
+// The About page is where a user can find the developer shortcut without
+// entering Developer Mode.
+test("About states the Developer Mode shortcut with real keycaps", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+    click(tab("About"));
+    await until("about tab", () => assert.ok(q(".about-settings")));
+
+    const hint = q(".about-shortcut");
+    assert.ok(hint, "the shortcut card is rendered");
+    assert.deepEqual([...hint.querySelectorAll("kbd")].map((k) => k.textContent), ["Ctrl", "Shift", "Alt", "D"]);
+    assert.match(hint.textContent, /Developer Mode/);
+    assert.match(hint.textContent, /Settings → Developer/);
+  });
+});
+
 // The changelog is its own About tab, not a collapsible product row. Switching
 // tabs must swap the panels without losing the persistent application facts.
 test("About keeps the changelog in its own tab", async () => {
@@ -720,5 +781,65 @@ test("About keeps the changelog in its own tab", async () => {
     assert.match(q(".about-changelog").textContent, /Current build/);
     assert.equal(q(".about-hero"), null, "the overview is replaced, not stacked");
     assert.ok(q(".about-meta"), "application facts remain visible on both tabs");
+  });
+});
+
+// The auto-hide delay is an Application Settings preference (not Editor
+// Settings) and applies to the live rail without waiting for Save.
+test("Main Navigation Auto-Hide Delay is labelled, offered and saved immediately", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    const select = q('select[aria-label="Main Navigation Auto-Hide Delay"]');
+    assert.ok(select, "the Windows navigation preference is rendered");
+    assert.match(q(".appearance-settings").textContent, /Main Navigation Auto-Hide Delay/);
+    assert.deepEqual(
+      [...select.options].map((option) => option.textContent.trim()),
+      ["1 second", "3 seconds", "5 seconds", "10 seconds", "15 seconds", "20 seconds", "Never automatically hide"],
+    );
+    assert.equal(select.value, "3000", "the documented default is three seconds");
+
+    select.value = "10000";
+    select.dispatchEvent(new globalThis.window.Event("change", { bubbles: true }));
+    await until("delay saved", () => {
+      const call = globalThis.__settingsStub.calls.find((entry) => entry.name === "settingsSet");
+      assert.ok(call, "settingsSet was called");
+      assert.equal(call.args[0].nav_autohide_delay_ms, 10000);
+    });
+    assert.equal(bundle.getState().settings.nav_autohide_delay_ms, 10000, "the live store carries the new delay");
+    assert.equal(q(".settings-modal") != null, true, "the dialog stays open");
+  });
+});
+
+// Android-style visibility: hiding removes the entry points, the exact shortcut
+// restores them, and nothing about the panel or its data is deleted.
+test("hiding Developer Mode removes its tab and About card, and revealing restores them", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    click(tab("Developer"));
+    await until("developer tab", () => assert.ok(q(".developer-settings")));
+    const hide = buttonByText(q(".developer-settings"), "Hide Developer Mode");
+    assert.ok(hide, "the hide control is labelled");
+    click(hide);
+
+    await until("developer tab removed", () => assert.equal(tab("Developer"), undefined));
+    assert.equal(bundle.developerHidden(), true, "the hidden state is persisted");
+    assert.equal(q(".developer-settings"), null, "the panel is not left rendered");
+
+    click(tab("About"));
+    await until("about tab", () => assert.ok(q(".about-settings")));
+    assert.equal(q(".about-shortcut"), null, "the About shortcut card is hidden too");
+
+    // The shortcut path calls revealDeveloper(); the same visibility event
+    // restores both entry points without a reload.
+    bundle.setDeveloperHidden(false);
+    await until("developer tab restored", () => assert.ok(tab("Developer")));
+    await until("about card restored", () => assert.ok(q(".about-shortcut")));
+    assert.equal(bundle.developerHidden(), false);
   });
 });

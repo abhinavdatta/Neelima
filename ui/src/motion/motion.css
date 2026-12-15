@@ -1,0 +1,721 @@
+/* Neelima shared motion layer.
+ *
+ * Imported once by the application after the shipped stylesheets. It owns the
+ * timing tokens, the universal button interaction contract and the shared
+ * moving-indicator/popover/dialog surfaces. Screens may still have their own
+ * layout CSS; they should not invent another easing or press animation.
+ */
+:root {
+  --motion-instant: 100ms;
+  --motion-fast: 160ms;
+  --motion-normal: 240ms;
+  --motion-slow: 360ms;
+
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-expressive: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --motion-press-scale: 0.97;
+
+  --motion-focus: #14a866;
+  --motion-surface: #242b28;
+  --motion-surface-raised: #2d3531;
+  --motion-line: #3a4540;
+  --motion-text: #e8eceb;
+}
+
+/* --------------------------------------------------------------- buttons
+ * Every enabled button gets the same feedback vocabulary. Individual button
+ * skins keep their own colours and geometry; only transform/timing and focus
+ * are universal. Text and icon buttons simply do not opt in to a different
+ * press animation, because there is only one.
+ */
+#root button:not(:disabled):not([data-motion="none"]),
+#root [role="menuitem"]:not(:disabled),
+#root [role="tab"]:not([aria-disabled="true"]),
+#root [role="radio"]:not([aria-disabled="true"]) {
+  transition:
+    transform var(--motion-fast) var(--motion-ease),
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    opacity var(--motion-fast) ease,
+    filter var(--motion-fast) ease;
+  transform-origin: center;
+}
+
+/* Hover is a brightness change, not a translation: shipped controls such as the
+ * rail already own their hover transform, and the motion layer must not fight
+ * a component for the same property. */
+#root button:not(:disabled):not([data-motion="none"]):hover {
+  filter: brightness(1.06);
+}
+
+/* !important is deliberate: shipped components set their own :active
+ * transform, and the contract is that every enabled button visibly presses.
+ * A control that cannot press (a drag handle, for example) opts out with
+ * data-motion="none". */
+#root button:not(:disabled):not([data-motion="none"]):active {
+  transform: scale(var(--motion-press-scale)) !important;
+  transition-duration: var(--motion-instant) !important;
+}
+
+#root [role="menuitem"]:not(:disabled):active,
+#root [role="tab"]:not([aria-disabled="true"]):active,
+#root [role="radio"]:not([aria-disabled="true"]):active {
+  transform: none;
+}
+
+#root button:disabled,
+#root button[aria-disabled="true"],
+#root [role="menuitem"][aria-disabled="true"],
+#root [role="tab"][aria-disabled="true"] {
+  cursor: not-allowed;
+  transform: none !important;
+  transition: none !important;
+}
+
+#root button:focus-visible,
+#root [role="menuitem"]:focus-visible,
+#root [role="tab"]:focus-visible,
+#root [role="radio"]:focus-visible {
+  outline: 2px solid var(--motion-focus);
+  outline-offset: 2px;
+}
+
+/* Menu rows are full-width: a lift would look like the whole row moved. */
+#root .context-menu button:not(:disabled):not([data-motion="none"]):hover {
+  transform: none;
+}
+#root .context-menu button:not(:disabled):not([data-motion="none"]):active {
+  transform: scale(0.995);
+}
+
+.motion-menu { padding: 5px; }
+.motion-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 31px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-1, #e8eceb);
+  font: inherit;
+  text-align: left;
+}
+.motion-menu-item:hover:not(:disabled) { background: var(--surface-hover, #303a35); }
+.motion-menu-item.is-danger { color: var(--danger, #e06c75); }
+.motion-menu-item:disabled { opacity: .45; }
+.motion-menu-separator {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--line-1, #3a4540);
+}
+
+/* ------------------------------------------------------- moving indicator
+ * Both the segmented control and the tabs measure the active target and feed
+ * x/width through the same indicator. Geometry is the only animated property,
+ * so the label never reflows while the marker travels.
+ */
+.motion-indicator {
+  position: absolute;
+  left: 0;
+  top: 3px;
+  z-index: 0;
+  height: calc(100% - 6px);
+  border-radius: 7px;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--motion-focus) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--motion-focus) 34%, transparent);
+  opacity: 0;
+  transform-origin: left center;
+  transition:
+    transform var(--motion-normal) var(--motion-expressive),
+    width var(--motion-normal) var(--motion-expressive),
+    opacity var(--motion-instant) var(--motion-standard);
+}
+
+.motion-indicator[data-ready="true"] { opacity: 1; }
+
+.motion-segmented,
+.motion-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-1, #3a4540);
+  border-radius: 10px;
+  background: var(--surface-2, #242b28);
+  isolation: isolate;
+}
+
+.motion-segmented > button,
+.motion-tabs > button {
+  position: relative;
+  z-index: 1;
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--text-muted, #a9b8b2);
+  white-space: nowrap;
+}
+
+.motion-segmented > button[aria-checked="true"],
+.motion-tabs > button[aria-selected="true"] {
+  /* Theme text, not the lab's dark fallback: the selected pill is pale in the
+   * light theme and needs the same ink as the rest of the interface. */
+  color: var(--v-ink, var(--text-1, #18201c));
+  font-weight: 600;
+}
+
+.motion-segmented > button:disabled,
+.motion-tabs > button:disabled {
+  opacity: 0.45;
+}
+
+.motion-segmented[data-variant="bordered"] .motion-indicator,
+.motion-tabs[data-variant="bordered"] .motion-indicator {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--motion-focus) 62%, transparent);
+}
+
+.motion-segmented.is-dragging .motion-indicator,
+.motion-tabs.is-dragging .motion-indicator {
+  transition: none;
+}
+
+/* Bordered tabs are an underline, not an outlined pill. */
+.motion-tabs[data-variant="bordered"] {
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--line-1, #3a4540);
+  border-radius: 0;
+  background: transparent;
+}
+
+.motion-tabs[data-variant="bordered"] > button {
+  min-height: 36px;
+  border-radius: 0;
+}
+
+.motion-tabs[data-variant="bordered"] .motion-indicator {
+  top: auto;
+  bottom: -1px;
+  height: 2px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--motion-focus);
+}
+
+.motion-tabs[data-variant="filled"] {
+  border-radius: 10px;
+}
+
+.motion-tabs[data-variant="filled"] > button {
+  border-radius: 7px;
+}
+
+/* -------------------------------------------------------------- popovers
+ * The shared popover is mounted while closing. Tests and the lab can therefore
+ * observe the exit instead of a surface vanishing on the same frame.
+ */
+.motion-popover {
+  position: fixed;
+  z-index: 1300;
+  min-width: 190px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 7px;
+  border: 1px solid var(--line-1, #3a4540);
+  border-radius: 12px;
+  background: var(--surface-1, #242b28);
+  color: var(--text-1, #e8eceb);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.38);
+  transform-origin: var(--motion-popover-origin, top center);
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+  transition:
+    opacity 130ms ease,
+    transform var(--motion-normal) var(--motion-ease);
+  pointer-events: none;
+}
+
+.motion-popover[data-state="open"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.motion-popover[data-state="closing"] {
+  opacity: 0;
+  transform: translateY(3px) scale(0.985);
+  pointer-events: none;
+}
+
+.motion-popover[data-placement="top"] { --motion-popover-origin: bottom center; }
+.motion-popover[data-placement="bottom"] { --motion-popover-origin: top center; }
+.motion-popover[data-placement="left"] { --motion-popover-origin: right center; }
+.motion-popover[data-placement="right"] { --motion-popover-origin: left center; }
+
+/* ---------------------------------------------------------------- dialogs
+ * Shipped dialogs share the backdrop/entrance. The shared MotionDialog adds a
+ * real exit state; legacy dialogs still unmount from the outside.
+ */
+@keyframes nf-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes nf-dialog-in {
+  from { opacity: 0; transform: translateY(7px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes nf-dialog-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(4px) scale(0.99); }
+}
+
+@keyframes nf-menu-in {
+  from { opacity: 0; transform: translateY(-3px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes nf-menu-out {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(-2px) scale(0.99); }
+}
+
+#root .modal-backdrop {
+  animation: nf-backdrop-in var(--motion-fast) var(--motion-standard);
+}
+
+#root .modal {
+  animation: nf-dialog-in var(--motion-normal) var(--motion-ease);
+}
+
+#root .context-menu {
+  animation: nf-menu-in var(--motion-fast) var(--motion-ease);
+  transform-origin: top left;
+}
+
+#root .context-menu.is-closing {
+  animation: nf-menu-out var(--motion-instant) var(--motion-standard) forwards;
+  pointer-events: none;
+}
+
+.motion-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgb(8 12 10 / 0.62);
+  backdrop-filter: blur(3px);
+  opacity: 0;
+  transition: opacity var(--motion-fast) ease;
+}
+
+.motion-dialog-backdrop[data-state="open"] { opacity: 1; }
+.motion-dialog-backdrop[data-state="closing"] { opacity: 0; pointer-events: none; }
+
+.motion-dialog {
+  width: min(440px, 100%);
+  max-height: min(620px, calc(100vh - 48px));
+  overflow: auto;
+  border: 1px solid var(--line-1, #3a4540);
+  border-radius: 14px;
+  background: var(--surface-1, #242b28);
+  color: var(--text-1, #e8eceb);
+  box-shadow: 0 28px 70px rgb(0 0 0 / 0.48);
+  opacity: 0;
+  transform: translateY(7px) scale(0.985);
+  transition:
+    opacity var(--motion-fast) ease,
+    transform var(--motion-normal) var(--motion-ease);
+}
+
+/* Readable-always: the open state ends with no transform so a fixed popover
+ * nested inside the dialog is positioned against the viewport, not the dialog. */
+.motion-dialog-backdrop[data-state="open"] .motion-dialog {
+  opacity: 1;
+  animation: nf-dialog-in var(--motion-normal) var(--motion-ease);
+}
+
+.motion-dialog-backdrop[data-state="closing"] .motion-dialog {
+  opacity: 0;
+  transform: translateY(4px) scale(0.99);
+}
+
+.motion-dialog-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--line-1, #3a4540);
+}
+
+.motion-dialog-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  flex: 1;
+}
+
+.motion-dialog-body { padding: 15px; }
+.motion-dialog-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 15px;
+  border-top: 1px solid var(--line-1, #3a4540);
+}
+
+/* ------------------------------------------------------------ tool / panels
+ * A small vocabulary for lab demonstrations and future screens that do not
+ * already carry a screen-specific animation.
+ */
+.motion-panel-enter {
+  animation: nf-panel-in var(--motion-normal) var(--motion-ease);
+}
+
+@keyframes nf-panel-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.motion-toast-enter {
+  animation: nf-toast-in var(--motion-normal) var(--motion-expressive);
+}
+
+@keyframes nf-toast-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.motion-expand {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-normal) var(--motion-ease),
+    opacity var(--motion-fast) ease;
+}
+
+.motion-expand[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.motion-expand > * { overflow: hidden; }
+
+.motion-tooltip {
+  position: absolute;
+  z-index: 1500;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #101714;
+  color: #eef5f1;
+  font-size: 11px;
+  border: 1px solid #3c4a44;
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity var(--motion-instant) ease,
+    transform var(--motion-fast) var(--motion-ease);
+  pointer-events: none;
+}
+
+.motion-tooltip[data-open="true"] { opacity: 1; transform: translateY(0); }
+
+.motion-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: var(--surface-2, #2a322f);
+  border-radius: 6px;
+}
+
+.motion-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.07), transparent);
+  transform: translateX(-100%);
+  animation: nf-skeleton-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes nf-skeleton-sweep {
+  to { transform: translateX(100%); }
+}
+
+.rail-nav { position: relative; }
+.rail-nav > .rail-button { position: relative; z-index: 1; }
+.rail-nav > .motion-selection-box {
+  z-index: 0;
+  border-radius: var(--v-r-md, 9px);
+  border-color: var(--v-mint-line, color-mix(in srgb, var(--motion-focus) 34%, transparent));
+  background: var(--v-mint, color-mix(in srgb, var(--motion-focus) 12%, transparent));
+}
+.rail-nav > .rail-button.active,
+.rail-nav > .rail-button[aria-current="page"],
+.rail-nav > .rail-button[aria-expanded="true"] {
+  background: transparent;
+  border-color: transparent;
+}
+
+.motion-selection-box {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  border: 1px solid color-mix(in srgb, var(--motion-focus) 58%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    transform var(--motion-normal) var(--motion-expressive),
+    width var(--motion-normal) var(--motion-expressive),
+    height var(--motion-normal) var(--motion-expressive),
+    opacity var(--motion-instant) ease;
+}
+
+/* ------------------------------------------------- full-surface adoption
+ * Second adoption wave of the shared contract. The universal rules above only
+ * match native buttons and role'd controls; everything below extends the same
+ * vocabulary to non-button rows, form fields and every overlay the screens
+ * still mount themselves. Screens keep their own colours and geometry; this
+ * layer only standardises timing and feedback so nothing snaps or pops.
+ */
+
+@keyframes nf-slide-in {
+  from { opacity: 0; transform: translateX(-6px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+/* ---- interactive rows and disclosure summaries ----
+ * These surfaces are <div>/<tr>/<summary> elements, so the button contract
+ * cannot reach them. They get the same colour/edge transition timing; press
+ * feedback stays background-only because full-width rows must not translate.
+ */
+#root .project-item,
+#root .task-item,
+#root .task-manager-table tbody tr,
+#root .dev-row,
+#root .skill-source,
+#root .skill-file-row,
+#root .about-doc,
+#root .cp-item,
+#root .result-row,
+#root .fw-search-row,
+#root .fw-search-hit,
+#root details.tool-card > summary,
+#root details.exec-row > summary,
+#root details.sys-continued > summary,
+#root details.approval-json > summary,
+#root .capsule-details > summary {
+  transition:
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    opacity var(--motion-fast) ease;
+}
+
+/* Disclosure summaries that had no hover of their own get the same quiet
+ * tint the Verde rows use; colour-only hovers keep their existing targets. */
+#root details.tool-card > summary:hover,
+#root details.sys-continued > summary:hover,
+#root details.approval-json > summary:hover {
+  background: color-mix(in srgb, var(--motion-focus) 8%, transparent);
+  border-radius: 6px;
+}
+
+/* ---- form fields ----
+ * Inputs, selects and textareas snap their border/ring on focus today. Give
+ * them the shared edge timing; checkboxes/radio/range repaint via
+ * accent-color and are deliberately excluded.
+ */
+#root input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+#root select,
+#root textarea {
+  transition:
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    opacity var(--motion-fast) ease;
+}
+
+/* ---- overlay surfaces that predate the shared Dialog/Popover ----
+ * All of these mount (or flip from display:none) through screen code, so a
+ * CSS entrance replays on every open without touching component state.
+ * Reduced-motion is neutralised by the global rules at the end of this file.
+ */
+#root .rail-scrim,
+#root .fw-mobile-scrim,
+#root .file-preview-backdrop,
+#root .motion-lab-backdrop {
+  animation: nf-backdrop-in var(--motion-fast) var(--motion-standard);
+}
+
+#root .rail-popover,
+#root .fw-explorer {
+  animation: nf-slide-in var(--motion-normal) var(--motion-ease);
+}
+
+/* Composer capsule menus default to opening upward from the capsule row, so
+ * their entrance rises from below; the -down variant falls from the trigger. */
+#root .menu {
+  animation: nf-panel-in var(--motion-fast) var(--motion-ease);
+  transform-origin: bottom left;
+}
+
+#root .menu.capsule-menu-down {
+  animation: nf-menu-in var(--motion-fast) var(--motion-ease);
+  transform-origin: top left;
+}
+
+#root .slash-skill-picker,
+#root details.capsule-details[open] > .task-skills-panel {
+  animation: nf-panel-in var(--motion-fast) var(--motion-ease);
+}
+
+#root .file-preview { animation: nf-dialog-in var(--motion-normal) var(--motion-ease); }
+#root .motion-lab { animation: nf-dialog-in var(--motion-normal) var(--motion-ease); }
+
+#root .toast,
+#root .background-coding-notice {
+  animation: nf-toast-in var(--motion-normal) var(--motion-expressive);
+}
+
+#root .terminal-dock,
+#root .fw-inspector,
+#root .fw-scp,
+#root .file-preview-pane {
+  animation: nf-panel-in var(--motion-normal) var(--motion-ease);
+}
+
+#root .boot-failure,
+#root .empty-state {
+  animation: nf-panel-in var(--motion-normal) var(--motion-ease);
+}
+
+/* Mode surfaces stay mounted and toggle with .mode-surface-hidden; the
+ * animation replays when the surface becomes visible again. */
+#root .mode-selection:not(.mode-surface-hidden),
+#root .study-mode-surface:not(.mode-surface-hidden) {
+  animation: nf-panel-in var(--motion-normal) var(--motion-ease);
+}
+
+/* First-run mode selection: the choice cards arrive with a small stagger so
+ * the screen reads as deliberate rather than painted all at once. */
+@media (prefers-reduced-motion: no-preference) {
+  #root .mode-choices .mode-choice {
+    animation: nf-panel-in var(--motion-normal) var(--motion-ease) backwards;
+  }
+  #root .mode-choices .mode-choice:nth-child(2) { animation-delay: 45ms; }
+  #root .mode-choices .mode-choice:nth-child(3) { animation-delay: 90ms; }
+}
+
+/* ---- transcript and result entrances ----
+ * Rows are keyed, so the animation runs once per row on insertion and never
+ * replays on text updates or streaming. Console log lines stay instant on
+ * purpose: they append continuously and must not flicker.
+ */
+#root .approval-card,
+#root .verdict-card,
+#root .relay-card {
+  animation: nf-panel-in var(--motion-normal) var(--motion-ease);
+}
+
+#root .bubble-user,
+#root .msg-block,
+#root .sys-row,
+#root .done-row,
+#root .err-row,
+#root .stream-block,
+#root .timeline-step {
+  animation: nf-panel-in var(--motion-fast) var(--motion-ease);
+}
+
+#root .skill-preview,
+#root .skill-diff,
+#root .skill-inspect,
+#root .diagnostics-report,
+#root .provider-diagnostic,
+#root .side-list.checkpoints,
+#root .legal-licence-texts {
+  animation: nf-panel-in var(--motion-fast) var(--motion-ease);
+}
+
+/* Table rows cannot transform reliably; expanded detail rows fade in only. */
+#root .dev-detail-row { animation: nf-backdrop-in var(--motion-fast) ease; }
+
+/* ---- disclosure content ----
+ * <details> bodies appear instantly today; a fade on the body keeps the
+ * caret rotation readable without animating layout height.
+ */
+#root details[open] > .tool-detail,
+#root details[open] > .exec-detail,
+#root details[open] > .doc-content,
+#root details[open] > .bounded-pre,
+#root details[open] > pre {
+  animation: nf-backdrop-in var(--motion-fast) ease;
+}
+
+/* ------------------------------------------------------------ reduced motion
+ * The OS preference is authoritative. The lab can simulate the same state with
+ * data-motion-reduced for verification without changing the system setting.
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-instant: 0.01ms;
+    --motion-fast: 0.01ms;
+    --motion-normal: 0.01ms;
+    --motion-slow: 0.01ms;
+  }
+
+  #root *,
+  #root *::before,
+  #root *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  #root button:not(:disabled):hover,
+  #root button:not(:disabled):active {
+    transform: none;
+    filter: none;
+  }
+}
+
+:root[data-motion-reduced="true"] {
+  --motion-instant: 0.01ms;
+  --motion-fast: 0.01ms;
+  --motion-normal: 0.01ms;
+  --motion-slow: 0.01ms;
+}
+
+:root[data-motion-reduced="true"] #root *,
+:root[data-motion-reduced="true"] #root *::before,
+:root[data-motion-reduced="true"] #root *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+}
+
+:root[data-motion-reduced="true"] #root button:not(:disabled):hover,
+:root[data-motion-reduced="true"] #root button:not(:disabled):active {
+  transform: none;
+  filter: none;
+}

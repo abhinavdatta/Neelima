@@ -51,10 +51,13 @@ export function ContextMenu(props: {
       }
     };
     window.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    // Capture phase: an open menu owns Escape. Bubble-phase listeners on
+    // document (a dialog or the rail panel that hosts the menu) would otherwise
+    // also close their own surface on the same key press.
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       window.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [props.onClose, props.returnFocus]);
 

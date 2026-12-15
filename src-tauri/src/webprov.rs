@@ -365,9 +365,71 @@ pub struct InspectorSession {
 }
 
 fn data_dir_for(app: &tauri::AppHandle, profile_id: &str) -> Result<std::path::PathBuf, String> {
-    let base = profiles_dir(app)?.join(profile_id);
+    let profiles = profiles_dir(app)?;
+    let base = profile_dir_path(&profiles, profile_id)?;
     std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
+    // P1a: the identity checks are lexical, so they cannot see a junction or
+    // symlink already planted at the profile path. The on-disk result is
+    // checked too, before any browser data is written into it.
+    confine_profile_dir(&profiles, &base)?;
     Ok(base)
+}
+
+/// P1a: the profile identity arrives from the frontend, so it is validated
+/// before it becomes a path component, and the resulting directory must stay a
+/// direct child of the profile store. Validation lives here, at path
+/// construction, so no caller can build an unconfined data directory.
+pub(crate) fn profile_dir_path(
+    profiles: &std::path::Path,
+    profile_id: &str,
+) -> Result<std::path::PathBuf, String> {
+    if !valid_profile_id(profile_id) {
+        return Err("invalid provider profile ID".into());
+    }
+    let dir = profiles.join(profile_id);
+    if dir.parent() != Some(profiles) {
+        return Err("invalid provider profile ID".into());
+    }
+    Ok(dir)
+}
+
+/// P1a: a validated identity can still resolve outside the store if the path
+/// is a reparse point (symlink, junction). After the directory exists, reject
+/// any reparse point at the store or the profile and require the profile to be
+/// a direct child of the canonical store. Both sides are canonicalized, so the
+/// `\\?\` prefix Windows returns compares equal. Modelled on the canonical
+/// checks in `clear_profile_session`.
+pub(crate) fn confine_profile_dir(
+    profiles: &std::path::Path,
+    dir: &std::path::Path,
+) -> Result<(), String> {
+    let store_meta = std::fs::symlink_metadata(profiles).map_err(|e| e.to_string())?;
+    if is_reparse_point(&store_meta) || !store_meta.is_dir() {
+        return Err("provider profile storage is not a safe directory".into());
+    }
+    let dir_meta = std::fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if is_reparse_point(&dir_meta) || !dir_meta.is_dir() {
+        return Err("provider session path is not a regular directory".into());
+    }
+    let store_canon = profiles.canonicalize().map_err(|e| e.to_string())?;
+    let dir_canon = dir.canonicalize().map_err(|e| e.to_string())?;
+    if dir_canon.parent() != Some(store_canon.as_path()) {
+        return Err("provider session path escaped its storage directory".into());
+    }
+    Ok(())
+}
+
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
 }
 
 fn profiles_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -1685,6 +1747,11 @@ pub async fn mount(
     adapter: &Adapter,
     state: &WebviewState,
 ) -> Result<(), String> {
+    // P1a: reject a malformed profile identity before any adapter work, any
+    // marker check or any directory is built from it.
+    if !valid_profile_id(profile_id) {
+        return Err("invalid provider profile ID".into());
+    }
     let _lifecycle = state.lifecycle.lock().unwrap();
     ensure_profile_ready(state, profile_id)?;
     // The marker outlives a crash: a wipe interrupted before this start leaves
@@ -2190,7 +2257,7 @@ pub async fn clear_profile_session(
             if !profiles_canon.starts_with(&app_data_canon) {
                 return Err("provider profile storage escaped app data".into());
             }
-            let target = profiles.join(profile_id);
+            let target = profile_dir_path(&profiles, profile_id)?;
             match std::fs::symlink_metadata(&target) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     // Already gone: a confirmed clear, including any marker left
@@ -2263,12 +2330,23 @@ pub async fn clear_profile_session(
     }
 }
 
+/// P1a: a profile identity becomes a directory name, so the gate is an
+/// allowlist: lowercase ASCII letters, digits, `-` and `_`, 1..=64 bytes.
+///
+/// Uppercase is refused because Windows folds `P1` and `p1` onto one directory
+/// while the app treats them as two profiles. Every id the UI generates is
+/// lowercase (`p` + eight base36 characters), and every id stored under the
+/// profile store on this machine is lowercase, so nothing breaks.
+///
+/// Windows reserved device names (`con`, `nul`, `com1` …) pass a charset gate
+/// but cannot name a directory; the list is shared with `workspace`.
 fn valid_profile_id(profile_id: &str) -> bool {
     !profile_id.is_empty()
         && profile_id.len() <= 64
-        && profile_id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && profile_id.bytes().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_'
+        })
+        && !crate::workspace::is_windows_device_name(profile_id)
 }
 
 /// A7: when a task is active, PARK the webview (move it off-screen) instead of
@@ -2715,6 +2793,168 @@ mod tests {
         assert!(!valid_profile_id(""));
     }
 
+    /// P1a: a validated identity resolves to exactly one directory directly
+    /// under the profile store, and every escaping form is rejected there.
+    #[test]
+    fn profile_directory_rejects_escaping_identity() {
+        let root = std::path::Path::new("C:/appdata/provider-profiles");
+        let ok = profile_dir_path(root, "p123safe").unwrap();
+        assert_eq!(ok.parent(), Some(root));
+        assert!(ok.ends_with("p123safe"));
+        for bad in [
+            "",
+            "..",
+            "../outside",
+            "..\\outside",
+            "a/b",
+            "a\\b",
+            "C:\\outside",
+            "a b",
+            "a.b",
+            "p1\u{0}",
+        ] {
+            assert!(
+                profile_dir_path(root, bad).is_err(),
+                "accepted an escaping identity: {bad:?}"
+            );
+        }
+        let long = "a".repeat(65);
+        assert!(profile_dir_path(root, &long).is_err(), "accepted a 65-byte identity");
+    }
+
+    /// P1a: the gate must not reject identities that already exist. These are
+    /// the real shapes: the UI generates `p` + eight base36 characters, and
+    /// these ids are present in this machine's settings and profile store.
+    #[test]
+    fn real_profile_id_shapes_still_validate() {
+        let root = std::path::Path::new("C:/appdata/provider-profiles");
+        for id in [
+            "pem2961x9",
+            "p0n5u8t6v",
+            "pu8fxjooe",
+            "pvqdio6z7",
+            "p7te1ogv7",
+            "p-chatgpt",
+            "inspector",
+            "fixture-ok",
+            "b2ac-demo",
+            "verde-demo",
+            "ws-audit",
+        ] {
+            assert!(valid_profile_id(id), "real id rejected: {id}");
+            assert!(
+                profile_dir_path(root, id).is_ok(),
+                "real id rejected as a path: {id}"
+            );
+        }
+    }
+
+    /// P1a: `P1` and `p1` name one directory on Windows but two profiles in the
+    /// app, so uppercase is refused. The UI generates lowercase ids.
+    #[test]
+    fn uppercase_identity_is_rejected_for_case_collisions() {
+        let root = std::path::Path::new("C:/appdata/provider-profiles");
+        assert!(valid_profile_id("p1"));
+        assert_eq!(
+            profile_dir_path(root, "p1").unwrap().file_name().unwrap(),
+            "p1"
+        );
+        for bad in ["P1", "Pem2961x9", "P-CHATGPT", "Inspector"] {
+            assert!(!valid_profile_id(bad), "accepted an uppercase id: {bad}");
+            assert!(
+                profile_dir_path(root, bad).is_err(),
+                "built a path from an uppercase id: {bad}"
+            );
+        }
+    }
+
+    /// P1a: reserved device names pass a charset gate but cannot name a
+    /// directory on Windows. The list is the one `workspace` already uses.
+    #[test]
+    fn reserved_device_names_are_rejected() {
+        let root = std::path::Path::new("C:/appdata/provider-profiles");
+        for bad in [
+            "con", "Con", "CON", "prn", "aux", "nul", "NUL", "com1", "Com9", "lpt1", "LPT9",
+        ] {
+            assert!(!valid_profile_id(bad), "accepted a device name: {bad}");
+            assert!(
+                profile_dir_path(root, bad).is_err(),
+                "built a path from a device name: {bad}"
+            );
+        }
+        // Only the exact name is reserved; a longer id that starts with one is
+        // an ordinary directory.
+        assert!(valid_profile_id("console"));
+        assert!(valid_profile_id("null"));
+        assert!(valid_profile_id("com10"));
+    }
+
+    fn p1a2_temp_root(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("neelima-p1a2-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// P1a: the canonical check accepts exactly one level under the store.
+    #[test]
+    fn canonical_profile_dir_must_be_a_direct_child_of_the_store() {
+        let root = p1a2_temp_root("canon");
+        let store = root.join("provider-profiles");
+        let dir = profile_dir_path(&store, "p1").unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(confine_profile_dir(&store, &dir).is_ok());
+
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        assert!(
+            confine_profile_dir(&store, &outside).is_err(),
+            "accepted a directory outside the store"
+        );
+        let nested = dir.join("deeper");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert!(
+            confine_profile_dir(&store, &nested).is_err(),
+            "accepted a nested directory"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// P1a: a reparse point planted at the profile path still escapes a lexical
+    /// check. On Windows this uses `mklink /J`, which needs no administrator
+    /// rights; other platforms use a directory symlink.
+    #[test]
+    fn reparse_point_at_the_profile_path_is_rejected() {
+        let root = p1a2_temp_root("reparse");
+        let store = root.join("provider-profiles");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&store).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let dir = profile_dir_path(&store, "p1").unwrap();
+
+        #[cfg(windows)]
+        {
+            let status = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J"])
+                .arg(&dir)
+                .arg(&outside)
+                .status()
+                .expect("mklink could not be started");
+            assert!(status.success(), "mklink /J failed");
+        }
+        #[cfg(not(windows))]
+        {
+            std::os::unix::fs::symlink(&outside, &dir).unwrap();
+        }
+
+        assert!(dir.exists());
+        assert!(
+            confine_profile_dir(&store, &dir).is_err(),
+            "accepted a reparse point at the profile path"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     /// B1: only adapter + auth domains survive the navigation guard.
     #[test]
     fn nav_guard_domains() {
@@ -2836,8 +3076,12 @@ mod tests {
         ));
     }
 
+    /// The Google sign-in flow for ChatGPT bounces through accounts.youtube.com
+    /// to set the Google session, so that host is an auth domain for ChatGPT as
+    /// it already is for Gemini and Claude. The window stays bounded: a host
+    /// outside the adapter and its auth list is still refused.
     #[test]
-    fn the_youtube_auth_hop_is_outside_the_chatgpt_policy() {
+    fn chatgpt_google_sign_in_may_cross_the_youtube_auth_hop() {
         let adapter: crate::adapters::Adapter =
             serde_json::from_str(include_str!("../assets/adapter-chatgpt.json")).unwrap();
         let primary = adapter.allowed_domain.clone();
@@ -2852,8 +3096,9 @@ mod tests {
         };
         assert!(check("https://chatgpt.com/"));
         assert!(check("https://accounts.google.com/o/oauth2/v2/auth"));
-        assert!(!check("https://accounts.youtube.com/accounts/SetSID"));
+        assert!(check("https://accounts.youtube.com/accounts/SetSID"));
         assert!(!check("https://evil.example/"));
+        assert!(!check("https://youtube.com/"));
     }
 
     /// A future change must not reintroduce an external-browser fallback for

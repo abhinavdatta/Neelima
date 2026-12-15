@@ -16,10 +16,17 @@
 }
 
 #app .main-panel {
+  /* The aurora layer is absolutely positioned and fills this panel, so the
+     panel is the containing block for its percentage points. */
+  position: relative;
   min-width: 0;
   height: auto;
   min-height: 0;
-  overflow: hidden;
+  /* `clip`, not `hidden`: the aurora layer is deliberately oversized
+     (inset: -16%) and `hidden` still makes the panel a scroll container, so a
+     focused control could scroll the shell and take the titlebar with it. The
+     panel is a fixed shell; only .content and .welcome scroll. */
+  overflow: clip;
 }
 
 #app .titlebar {
@@ -273,13 +280,19 @@
 
 /* ---------- application status bar ---------- */
 
+/* The navigation column is the single owner of this offset: the rail sets
+   data-nav-hidden on #app, and every fixed edge follows the same variable. */
+#app { --nav-offset: 72px; }
+#app[data-nav-hidden="true"] { --nav-offset: 0px; }
+
 #app .status-bar {
-  /* The desktop rail is 72 CSS px wide. Start the footer after it so its
-     bottom border and contents never run beneath the Settings button. */
+  /* Start the footer after the rail so its bottom border and contents never
+     run beneath the Settings button; follow the rail when it auto-hides. */
   position: fixed;
   z-index: 20;
-  left: 72px;
+  left: var(--nav-offset);
   right: 0;
+  transition: left 200ms var(--motion-ease);
   bottom: 0;
   flex: 0 0 26px;
   height: 26px;
@@ -417,7 +430,112 @@
 #app .fw-explorer {
   background: var(--v-surface-2);
   border-right: 1px solid var(--v-line);
+  /* The activity bar is a permanent 44px column; only the panel's width
+     changes. Keeping the rail outside the animated width means collapsing
+     never resizes the controls and never shifts them. */
+  display: flex;
+  /* The rail and the panel are two columns. The legacy explorer rule asks for
+     a column, which would stack the rail on top of the panel. */
+  flex-direction: row;
+  align-items: stretch;
+  min-width: 0;
+  transition: width var(--motion-normal) var(--motion-ease);
 }
+
+@media (prefers-reduced-motion: reduce) {
+  #app .fw-explorer { transition: none; }
+}
+
+/* ---------- editor activity bar ---------- */
+
+#app .fw-rail {
+  flex: 0 0 44px;
+  width: 44px;
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 0 10px;
+  border-right: 1px solid var(--v-line);
+  background: var(--v-surface-2);
+}
+
+#app .fw-rail-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--v-ink-2);
+  transition: background var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease);
+}
+
+#app .fw-rail-btn:hover { background: var(--v-surface); color: var(--v-ink); }
+#app .fw-rail-btn:active { background: var(--v-mint); }
+#app .fw-rail-btn:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 2px; }
+#app .fw-rail-btn.active { background: var(--v-mint); color: var(--v-ink); }
+#app .fw-rail-btn.active::before {
+  content: "";
+  position: absolute;
+  left: -7px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--v-accent);
+}
+#app .fw-rail-expand { color: var(--v-faint); }
+#app .fw-rail-spacer { flex: 1 1 auto; min-height: 8px; }
+#app .fw-rail-settings { margin-top: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  #app .fw-rail-btn { transition: none; }
+}
+
+/* Verified agent writes in this workspace, shown on the Source Control icon.
+   It is a real count, so it only appears when there is something to report. */
+#app .fw-rail-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--v-accent);
+  color: var(--v-on-accent, #06110c);
+  font-family: var(--v-mono);
+  font-size: 8px;
+  line-height: 13px;
+  text-align: center;
+}
+
+/* The panel is the column beside the rail: they are siblings, so they can
+   never overlap no matter which activity is showing. */
+#app .fw-explorer-panel {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#app .fw-rail-rule {
+  width: 20px;
+  height: 1px;
+  margin: 5px 0;
+  background: var(--v-line);
+}
+
 
 #app .fw-explorer-head {
   flex: none;
@@ -840,8 +958,11 @@
   min-height: 30px;
   border-bottom: 1px solid var(--v-line);
   background: var(--v-surface);
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
 }
+#app .fw-tabs::-webkit-scrollbar { display: none; }
 
 #app .fw-tabs .editor-tabs {
   padding: 0 6px;
@@ -1357,6 +1478,7 @@
   #app .status-bar {
     left: 0;
     padding: 0 10px;
+    transition: none;
   }
   #app .status-language,
   #app .status-project svg {
@@ -1393,4 +1515,591 @@
   #app .status-dot {
     animation: none !important;
   }
+}
+
+/* ---------- editor chrome ---------- */
+
+#app .native-editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#app .ne-toolbar {
+  flex: none;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--v-line);
+  background: var(--v-surface);
+}
+
+#app .ne-toolbar-group { display: flex; align-items: center; gap: 2px; }
+
+#app .ne-tool {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v-muted);
+}
+#app .ne-tool:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .ne-tool.active { background: var(--v-mint); color: var(--v-accent-deep); }
+
+#app .ne-rule {
+  width: 1px;
+  height: 18px;
+  margin: 0 4px;
+  background: var(--v-line);
+}
+
+#app .ne-language {
+  margin-left: 4px;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+#app .ne-state {
+  margin-left: auto;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+  white-space: nowrap;
+}
+#app .ne-state.dirty { color: var(--v-warn); }
+
+#app .ne-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  margin-left: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--v-mint-line);
+  border-radius: 6px;
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+#app .ne-save:disabled { opacity: .55; }
+
+#app .fw-editor .native-editor > .file-editor-host {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--v-surface-2);
+}
+
+#app .file-editor-host .cm-editor {
+  height: 100%;
+  background: transparent;
+  color: var(--v-ink);
+  font: 12.5px/1.7 var(--v-mono);
+}
+#app .file-editor-host .cm-scroller { font-family: var(--v-mono); line-height: 1.7; }
+#app .file-editor-host .cm-content { padding: 12px 18px 24px; caret-color: var(--v-accent); }
+#app .file-editor-host .cm-line { padding: 0 2px; }
+#app .file-editor-host .cm-gutters {
+  min-width: 46px;
+  padding-left: 4px;
+  border-right: 1px solid var(--v-line);
+  background: var(--v-surface);
+  color: var(--v-faint);
+}
+#app .file-editor-host .cm-lineNumbers .cm-gutterElement {
+  min-width: 32px;
+  padding: 0 9px 0 6px;
+  text-align: right;
+}
+#app .file-editor-host .cm-activeLineGutter {
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+  font-weight: 600;
+}
+#app .file-editor-host .cm-activeLine { background: color-mix(in srgb, var(--v-mint) 20%, transparent); }
+#app .file-editor-host .cm-selectionBackground { background: color-mix(in srgb, var(--v-accent) 28%, transparent) !important; }
+#app .file-editor-host .cm-foldGutter .cm-gutterElement { color: var(--v-faint); }
+#app .file-editor-host .cm-foldGutter .cm-gutterElement:hover { color: var(--v-accent); }
+
+/* ---------- settings page motion ---------- */
+
+/* Navigation state changes ease instead of snapping: the active tab, its icon
+   and the hover wash all share the same duration and easing pair as the rest of
+   the shell. */
+#app .settings-nav button {
+  transition:
+    background-color var(--motion-fast) var(--motion-ease),
+    color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  #app .settings-panel > section {
+    animation: settings-page-in var(--motion-normal) var(--motion-ease);
+  }
+  /* Each block on the active page follows the page in, 28ms apart, so a long
+     settings page assembles top-down instead of appearing all at once. */
+  #app .settings-panel > section > * {
+    animation: settings-block-in var(--motion-normal) var(--motion-ease) both;
+  }
+  #app .settings-panel > section > :nth-child(2) { animation-delay: 28ms; }
+  #app .settings-panel > section > :nth-child(3) { animation-delay: 56ms; }
+  #app .settings-panel > section > :nth-child(4) { animation-delay: 84ms; }
+  #app .settings-panel > section > :nth-child(5) { animation-delay: 112ms; }
+  #app .settings-panel > section > :nth-child(6) { animation-delay: 140ms; }
+  #app .settings-panel > section > :nth-child(n + 7) { animation-delay: 168ms; }
+  #app .settings-block {
+    animation: settings-block-in var(--motion-normal) var(--motion-ease) both;
+  }
+  #app .settings-nav button.active svg {
+    animation: settings-icon-in var(--motion-normal) var(--motion-expressive);
+  }
+  /* Selectable cards acknowledge the press before the page swaps. */
+  #app .theme-option,
+  #app .palette-option {
+    transition:
+      transform var(--motion-fast) var(--motion-ease),
+      border-color var(--motion-fast) var(--motion-ease),
+      background-color var(--motion-fast) var(--motion-ease);
+  }
+  #app .theme-option:active,
+  #app .palette-option:active {
+    transform: scale(.975);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app .settings-panel > section,
+  #app .settings-panel > section > *,
+  #app .settings-block,
+  #app .settings-nav button.active svg {
+    animation: none !important;
+  }
+}
+
+@keyframes settings-page-in {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes settings-icon-in {
+  from { transform: scale(.86); }
+  to { transform: scale(1); }
+}
+@keyframes settings-block-in {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ---------- phone-width file workspace ---------- */
+
+#app .fw-mobile-files,
+#app .fw-mobile-scrim { display: none; }
+
+@media (max-width: 767px) {
+  /* The reserved band belongs to the mobile dock only. A phone-width desktop
+     window has no dock, so it keeps the full height instead of a dead 108 px
+     strip under the composer. */
+  #app[data-platform="android"] .window-shell,
+  #app[data-platform="ios"] .window-shell { padding-bottom: 108px; }
+  #app .main-panel { height: 100%; }
+  #app .file-editor-host .cm-editor { font-size: var(--editor-font-size, 12px); }
+  #app .file-editor-host .cm-content { padding: 10px 12px 20px; }
+  #app .file-editor-host .cm-gutters { min-width: 38px; }
+  #app .filetree.file-workspace {
+    position: relative;
+    display: block;
+    padding: 0;
+    gap: 0;
+  }
+  #app .fw-explorer {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 26;
+    width: min(330px, 88vw) !important;
+    border-radius: 0 14px 14px 0;
+    box-shadow: 0 24px 60px rgb(0 0 0 / .45);
+  }
+  #app .filetree.collapsed .fw-explorer { display: none; }
+  #app .filetree .fw-split { display: none; }
+  #app .fw-editor {
+    width: 100%;
+    height: 100%;
+    border: 0;
+    border-radius: 0;
+  }
+  #app .fw-editor-bar { min-height: 44px; gap: 6px; padding: 0 8px; }
+  #app .fw-mobile-files {
+    display: grid;
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    flex: none;
+  }
+  #app .fw-breadcrumbs { flex: 1; font-size: 9px; }
+  #app .fw-editor-actions { gap: 2px; }
+  #app .fw-editor-actions .btn-yes { height: 30px; padding: 0 8px; font-size: 10px; }
+  #app .fw-file-strip {
+    min-height: 0;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px 10px;
+  }
+  #app .fw-file-strip-copy { flex: 1 1 140px; }
+  #app .fw-file-strip .fp-badge { margin-left: 0; }
+  #app .fw-file-meta { display: none; }
+  #app .fw-editor .doc-editors { padding: 0; }
+  #app .ne-toolbar { overflow-x: auto; padding: 0 6px; }
+  #app .ne-language { display: none; }
+  #app .ne-state { display: none; }
+  #app .ne-save { margin-left: auto; }
+  /* The capsule row is a single flex line on desktop. At phone width the plus,
+     context, permission, ideas, provider and send controls together exceed the
+     390px viewport, so the row wraps instead of clipping the provider and the
+     send button off-screen. */
+  #app .composer-input-row.capsule-bar { flex-wrap: wrap; row-gap: 4px; padding-bottom: 2px; }
+  #app .capsule-chip { max-width: 132px; height: 26px; }
+  #app .capsule-chip-label { max-width: 74px; }
+  #app .capsule-provider { max-width: 128px; }
+  #app .capsule-grow { min-width: 0; }
+  #app .capsule-bar .send-btn { margin-left: auto; }
+  #app .settings-panel .inline-icon-button { max-width: 100%; white-space: normal; text-align: left; }
+  #app .fw-mobile-scrim {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    padding: 0;
+    border: 0;
+    background: rgb(0 0 0 / .5);
+    backdrop-filter: blur(2px);
+  }
+}
+
+@media (max-width: 420px) {
+  #app .ne-save span { display: none; }
+  #app .ne-save { width: 30px; justify-content: center; padding: 0; }
+  #app .ne-toolbar { gap: 1px; }
+  #app .ne-rule { margin: 0 2px; }
+}
+
+/* ---------- project search (activity bar: Search) ---------- */
+
+#app .fw-search {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 7px 8px 0;
+}
+
+#app .fw-search .fw-search-field { margin: 0 0 6px; width: 100%; }
+
+#app .fw-search-status {
+  flex: none;
+  padding: 0 2px 6px;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+
+#app .fw-search-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
+
+#app .fw-search-group { margin-bottom: 8px; }
+
+#app .fw-search-group h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 4px 2px 4px;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+#app .fw-search-group h4 span {
+  padding: 0 5px;
+  border-radius: 6px;
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  font-size: 8.5px;
+}
+
+#app .fw-search-row,
+#app .fw-search-file-head,
+#app .fw-search-hit {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v-ink-2);
+  font-family: var(--v-ui);
+  font-size: 11px;
+  text-align: left;
+}
+
+#app .fw-search-row:hover,
+#app .fw-search-file-head:hover,
+#app .fw-search-hit:hover { background: var(--v-surface); color: var(--v-ink); }
+#app .fw-search-row:focus-visible,
+#app .fw-search-file-head:focus-visible,
+#app .fw-search-hit:focus-visible { outline: 2px solid var(--v-accent); outline-offset: -1px; }
+
+#app .fw-search-name { flex: none; max-width: 55%; overflow: hidden; color: var(--v-ink); text-overflow: ellipsis; white-space: nowrap; }
+
+#app .fw-search-dir {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+  text-align: left;
+}
+
+#app .fw-search-file { margin-bottom: 5px; }
+#app .fw-search-file-head { background: var(--v-surface-2); }
+
+#app .fw-search-hit {
+  gap: 8px;
+  padding-left: 10px;
+  align-items: baseline;
+}
+
+#app .fw-search-line {
+  flex: none;
+  min-width: 22px;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+  text-align: right;
+}
+
+#app .fw-search-hit code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v-ink-2);
+  font-family: var(--v-mono);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+#app .fw-search-capped {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--v-line);
+  border-radius: 7px;
+  background: var(--v-surface);
+  color: var(--v-muted);
+  font-size: 9.5px;
+  line-height: 1.45;
+  list-style: none;
+}
+
+#app .fw-search-note { margin: 0 2px 6px; color: var(--v-faint); font-size: 9.5px; }
+
+/* ---------- source control (activity bar: checkpoints) ---------- */
+
+#app .fw-scp {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 8px;
+}
+
+#app .fw-scp-intro {
+  margin: 8px 10px 0;
+  color: var(--v-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+#app .fw-scp .cp-label { color: var(--v-ink-2); }
+#app .fw-scp .cp-item { padding-left: 6px; padding-right: 6px; }
+
+/* ---------- CodeMirror font size (Editor Settings) ---------- */
+
+#app .doc-editors .file-editor-host .cm-editor { font-size: var(--editor-font-size, 13px); }
+
+/* ---------- Windows-style auto-hide main navigation ---------- */
+
+#app .sidebar.rail-autohide {
+  transition: margin-left 200ms var(--motion-ease);
+}
+
+/* The rail is a flex child of #app, so a negative margin both slides it out of
+   the window and hands its 72px column back to .window-shell. The header,
+   content and status bar therefore follow one layout change instead of each
+   hardcoding an offset. */
+#app .sidebar.rail-autohide.rail-hidden {
+  margin-left: -72px;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app .sidebar.rail-autohide,
+  #app .status-bar { transition: none; }
+}
+
+/* The application window's left edge. It is the reveal target for the rail and
+   stays active while the rail itself is off-screen and inert. */
+#app .rail-edge {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 60;
+}
+
+#app .rail-pin.rail-button.active { color: var(--v-accent-deep); }
+
+/* ---------- Editor Settings dialog ---------- */
+
+.motion-dialog.editor-settings { max-width: 560px; }
+
+.editor-settings-intro {
+  margin: 0 0 14px;
+  color: var(--v-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.editor-settings-intro b { color: var(--v-ink); }
+
+.editor-settings-group {
+  margin-bottom: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-surface-2);
+}
+
+.editor-settings-group h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 10px;
+  color: var(--v-ink);
+  font-family: var(--v-ui);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+}
+
+.editor-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--v-line);
+}
+
+.editor-settings-row:first-of-type { border-top: 0; }
+
+.editor-settings-copy { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.editor-settings-copy b { color: var(--v-ink); font-size: 12px; font-weight: 600; }
+.editor-settings-copy span { color: var(--v-muted); font-size: 11px; line-height: 1.4; }
+
+.editor-settings-controls { flex: none; display: flex; align-items: center; gap: 3px; }
+
+.editor-size-option {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--v-line);
+  border-radius: 6px;
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  font-family: var(--v-mono);
+  font-size: 10px;
+}
+
+.editor-size-option:hover { color: var(--v-ink); }
+.editor-size-option.active { border-color: var(--v-accent); background: var(--v-mint); color: var(--v-ink); }
+.editor-size-option:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 2px; }
+
+.editor-switch {
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 19px;
+  padding: 0;
+  border: 1px solid var(--v-line);
+  border-radius: 11px;
+  background: var(--v-surface);
+  transition: background var(--motion-fast) var(--motion-ease);
+}
+
+.editor-switch > span {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--v-muted);
+  transition: transform var(--motion-fast) var(--motion-ease), background var(--motion-fast) var(--motion-ease);
+}
+
+.editor-switch.on { background: var(--v-mint); border-color: var(--v-accent); }
+.editor-switch.on > span { transform: translateX(15px); background: var(--v-accent); }
+.editor-switch:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .editor-switch, .editor-switch > span { transition: none; }
+}
+
+.editor-settings-value {
+  flex: none;
+  color: var(--v-ink-2);
+  font-family: var(--v-mono);
+  font-size: 11px;
+}
+
+.editor-settings-note { margin: 0; color: var(--v-faint); font-size: 10.5px; line-height: 1.5; }
+
+.motion-dialog.editor-settings .motion-dialog-foot { gap: 8px; align-items: center; }
+.editor-settings-scope-note {
+  margin-right: auto;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9.5px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
 }

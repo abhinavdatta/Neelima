@@ -63,10 +63,16 @@ export async function loadLanguageSupport(id: EditorLanguageId): Promise<Extensi
 export async function buildEditorExtensions(options: {
   readOnly?: boolean;
   ariaLabel: string;
+  /** Editor Settings owns the gutter. False omits the numbers and the fold
+   *  gutter that lives inside it, so no empty column is left behind. */
+  lineNumbers?: boolean;
 }): Promise<Extension[]> {
   const [
     { EditorState },
-    { EditorView, keymap, drawSelection, dropCursor },
+    {
+      EditorView, keymap, drawSelection, dropCursor, lineNumbers, highlightActiveLine,
+      highlightActiveLineGutter, highlightSpecialChars, rectangularSelection, crosshairCursor,
+    },
     { defaultKeymap, history, historyKeymap, indentWithTab },
     { bracketMatching, indentOnInput, foldGutter, foldKeymap, syntaxHighlighting, indentUnit, HighlightStyle },
     { search, searchKeymap, highlightSelectionMatches },
@@ -89,18 +95,25 @@ export async function buildEditorExtensions(options: {
     { tag: [tags.number, tags.bool, tags.null], color: "#c2975f" },
     { tag: [tags.definition(tags.variableName)], color: "var(--theme-text)" },
     { tag: [tags.tagName, tags.attributeName], color: "var(--theme-accent)" },
+    { tag: [tags.typeName, tags.className], color: "#5fb8c8" },
+    { tag: [tags.propertyName, tags.attributeValue], color: "#b5a56a" },
   ]);
 
   const readOnly = options.readOnly === true;
+  const gutter = options.lineNumbers !== false;
   return [
+    ...(gutter ? [lineNumbers(), highlightActiveLineGutter(), foldGutter()] : []),
+    highlightSpecialChars(),
     history(),
     drawSelection(),
     dropCursor(),
     indentOnInput(),
     bracketMatching(),
-    foldGutter(),
     closeBrackets(),
     autocompletion(),
+    rectangularSelection(),
+    crosshairCursor(),
+    highlightActiveLine(),
     highlightSelectionMatches(),
     syntaxHighlighting(highlight, { fallback: true }),
     search({ top: true }),

@@ -2,6 +2,7 @@
 //! No telemetry, no accounts, no auto-update pings. `update_check` exists only
 //! as an explicit opt-in placeholder that nothing acts on.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -43,6 +44,18 @@ pub const DEFAULT_EXPLORER_WIDTH: u32 = 272;
 /// these only stop a hand-edited file from collapsing a pane to nothing.
 pub const MIN_EXPLORER_WIDTH: u32 = 160;
 pub const MAX_EXPLORER_WIDTH: u32 = 1200;
+/// Editor preferences owned by the Files surface (Editor Settings), not the
+/// application-wide Settings dialog. Persisted here so they survive a restart
+/// exactly like the remembered explorer width does.
+pub const DEFAULT_EDITOR_FONT_SIZE: u32 = 13;
+/// Hard bounds for a hand-edited font size; the UI offers 11–18 only.
+pub const MIN_EDITOR_FONT_SIZE: u32 = 10;
+pub const MAX_EDITOR_FONT_SIZE: u32 = 22;
+/// Windows auto-hide navigation: idle time before the main rail hides. The UI
+/// offers 1, 3, 5, 10, 15 and 20 seconds plus "Never" (0).
+pub const DEFAULT_NAV_AUTOHIDE_DELAY_MS: u32 = 3000;
+pub const MIN_NAV_AUTOHIDE_DELAY_MS: u32 = 1000;
+pub const MAX_NAV_AUTOHIDE_DELAY_MS: u32 = 60_000;
 /// Terminal docking: remembered height of the bottom drawer (CSS pixels).
 pub const DEFAULT_TERMINAL_HEIGHT: u32 = 220;
 /// Absolute schema bounds for a persisted drawer height. The UI additionally
@@ -142,6 +155,96 @@ pub enum GlowIntensity {
     Enhanced,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AuroraSpeed {
+    Calm,
+    #[default]
+    Normal,
+    Lively,
+}
+
+impl AuroraSpeed {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "calm" => Some(Self::Calm),
+            "normal" => Some(Self::Normal),
+            "lively" => Some(Self::Lively),
+            _ => None,
+        }
+    }
+}
+
+/// Unknown or malformed values are treated as unset (normal), so a future
+/// speed never makes an older installation's settings file look corrupt.
+fn deserialize_aurora_speed<'de, D>(deserializer: D) -> Result<AuroraSpeed, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(AuroraSpeed::parse).unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AuroraStyle {
+    #[default]
+    Waves,
+    Bloom,
+    Flower,
+}
+
+impl AuroraStyle {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "waves" => Some(Self::Waves),
+            "bloom" => Some(Self::Bloom),
+            "flower" => Some(Self::Flower),
+            _ => None,
+        }
+    }
+}
+
+/// Unknown or malformed values are treated as unset (waves), so a future style
+/// never makes an older installation's settings file look corrupt.
+fn deserialize_aurora_style<'de, D>(deserializer: D) -> Result<AuroraStyle, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(AuroraStyle::parse).unwrap_or_default())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AuroraBrightness {
+    Dim,
+    #[default]
+    Normal,
+    Bright,
+}
+
+impl AuroraBrightness {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "dim" => Some(Self::Dim),
+            "normal" => Some(Self::Normal),
+            "bright" => Some(Self::Bright),
+            _ => None,
+        }
+    }
+}
+
+/// Unknown or malformed values are treated as unset (normal), so a future
+/// brightness never makes an older installation's settings file look corrupt.
+fn deserialize_aurora_brightness<'de, D>(deserializer: D) -> Result<AuroraBrightness, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_str().and_then(AuroraBrightness::parse).unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CustomCombination {
@@ -169,6 +272,22 @@ pub struct AppearanceSettings {
     pub glow: GlowIntensity,
     #[serde(default)]
     pub wallpaper_color: Option<String>,
+    /// Ambient aurora waves behind the main panel (ui/src/aurora.css). Ships
+    /// enabled for every theme; older profiles without this field load as on
+    /// through the struct-level `#[serde(default)]`.
+    pub aurora_enabled: bool,
+    /// Aurora wave tempo (Settings → Appearance → Aurora). Older profiles
+    /// without this field load as normal through the struct default.
+    #[serde(default, deserialize_with = "deserialize_aurora_speed")]
+    pub aurora_speed: AuroraSpeed,
+    /// Aurora motion style (Settings → Appearance → Aurora). Older profiles
+    /// without this field load as waves through the struct default.
+    #[serde(default, deserialize_with = "deserialize_aurora_style")]
+    pub aurora_style: AuroraStyle,
+    /// Aurora brightness scale (Settings → Appearance → Aurora). Older
+    /// profiles without this field load as normal through the struct default.
+    #[serde(default, deserialize_with = "deserialize_aurora_brightness")]
+    pub aurora_brightness: AuroraBrightness,
 }
 
 impl Default for AppearanceSettings {
@@ -179,6 +298,53 @@ impl Default for AppearanceSettings {
             custom: CustomCombination::default(),
             glow: GlowIntensity::Off,
             wallpaper_color: None,
+            aurora_enabled: true,
+            aurora_speed: AuroraSpeed::Normal,
+            aurora_style: AuroraStyle::Waves,
+            aurora_brightness: AuroraBrightness::Normal,
+        }
+    }
+}
+
+/// Chat events that can play a sound. These ids are the only keys the settings
+/// validator accepts, so a hand-edited file cannot grow the map without bound.
+pub const SOUND_EVENT_IDS: [&str; 4] = [
+    "task_complete",
+    "task_failed",
+    "task_stopped",
+    "approval_required",
+];
+
+/// Built-in tones the UI synthesizes locally (no audio files ship with the
+/// app). A choice is `off`, `builtin:<tone>` or a file name from the
+/// `sound-effects` folder in app data.
+pub const SOUND_TONES: [&str; 4] = ["chime", "low", "single", "double"];
+
+pub const DEFAULT_SOUND_VOLUME: u8 = 70;
+
+/// Sound preferences for chat events. All fields default, so an older
+/// settings.json without this object keeps working (sounds on, built-in tones).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoundEffectsSettings {
+    pub enabled: bool,
+    /// Playback volume, 0..=100. Clamped by validation, never an authorization input.
+    pub volume: u8,
+    #[serde(default)]
+    pub events: BTreeMap<String, String>,
+}
+
+impl Default for SoundEffectsSettings {
+    fn default() -> Self {
+        let mut events = BTreeMap::new();
+        events.insert("task_complete".into(), "builtin:chime".into());
+        events.insert("approval_required".into(), "builtin:double".into());
+        events.insert("task_stopped".into(), "builtin:single".into());
+        events.insert("task_failed".into(), "builtin:low".into());
+        Self {
+            enabled: true,
+            volume: DEFAULT_SOUND_VOLUME,
+            events,
         }
     }
 }
@@ -334,6 +500,33 @@ impl Default for ContextSettings {
     }
 }
 
+/// Editor-scoped preferences. These belong to the Files workspace and are
+/// edited from the editor's own Settings surface — never from Application
+/// Settings, which owns providers, permissions and appearance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EditorSettings {
+    /// CodeMirror font size in CSS pixels.
+    pub font_size: u32,
+    /// Soft-wrap long lines. A view preference; it never rewrites a document.
+    pub word_wrap: bool,
+    /// CodeMirror line-number gutter.
+    pub line_numbers: bool,
+    /// Whether the Explorer panel starts open on the next visit.
+    pub explorer_open: bool,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        EditorSettings {
+            font_size: DEFAULT_EDITOR_FONT_SIZE,
+            word_wrap: false,
+            line_numbers: true,
+            explorer_open: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceEntry {
     pub id: String,
@@ -359,6 +552,8 @@ pub struct Settings {
     pub custom_theme: String,
     /// Palette/combination/glow preferences, independent of `theme`.
     pub appearance: AppearanceSettings,
+    /// Chat-event sounds. Optional for older settings files.
+    pub sound_effects: SoundEffectsSettings,
     /// B3: default AskAll — every risky action needs explicit approval.
     pub permission_mode: PermissionMode,
     pub max_iterations: u32,
@@ -375,6 +570,15 @@ pub struct Settings {
     /// Terminal docking: height of the bottom drawer, in CSS pixels. An older
     /// settings.json without this field loads the default via `serde(default)`.
     pub terminal_height: u32,
+    /// Editor-owned preferences (font size, wrap, gutters, explorer state).
+    pub editor: EditorSettings,
+    /// Windows-style auto-hide navigation: true keeps the main activity rail
+    /// permanently visible. Ignored on platforms that never auto-hide.
+    pub nav_pinned: bool,
+    /// Windows-style auto-hide navigation: idle milliseconds before the main
+    /// rail hides. 0 means "never automatically hide". Ignored on platforms
+    /// that never auto-hide.
+    pub nav_autohide_delay_ms: u32,
     pub workspaces: Vec<WorkspaceEntry>,
     pub active_workspace_id: Option<String>,
     pub providers: Providers,
@@ -405,6 +609,7 @@ impl Default for Settings {
             last_mode: None,
             custom_theme: String::new(),
             appearance: AppearanceSettings::default(),
+            sound_effects: SoundEffectsSettings::default(),
             permission_mode: PermissionMode::AskAll,
             max_iterations: DEFAULT_MAX_ITERATIONS,
             result_cap_bytes: DEFAULT_RESULT_CAP,
@@ -413,6 +618,9 @@ impl Default for Settings {
             hotkey: DEFAULT_HOTKEY.into(),
             explorer_width: DEFAULT_EXPLORER_WIDTH,
             terminal_height: DEFAULT_TERMINAL_HEIGHT,
+            editor: EditorSettings::default(),
+            nav_pinned: false,
+            nav_autohide_delay_ms: DEFAULT_NAV_AUTOHIDE_DELAY_MS,
             workspaces: Vec::new(),
             active_workspace_id: None,
             providers: Providers::default(),
@@ -545,7 +753,41 @@ impl SettingsStore {
     }
 }
 
+/// A sound choice is `off`, one of the built-in tones, or a plain audio file
+/// name from the sound-effects folder. Anything else (a path, an executable, a
+/// future event id) is refused at save time instead of reaching the player.
+fn validate_sound_effects(sound: &SoundEffectsSettings) -> Result<(), String> {
+    if sound.volume > 100 {
+        return Err("sound_effects.volume must be 0..=100".into());
+    }
+    for (event, choice) in &sound.events {
+        if !SOUND_EVENT_IDS.contains(&event.as_str()) {
+            return Err(format!(
+                "sound_effects.events has an unknown event \"{event}\""
+            ));
+        }
+        if choice == "off" {
+            continue;
+        }
+        if let Some(tone) = choice.strip_prefix("builtin:") {
+            if !SOUND_TONES.contains(&tone) {
+                return Err(format!(
+                    "sound_effects.events.{event} names an unknown built-in tone"
+                ));
+            }
+            continue;
+        }
+        if !crate::sound::is_sound_file_name(choice) {
+            return Err(format!(
+                "sound_effects.events.{event} must be \"off\", a built-in tone or a sound-effects folder file name"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn validate_settings(next: &Settings) -> Result<(), String> {
+    validate_sound_effects(&next.sound_effects)?;
     if next.custom_theme.len() > 16 * 1024 {
         return Err("custom_theme must be 16 KiB or smaller".into());
     }
@@ -579,8 +821,7 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
             return Err("appearance.custom roles must use three distinct colours".into());
         }
     }
-    if next.max_iterations == 0 || next.max_iterations > 200 {
-        return Err("max_iterations must be 1..=200".into());
+    if next.max_iterations == 0 || next.max_iterations > 200 {        return Err("max_iterations must be 1..=200".into());
     }
     // Phase 4: this value feeds the command runner's deadline arithmetic, so a
     // hand-edited file cannot ask for an unbounded (or zero) command lifetime.
@@ -594,6 +835,23 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
     if !(MIN_EXPLORER_WIDTH..=MAX_EXPLORER_WIDTH).contains(&next.explorer_width) {
         return Err(format!(
             "explorer_width must be {MIN_EXPLORER_WIDTH}..={MAX_EXPLORER_WIDTH} pixels"
+        ));
+    }
+    // Navigation timing: 0 is the explicit "never" choice; any other value
+    // must stay a usable delay rather than a flicker or a multi-minute wait.
+    if next.nav_autohide_delay_ms != 0
+        && !(MIN_NAV_AUTOHIDE_DELAY_MS..=MAX_NAV_AUTOHIDE_DELAY_MS)
+            .contains(&next.nav_autohide_delay_ms)
+    {
+        return Err(format!(
+            "nav_autohide_delay_ms must be 0 (never) or {MIN_NAV_AUTOHIDE_DELAY_MS}..={MAX_NAV_AUTOHIDE_DELAY_MS}"
+        ));
+    }
+    // Editor Settings: a hand-edited file must not produce an unreadable or
+    // absurdly large code font.
+    if !(MIN_EDITOR_FONT_SIZE..=MAX_EDITOR_FONT_SIZE).contains(&next.editor.font_size) {
+        return Err(format!(
+            "editor.font_size must be {MIN_EDITOR_FONT_SIZE}..={MAX_EDITOR_FONT_SIZE} pixels"
         ));
     }
     // Terminal docking: the same hand-edited-file protection for the drawer.
@@ -849,6 +1107,56 @@ mod tests {
         assert!(validate_settings(&settings).is_err());
 
         settings.appearance.combination = "unknown_combination".into();
+        assert!(validate_settings(&settings).is_err());
+    }
+
+    #[test]
+    fn sound_effects_default_to_builtin_tones_and_survive_old_files() {
+        let settings: Settings =
+            serde_json::from_value(serde_json::json!({ "theme": "light" })).unwrap();
+        assert!(settings.sound_effects.enabled);
+        assert_eq!(settings.sound_effects.volume, DEFAULT_SOUND_VOLUME);
+        assert_eq!(
+            settings.sound_effects.events.get("task_complete").map(String::as_str),
+            Some("builtin:chime")
+        );
+        assert_eq!(
+            settings.sound_effects.events.get("approval_required").map(String::as_str),
+            Some("builtin:double")
+        );
+        assert!(validate_settings(&settings).is_ok());
+    }
+
+    #[test]
+    fn sound_effects_refuse_unknown_choices_and_out_of_range_volume() {
+        let mut settings = Settings::default();
+
+        settings
+            .sound_effects
+            .events
+            .insert("task_complete".into(), "../evil.wav".into());
+        assert!(validate_settings(&settings).is_err());
+
+        settings
+            .sound_effects
+            .events
+            .insert("task_complete".into(), "builtin:thunder".into());
+        assert!(validate_settings(&settings).is_err());
+
+        settings
+            .sound_effects
+            .events
+            .insert("task_complete".into(), "chime.wav".into());
+        assert!(validate_settings(&settings).is_ok());
+
+        settings
+            .sound_effects
+            .events
+            .insert("unknown_event".into(), "off".into());
+        assert!(validate_settings(&settings).is_err());
+        settings.sound_effects.events.remove("unknown_event");
+
+        settings.sound_effects.volume = 101;
         assert!(validate_settings(&settings).is_err());
     }
 
@@ -1127,6 +1435,166 @@ mod tests {
             ..Default::default()
         };
         assert!(store.set(too_wide).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn nav_autohide_delay_defaults_to_three_seconds_and_is_validated() {
+        assert_eq!(
+            Settings::default().nav_autohide_delay_ms,
+            DEFAULT_NAV_AUTOHIDE_DELAY_MS
+        );
+        assert_eq!(DEFAULT_NAV_AUTOHIDE_DELAY_MS, 3000);
+
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-nav-delay-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+
+        // 0 is the explicit "never automatically hide" choice.
+        let never = Settings {
+            nav_autohide_delay_ms: 0,
+            ..Default::default()
+        };
+        assert!(store.set(never).is_ok());
+        assert_eq!(store.get().nav_autohide_delay_ms, 0);
+
+        let ok = Settings {
+            nav_autohide_delay_ms: 10_000,
+            ..Default::default()
+        };
+        assert!(store.set(ok).is_ok());
+
+        let too_short = Settings {
+            nav_autohide_delay_ms: MIN_NAV_AUTOHIDE_DELAY_MS - 1,
+            ..Default::default()
+        };
+        assert!(store.set(too_short).is_err());
+        // A rejected save must not publish the bad value in memory.
+        assert_eq!(store.get().nav_autohide_delay_ms, 10_000);
+
+        let too_long = Settings {
+            nav_autohide_delay_ms: MAX_NAV_AUTOHIDE_DELAY_MS + 1,
+            ..Default::default()
+        };
+        assert!(store.set(too_long).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn aurora_defaults_to_enabled_and_survives_older_profiles() {
+        // The aurora ships on for every theme; a settings.json written before
+        // the field existed must load with it on, not silently disabled.
+        assert!(Settings::default().appearance.aurora_enabled);
+        assert_eq!(Settings::default().appearance.aurora_speed, AuroraSpeed::Normal);
+        assert_eq!(Settings::default().appearance.aurora_style, AuroraStyle::Waves);
+        assert_eq!(
+            Settings::default().appearance.aurora_brightness,
+            AuroraBrightness::Normal
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-aurora-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A legacy appearance block without the field loads as enabled.
+        let legacy = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe" } }"#;
+        let path = dir.join("settings.json");
+        std::fs::write(&path, legacy).unwrap();
+        let loaded: Settings = serde_json::from_str(legacy).unwrap();
+        assert!(loaded.appearance.aurora_enabled);
+        assert_eq!(loaded.appearance.aurora_speed, AuroraSpeed::Normal);
+        let _ = std::fs::remove_file(&path);
+
+        // An explicit off round-trips and persists.
+        let store = SettingsStore::load(&dir).unwrap();
+        let mut next = store.get();
+        next.appearance.aurora_enabled = false;
+        assert!(store.set(next).is_ok());
+        assert!(!store.get().appearance.aurora_enabled);
+        let persisted = std::fs::read_to_string(path).unwrap();
+        assert!(persisted.contains("\"aurora_enabled\": false"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn aurora_speed_survives_profiles_and_unknown_values_fall_back() {
+        // A settings.json written before the speed field existed loads as
+        // normal, and an unrecognised hand-edited value also falls back to
+        // normal instead of making the file look corrupt.
+        let legacy = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe" } }"#;
+        let loaded: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(loaded.appearance.aurora_speed, AuroraSpeed::Normal);
+
+        let unknown = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe", "aurora_speed": "turbo" } }"#;
+        let loaded: Settings = serde_json::from_str(unknown).unwrap();
+        assert_eq!(loaded.appearance.aurora_speed, AuroraSpeed::Normal);
+
+        // Each offered speed round-trips and persists.
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-aurora-speed-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let store = SettingsStore::load(&dir).unwrap();
+        for (speed, json) in [
+            (AuroraSpeed::Calm, "\"aurora_speed\": \"calm\""),
+            (AuroraSpeed::Normal, "\"aurora_speed\": \"normal\""),
+            (AuroraSpeed::Lively, "\"aurora_speed\": \"lively\""),
+        ] {
+            let mut next = store.get();
+            next.appearance.aurora_speed = speed;
+            assert!(store.set(next).is_ok());
+            assert_eq!(store.get().appearance.aurora_speed, speed);
+            let persisted = std::fs::read_to_string(&path).unwrap();
+            assert!(persisted.contains(json));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn aurora_style_and_brightness_survive_profiles_and_unknown_values_fall_back() {
+        // A settings.json written before the fields existed loads as waves at
+        // normal brightness, and unrecognised hand-edited values also fall
+        // back to those defaults instead of making the file look corrupt.
+        let legacy = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe" } }"#;
+        let loaded: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(loaded.appearance.aurora_style, AuroraStyle::Waves);
+        assert_eq!(loaded.appearance.aurora_brightness, AuroraBrightness::Normal);
+
+        let unknown = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe", "aurora_style": "swirl", "aurora_brightness": "blinding" } }"#;
+        let loaded: Settings = serde_json::from_str(unknown).unwrap();
+        assert_eq!(loaded.appearance.aurora_style, AuroraStyle::Waves);
+        assert_eq!(loaded.appearance.aurora_brightness, AuroraBrightness::Normal);
+
+        // Each offered style and brightness round-trips and persists.
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-aurora-style-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let store = SettingsStore::load(&dir).unwrap();
+        for (style, brightness, style_json, brightness_json) in [
+            (AuroraStyle::Waves, AuroraBrightness::Dim, "\"aurora_style\": \"waves\"", "\"aurora_brightness\": \"dim\""),
+            (AuroraStyle::Bloom, AuroraBrightness::Normal, "\"aurora_style\": \"bloom\"", "\"aurora_brightness\": \"normal\""),
+            (AuroraStyle::Waves, AuroraBrightness::Bright, "\"aurora_style\": \"waves\"", "\"aurora_brightness\": \"bright\""),
+        ] {
+            let mut next = store.get();
+            next.appearance.aurora_style = style;
+            next.appearance.aurora_brightness = brightness;
+            assert!(store.set(next).is_ok());
+            assert_eq!(store.get().appearance.aurora_style, style);
+            assert_eq!(store.get().appearance.aurora_brightness, brightness);
+            let persisted = std::fs::read_to_string(&path).unwrap();
+            assert!(persisted.contains(style_json));
+            assert!(persisted.contains(brightness_json));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

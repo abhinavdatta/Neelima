@@ -1,7 +1,11 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon } from "./Icon";
+import { showsWindowChrome } from "../platform";
 
 export function ModeWindowControls() {
+  // Mobile OSes own the window chrome; rendering a second set would duplicate
+  // system controls and call commands the platform does not expose.
+  if (!showsWindowChrome()) return null;
   const action = (name: "minimize" | "toggleMaximize" | "close") => {
     try {
       const win = getCurrentWindow();

@@ -1,7 +1,7 @@
 // Small, pure appearance helpers shared by Settings and the application shell.
 // Keeping these independent of the DOM lets the palette/mode/glow contract be
 // tested without a browser and keeps the Settings draft logic explicit.
-import type { AppearanceSettings, ColorPalette, GlowIntensity, Settings, ThemeMode } from "./types";
+import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, GlowIntensity, Settings, ThemeMode } from "./types";
 import { normalizeAppearance, resolvedCombination, refreshedColorHex, CUSTOM_COMBINATION_ID } from "./refreshedPalette";
 
 export function appearanceOf(settings: Settings): AppearanceSettings {
@@ -57,6 +57,42 @@ export function withGlow(settings: Settings, glow: GlowIntensity): Settings {
   return {
     ...settings,
     appearance: { ...appearanceOf(settings), glow },
+  };
+}
+
+/** The aurora layer is orthogonal to palette and mode too: it renders behind
+ *  every theme, and custom themes can recolor it with --theme-aurora-1/2/3. */
+export function withAurora(settings: Settings, aurora_enabled: boolean): Settings {
+  return {
+    ...settings,
+    appearance: { ...appearanceOf(settings), aurora_enabled },
+  };
+}
+
+/** Wave tempo is part of the aurora subsection: it only changes how fast the
+ *  glow loops run (`--wave-speed`), never whether the aurora shows. */
+export function withAuroraSpeed(settings: Settings, aurora_speed: AuroraSpeed): Settings {
+  return {
+    ...settings,
+    appearance: { ...appearanceOf(settings), aurora_speed },
+  };
+}
+
+/** Motion style is part of the aurora subsection: it swaps the waves loops
+ *  for the bloom pulses (`data-aurora-style`), never whether the aurora shows. */
+export function withAuroraStyle(settings: Settings, aurora_style: AuroraStyle): Settings {
+  return {
+    ...settings,
+    appearance: { ...appearanceOf(settings), aurora_style },
+  };
+}
+
+/** Brightness is part of the aurora subsection: it scales the glow strength
+ *  (`--aurora-brightness`) for both styles, never whether the aurora shows. */
+export function withAuroraBrightness(settings: Settings, aurora_brightness: AuroraBrightness): Settings {
+  return {
+    ...settings,
+    appearance: { ...appearanceOf(settings), aurora_brightness },
   };
 }
 

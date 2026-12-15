@@ -38,7 +38,14 @@ export function joinPdfPages(pages: { page: number; text: string }[]): string {
     .slice(0, MAX_ATTACHMENT_TEXT_CHARS);
 }
 
-export async function extractAttachmentText(file: AttachmentFile): Promise<string> {
+export interface ExtractedAttachment {
+  text: string;
+  /** True when the source held more text than the limit, so `text` is only a
+   * prefix. Callers must say so instead of treating the text as complete. */
+  truncated: boolean;
+}
+
+export async function extractAttachment(file: AttachmentFile): Promise<ExtractedAttachment> {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   if (extension === "pdf" || file.type === "application/pdf") {
     const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
@@ -58,20 +65,38 @@ export async function extractAttachmentText(file: AttachmentFile): Promise<strin
     } finally {
       await loadingTask.destroy();
     }
-    return joinPdfPages(pages);
+    const joined = joinPdfPages(pages);
+    return {
+      text: joined,
+      truncated: chars > MAX_ATTACHMENT_TEXT_CHARS || pages.length < document.numPages,
+    };
   }
   if (extension === "docx" || file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document") {
     const mammoth = await import("mammoth");
     const extracted = await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() });
     const warnings = extracted.messages.filter((message) => message.type === "warning").map((message) => message.message);
     const warningNote = warnings.length ? `\n\n[DOCX extraction warnings: ${warnings.join("; ").slice(0, 1000)}]` : "";
-    return `${extracted.value.slice(0, MAX_ATTACHMENT_TEXT_CHARS)}${warningNote}`;
+    return {
+      text: `${extracted.value.slice(0, MAX_ATTACHMENT_TEXT_CHARS)}${warningNote}`,
+      truncated: extracted.value.length > MAX_ATTACHMENT_TEXT_CHARS,
+    };
   }
   if (textExtensions.has(extension) || ["text/plain", "text/markdown", "text/csv", "application/json"].includes(file.type)) {
     const bytes = new Uint8Array(await file.slice(0, Math.min(file.size, MAX_TEXT_INPUT_BYTES)).arrayBuffer());
     if (bytes.includes(0)) throw new Error("File appears binary; refusing to treat it as text.");
-    const text = new TextDecoder().decode(bytes).slice(0, MAX_ATTACHMENT_TEXT_CHARS);
-    return file.size > MAX_TEXT_INPUT_BYTES ? `${text}\n[Text extraction limited to the first ${MAX_TEXT_INPUT_BYTES.toLocaleString()} bytes.]` : text;
+    const decoded = new TextDecoder().decode(bytes);
+    const text = decoded.slice(0, MAX_ATTACHMENT_TEXT_CHARS);
+    const oversized = file.size > MAX_TEXT_INPUT_BYTES;
+    return {
+      text: oversized ? `${text}\n[Text extraction limited to the first ${MAX_TEXT_INPUT_BYTES.toLocaleString()} bytes.]` : text,
+      truncated: oversized || decoded.length > MAX_ATTACHMENT_TEXT_CHARS,
+    };
   }
   throw new Error("Supported document types: PDF, DOCX, TXT, Markdown, CSV and JSON.");
+}
+
+/** The text alone, for the Coding attachment path, which does not show a
+ * truncation notice of its own. */
+export async function extractAttachmentText(file: AttachmentFile): Promise<string> {
+  return (await extractAttachment(file)).text;
 }
