@@ -1,4 +1,5 @@
 import type { AppMode } from "../modeState";
+import { isMobilePlatform } from "../platform";
 import ModeWindowControls from "./ModeWindowControls";
 
 export function ModeSelection({
@@ -15,6 +16,9 @@ export function ModeSelection({
   codingActivity: "running" | "approval" | null;
 }) {
   const rememberedLabel = lastMode === "coding" ? "Coding Mode" : "Study Mode";
+  // Native mobile builds expose Study Mode only. Coding workspaces, terminals
+  // and agent tasks stay on desktop, so mobile never offers the Coding choice.
+  const mobile = isMobilePlatform();
   return (
     <main class="mode-selection" aria-labelledby="mode-selection-title">
       {/* The mode surfaces carry the same 48 px header band as the Coding
@@ -30,7 +34,7 @@ export function ModeSelection({
         <h1 id="mode-selection-title">How would you like to work today?</h1>
         <p class="mode-intro">Choose an experience. Your work stays separate, while Neelima’s shared provider settings remain available across modes.</p>
 
-        {codingActivity ? (
+        {!mobile && codingActivity ? (
           <div class="mode-activity" role="status" aria-live="polite">
             <span>{codingActivity === "approval" ? "A Coding task is waiting for your approval." : "A Coding task is continuing in the background."}</span>
             <button type="button" onClick={onReturnToCoding}>Return to Coding</button>
@@ -38,7 +42,13 @@ export function ModeSelection({
         ) : null}
 
         <div class="mode-choices">
-          {lastMode ? (
+          {mobile ? (
+            <button class="mode-choice mode-choice-continue" type="button" disabled={pending} onClick={() => onSelect("study")}>
+              <span class="mode-choice-kicker">LEARN AND REVIEW</span>
+              <span class="mode-choice-title">{lastMode === "study" ? "Continue in Study Mode" : "Open Study Mode"}</span>
+              <span class="mode-choice-description">Read material, ask questions, review cards and keep track of study time.</span>
+            </button>
+          ) : lastMode ? (
             <>
               <button class="mode-choice mode-choice-continue" type="button" disabled={pending} onClick={() => onSelect(lastMode)}>
                 <span class="mode-choice-kicker">LAST USED</span>

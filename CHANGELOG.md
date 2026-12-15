@@ -4,6 +4,39 @@ Every release records the date and time it was published, in IST. Entries kept
 from earlier builds that never recorded a time carry the date of the release
 that consolidated them, and say so.
 
+## v0.8.4 — Study on mobile, and a real Stop button
+
+**Updated:** 2026-12-15 IST (time not recorded)
+
+> The version number jumped from 0.6.23 to 0.8.4 because the Study work was
+> versioned on its own line for a while. There were no public 0.7 or 0.8.0–0.8.3
+> releases; everything listed below shipped together in this build.
+
+- Study Mode now has a touch layout on Android and iOS: Home, Chats, Library
+  and Practice along the bottom, full-screen conversations and reader with
+  back buttons, 44px tap targets, and safe-area padding. The layout is chosen
+  from the operating system, not the window width, so resizing a desktop
+  window never flips into it. There is no native Android/iOS build yet — the
+  mobile targets haven't been generated and it hasn't run on a device.
+- Mobile Study is walled off from the desktop: no terminal, no project files,
+  no Coding tasks, no system monitor. Settings opens from the app bar and
+  hides the Coding-only categories.
+- Asking a question from the mobile reader opens (or creates) that document's
+  conversation with the document attached. Nothing is sent until you press
+  Send, and only the attached document goes with the question.
+- Drafts and scroll position survive navigating away from a mobile chat and
+  back. See `ui/tests/study-mobile.test.js`.
+- Both Study surfaces now have a working Stop button. It calls a new
+  mode-gated `ui_study_stop` command that cancels the running request; your
+  question stays in the chat and no fake or failed answer is left behind.
+- The mobile search screen finally has a search box (compact results didn't
+  render one before).
+- Fixed the mobile chat clearing typed text: a draft-loading effect re-ran on
+  the parent re-render that typing triggers and restored a stale empty value.
+  The chat screen is now keyed by conversation, so the draft loads once.
+- Fixed the reader's overflow menu closing itself on the tap that opened it.
+- Version bumped to 0.8.4 in the Cargo, Tauri and UI manifests.
+
 ## v0.6.23 — Study Practice Entry and Card List
 
 **Updated:** 2026-12-14 20:48:32 IST

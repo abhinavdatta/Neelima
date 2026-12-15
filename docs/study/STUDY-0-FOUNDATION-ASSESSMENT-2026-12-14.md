@@ -1,5 +1,13 @@
 # Study-0 — Foundation Assessment and Pre-Ship Review
 
+> **Status update (2026-12-15, v0.8.4):** cuts C1–C3 stayed in. Since this was
+> written, Study grew a conversation surface, a mode-gated Rust request path,
+> and a mobile touch layout — but the Study-1 Rust store/app-data migration
+> described in §6 still hasn't happened; study data still lives in
+> `localStorage` (key `neelima.study.v1`) with PDF bytes in IndexedDB. The
+> reader/highlighter design in §6 remains a design, not built features. The
+> assessment below is unchanged.
+
 **Date:** 2026-12-14
 **Owner:** Abhinav Datta
 **Type:** read-only assessment plus roadmap documentation. No application source changed.

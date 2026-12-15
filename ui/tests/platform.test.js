@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { isDesktopPlatform, platformOs, showsWindowChrome, usesAutoHideNavigation } from "../src/platform.ts";
+import { isDesktopPlatform, isMobilePlatform, platformOs, showsWindowChrome, usesAutoHideNavigation } from "../src/platform.ts";
 
 test("resource monitoring is available on supported desktop platforms", () => {
   for (const nav of [
@@ -42,6 +42,15 @@ test("the runtime operating system is identified without a breakpoint", () => {
     [{ userAgent: "unknown", platform: "", maxTouchPoints: 0 }, "other"],
   ];
   for (const [nav, expected] of cases) assert.equal(platformOs(nav), expected, nav.userAgent);
+});
+
+test("mobile Study is selected only on Android and iOS", () => {
+  assert.equal(isMobilePlatform({ userAgent: "Linux; Android 14; Pixel 8", platform: "Linux armv8l", maxTouchPoints: 5 }), true);
+  assert.equal(isMobilePlatform({ userAgent: "iPhone; CPU iPhone OS 18_0", platform: "iPhone", maxTouchPoints: 5 }), true);
+  assert.equal(isMobilePlatform({ userAgent: "iPad; CPU OS 18_0", platform: "iPad", maxTouchPoints: 5 }), true);
+  assert.equal(isMobilePlatform({ userAgent: "Macintosh; Intel Mac OS X", platform: "MacIntel", maxTouchPoints: 5 }), true);
+  assert.equal(isMobilePlatform({ userAgent: "Windows NT 10.0 Win64", platform: "Win32", maxTouchPoints: 0 }), false);
+  assert.equal(isMobilePlatform({ userAgent: "X11; Linux x86_64", platform: "Linux x86_64", maxTouchPoints: 0 }), false);
 });
 
 test("only Windows desktop asks for auto-hiding navigation", () => {

@@ -489,7 +489,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   };
 
   const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? "Settings";
-  const appVersion = appInfo?.version || "0.6.23";
+  const appVersion = appInfo?.version || "0.8.4";
   const appPlatform = appInfo?.os ? appInfo.os.toUpperCase() : "Desktop";
 
   const moveTab = (event: KeyboardEvent) => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { BackgroundCodingNotice } from "./BackgroundCodingNotice";
 import ModeWindowControls from "./ModeWindowControls";
+import { AuroraFlower } from "./AuroraFlower";
 import { Icon } from "./Icon";
 import { setState, useStore } from "../store";
 import { cmd } from "../tauri";
@@ -12,6 +13,17 @@ import { StudyAside } from "../study/StudyAside";
 import type { StudyRightTab } from "../study/StudyAside";
 import { StudyHome } from "../study/StudyHome";
 import { StudyLibrary } from "../study/StudyLibrary";
+import { isMobilePlatform } from "../platform";
+import { useMobileVisualViewport } from "../study/mobile/mobileHooks";
+import { StudyMobileNav } from "../study/mobile/StudyMobileNav";
+import type { MobileTab } from "../study/mobile/StudyMobileNav";
+import { StudyMobileHome } from "../study/mobile/StudyMobileHome";
+import { StudyMobileChats } from "../study/mobile/StudyMobileChats";
+import { StudyMobileLibrary } from "../study/mobile/StudyMobileLibrary";
+import { StudyMobilePractice } from "../study/mobile/StudyMobilePractice";
+import { StudyMobileReader } from "../study/mobile/StudyMobileReader";
+import { StudyMobileChat } from "../study/mobile/StudyMobileChat";
+import { StudyMobileFocus } from "../study/mobile/StudyMobileFocus";
 import { defaultStudyProvider, studyProviderOptions, studyTurns } from "../study/studyChat";
 import type { StudyProviderOption } from "../study/studyChat";
 import {
@@ -38,12 +50,14 @@ function SearchResults({
   onOpenDocument,
   onOpenSubject,
   onOpenConversation,
+  compact,
 }: {
   data: StudyData;
   query: string;
   onOpenDocument: (documentId: string) => void;
   onOpenSubject: (subjectId: string) => void;
   onOpenConversation: (conversationId: string) => void;
+  compact?: boolean;
 }) {
   const needle = query.trim().toLowerCase();
   const documents = needle
@@ -71,9 +85,13 @@ function SearchResults({
   return (
     <div class="study-scroll">
       <div class="study-shell study-search">
-        <p class="mode-eyebrow">SEARCH</p>
-        <h1>Search your study space</h1>
-        <p class="study-lede">Find a file, a card or a conversation. Everything stays on this computer.</p>
+        {compact ? null : (
+          <>
+            <p class="mode-eyebrow">SEARCH</p>
+            <h1>Search your study space</h1>
+            <p class="study-lede">Find a file, a card or a conversation. Everything stays on this computer.</p>
+          </>
+        )}
         {!needle ? (
           <p class="study-empty">Type in the search box to see results.</p>
         ) : total === 0 ? (
@@ -139,10 +157,13 @@ export function StudyMode({
   onChangeMode,
   onReturnToCoding,
   codingActivity,
+  mobile: mobileOverride,
 }: {
   onChangeMode: () => void;
   onReturnToCoding: () => void;
   codingActivity: "running" | "approval" | null;
+  /** Test/preview hook. Production uses the runtime OS (Android/iOS). */
+  mobile?: boolean;
 }) {
   // The Study surface owns its record. Storage is read once on mount and
   // written once per change, so no other component holds a second copy.
@@ -174,8 +195,19 @@ export function StudyMode({
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const store = useStore();
+  const mobile = mobileOverride ?? isMobilePlatform();
+  const mobileRootRef = useRef<HTMLElement | null>(null);
+  const [mobileTab, setMobileTab] = useState<MobileTab>("home");
+  const [mobileSub, setMobileSub] = useState<"chat" | "reader" | "search" | "focus" | null>(null);
+  const [mobileDocumentId, setMobileDocumentId] = useState<string | null>(null);
+  const mobileChatMemory = useRef<{ drafts: Record<string, string>; scroll: Record<string, number> }>({ drafts: {}, scroll: {} });
+  const stopRequestedRef = useRef(false);
+  useMobileVisualViewport(mobileRootRef);
 
   const activeDocument = data.documents.find((document) => document.id === activeDocumentId) ?? null;
+  const mobileDocument = mobileDocumentId
+    ? data.documents.find((document) => document.id === mobileDocumentId) ?? null
+    : null;
   const activeConversation = data.conversations.find((conversation) => conversation.id === activeConversationId) ?? null;
   const activeSubjectForDoc = activeDocument
     ? data.subjects.find((subject) => subject.id === activeDocument.subjectId) ?? null
@@ -257,6 +289,10 @@ export function StudyMode({
     setPage(1);
     setZoom(1);
     setIncludeDocument(true);
+    if (mobile) {
+      setMobileDocumentId(documentId);
+      setMobileSub("reader");
+    }
   };
 
   const closeTab = (documentId: string) => {
@@ -285,6 +321,11 @@ export function StudyMode({
     setRightTab("ask");
     setRightOpen(true);
     setIncludeDocument(true);
+    if (mobile) {
+      setMobileDocumentId(activeDocumentId);
+      setMobileTab("chats");
+      setMobileSub("chat");
+    }
   };
 
   const openConversation = (conversationId: string) => {
@@ -299,6 +340,70 @@ export function StudyMode({
   const bindConversationDocument = (documentId: string | null) => {
     if (!documentId) return;
     openDocument(documentId);
+  };
+
+  /** Mobile chat history opens the conversation in place. The linked document
+   *  is bound as context without switching the screen to the Reader. */
+  const openMobileConversation = (conversationId: string) => {
+    const conversation = data.conversations.find((item) => item.id === conversationId);
+    if (!conversation) return;
+    setActiveConversationId(conversationId);
+    setRightTab("ask");
+    setRightOpen(true);
+    setIncludeDocument(true);
+    const linked = conversation.documentId
+      ? data.documents.find((document) => document.id === conversation.documentId) ?? null
+      : null;
+    if (linked) {
+      setActiveDocumentId(linked.id);
+      setOpenTabs((tabs) => (tabs.includes(linked.id) ? tabs : [...tabs, linked.id]));
+      setMobileDocumentId(linked.id);
+    } else {
+      setMobileDocumentId(null);
+    }
+    setMobileTab("chats");
+    setMobileSub("chat");
+  };
+
+  /** Reader -> Ask AI opens or creates the document's conversation. No request
+   *  is sent here; the question and the document leave only on Send. */
+  const askAboutDocument = (document: StudyDocument) => {
+    setActiveDocumentId(document.id);
+    setMobileDocumentId(document.id);
+    setOpenTabs((tabs) => (tabs.includes(document.id) ? tabs : [...tabs, document.id]));
+    let conversation = [...data.conversations]
+      .filter((item) => item.documentId === document.id)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0] ?? null;
+    if (!conversation) {
+      const created = createConversation(data, { subjectId: document.subjectId, documentId: document.id });
+      if (!created.ok || !created.value) {
+        say(created.error ?? "Could not start a chat.", "warn");
+        return;
+      }
+      update(created.data);
+      conversation = created.value;
+    }
+    setActiveConversationId(conversation.id);
+    setRightTab("ask");
+    setRightOpen(true);
+    setIncludeDocument(true);
+    setMobileTab("chats");
+    setMobileSub("chat");
+  };
+
+  const startMobileFocus = (subjectId: string) => {
+    const latest = readStudyData();
+    const elapsed = elapsedSeconds(latest.timer, Date.now());
+    if (latest.timer.startedAt === null && elapsed === 0) {
+      update(startTimer(latest, subjectId, "focus", Date.now()));
+    }
+    setMobileSub("focus");
+  };
+
+  const stopAnswer = () => {
+    if (!sending) return;
+    stopRequestedRef.current = true;
+    void cmd.studyStop().catch(() => undefined);
   };
 
   const removeConversation = (conversationId: string) => {
@@ -330,9 +435,10 @@ export function StudyMode({
     }
     let conversation = activeConversation;
     if (!conversation) {
+      const seedDocument = mobile ? mobileDocument : activeDocument;
       const created = createConversation(data, {
-        subjectId: activeDocument?.subjectId ?? null,
-        documentId: activeDocument?.id ?? null,
+        subjectId: seedDocument?.subjectId ?? null,
+        documentId: seedDocument?.id ?? null,
       });
       if (!created.ok || !created.value) {
         say(created.error ?? "Could not start a chat.", "warn");
@@ -345,21 +451,36 @@ export function StudyMode({
     const conversationId = conversation.id;
     const history = studyTurns(conversation.messages);
     if (!addMessage(conversationId, { role: "user", text: question })) return;
+    stopRequestedRef.current = false;
     setSending(true);
     try {
-      const document = activeDocument && includeDocument
-        ? { title: activeDocument.title, text: activeDocument.text }
+      const attachmentDocument = mobile
+        ? mobileDocument
+        : activeDocument && includeDocument
+          ? activeDocument
+          : null;
+      const payload = attachmentDocument
+        ? { title: attachmentDocument.title, text: attachmentDocument.text }
         : null;
-      const answer = await cmd.studyAsk({ providerId, conversationId, question, document, history });
+      const answer = await cmd.studyAsk({ providerId, conversationId, question, document: payload, history });
+      if (stopRequestedRef.current) {
+        say("Answer stopped.");
+        return;
+      }
       addMessage(conversationId, {
         role: "assistant",
         text: answer && answer.trim() ? answer : "(The model returned an empty answer.)",
       });
     } catch (error) {
-      const message = String(error);
-      addMessage(conversationId, { role: "assistant", text: message, failed: true });
-      say(`The answer failed: ${message}`, "warn");
+      if (stopRequestedRef.current) {
+        say("Answer stopped.");
+      } else {
+        const message = String(error);
+        addMessage(conversationId, { role: "assistant", text: message, failed: true });
+        say(`The answer failed: ${message}`, "warn");
+      }
     } finally {
+      stopRequestedRef.current = false;
       setSending(false);
     }
   };
@@ -385,6 +506,10 @@ export function StudyMode({
   const openSubject = (subjectId: string) => {
     setLibrarySubjectId(subjectId);
     setView("library");
+    if (mobile) {
+      setMobileTab("library");
+      setMobileSub(null);
+    }
   };
 
   const practiceSubject = practice ? data.subjects.find((subject) => subject.id === practice.subjectId) ?? null : null;
@@ -423,15 +548,224 @@ export function StudyMode({
     );
   };
 
+  if (mobile) {
+    const readerSubjectName = activeDocument
+      ? data.subjects.find((subject) => subject.id === activeDocument.subjectId)?.name ?? ""
+      : "";
+    const readerCardCount = activeDocument
+      ? data.cards.filter((card) => card.documentId === activeDocument.id || card.subjectId === activeDocument.subjectId).length
+      : 0;
+    const openMobileLibraryRoot = () => {
+      setLibrarySubjectId(null);
+      setView("library");
+      setMobileTab("library");
+      setMobileSub(null);
+    };
+    const selectMobileTab = (tab: MobileTab) => {
+      setMobileSub(null);
+      setMobileTab(tab);
+      if (tab === "home") setView("home");
+      if (tab === "library") {
+        setLibrarySubjectId(null);
+        setView("library");
+      }
+    };
+
+    const renderMobileRoot = () => {
+      if (mobileTab === "chats") {
+        return (
+          <StudyMobileChats
+            data={data}
+            onOpenConversation={openMobileConversation}
+            onNewChat={newChat}
+            onOpenLibrary={openMobileLibraryRoot}
+            onDeleteConversation={removeConversation}
+          />
+        );
+      }
+      if (mobileTab === "library") {
+        return (
+          <StudyMobileLibrary
+            data={data}
+            subjectId={librarySubjectId}
+            onChange={update}
+            onNotice={say}
+            onSelectSubject={setLibrarySubjectId}
+            onOpenDocument={openDocument}
+            onPractice={openPractice}
+            onStartFocus={startMobileFocus}
+            onOpenSearch={() => setMobileSub("search")}
+          />
+        );
+      }
+      if (mobileTab === "practice") {
+        return (
+          <StudyMobilePractice
+            data={data}
+            onPractice={openPractice}
+            onOpenSubject={openSubject}
+            onOpenLibrary={openMobileLibraryRoot}
+            onOpenFocus={() => setMobileSub("focus")}
+          />
+        );
+      }
+      return (
+        <StudyMobileHome
+          data={data}
+          openTabs={openTabs}
+          onNewChat={newChat}
+          onOpenChat={openMobileConversation}
+          onOpenDocument={openDocument}
+          onOpenSubject={openSubject}
+          onOpenLibrary={openMobileLibraryRoot}
+          onOpenPracticeTab={() => selectMobileTab("practice")}
+          onOpenFocus={() => setMobileSub("focus")}
+          onPractice={openPractice}
+        />
+      );
+    };
+
+    return (
+      <main
+        ref={mobileRootRef}
+        class="study-mode-surface study-mobile"
+        aria-label="Study Mode"
+        data-study-route={mobileSub ?? mobileTab}
+      >
+        {notice ? (
+          <p class={`study-notice study-notice-${notice.tone} study-m-notice`} role="status">
+            {notice.text}
+            <button class="study-notice-close" type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>×</button>
+          </p>
+        ) : null}
+
+        {mobileSub === "chat" ? (
+          <StudyMobileChat
+            key={activeConversationId ?? "new"}
+            conversation={activeConversation}
+            document={mobileDocument}
+            documents={data.documents}
+            subjects={data.subjects}
+            providers={providers}
+            providerId={providerId}
+            sending={sending}
+            memory={mobileChatMemory.current}
+            onProvider={setProviderId}
+            onAsk={(question) => void ask(question)}
+            onStop={stopAnswer}
+            onNewChat={newChat}
+            onBack={() => { setMobileTab("chats"); setMobileSub(null); }}
+            onPickDocument={setMobileDocumentId}
+            onOpenSettings={() => setState({ settingsOpen: true })}
+            onRefreshProviders={() => void refreshProviders()}
+          />
+        ) : mobileSub === "reader" ? (
+          <StudyMobileReader
+            document={activeDocument}
+            subjectName={readerSubjectName}
+            page={page}
+            zoom={zoom}
+            cardCount={readerCardCount}
+            onPage={setPage}
+            onZoom={setZoom}
+            onPages={rememberPages}
+            onNotes={(notes) => {
+              if (activeDocument) update((latest) => setDocumentNotes(latest, activeDocument.id, notes));
+            }}
+            onBack={() => setMobileSub(null)}
+            onAsk={askAboutDocument}
+            onOpenLibrary={openMobileLibraryRoot}
+          />
+        ) : mobileSub === "focus" ? (
+          <StudyMobileFocus
+            data={data}
+            onChange={update}
+            onNotice={say}
+            onBack={() => setMobileSub(null)}
+          />
+        ) : mobileSub === "search" ? (
+          <section class="study-m-substudy" aria-label="Search study space">
+            <header class="study-m-sub-head">
+              <button type="button" class="study-m-icon-btn" aria-label="Back to Library" onClick={() => setMobileSub(null)}>
+                <Icon name="arrow-left" size={20} />
+              </button>
+              <div class="study-m-chat-head-main">
+                <h1>Search</h1>
+                <p class="study-m-chat-context">Files, cards and chats</p>
+              </div>
+            </header>
+            <div class="study-m-subscroll">
+              <div class="study-search-bar" style={{ margin: "14px 16px 4px" }}>
+                <Icon name="search" size={16} />
+                <input
+                  aria-label="Search study space"
+                  placeholder="Search files, cards and chats"
+                  value={searchQuery}
+                  onInput={(event: any) => setSearchQuery(event.currentTarget.value)}
+                />
+              </div>
+              <SearchResults
+                data={data}
+                query={searchQuery}
+                compact
+                onOpenDocument={openDocument}
+                onOpenSubject={openSubject}
+                onOpenConversation={openMobileConversation}
+              />
+            </div>
+          </section>
+        ) : (
+          <>
+            <header class="study-m-appbar">
+              <div class="study-m-brand">
+                <span class="titlebar-mark" aria-hidden="true">N</span>
+                <span>Study</span>
+              </div>
+              <button
+                type="button"
+                class="study-m-icon-btn"
+                aria-label="Study settings"
+                title="Settings"
+                onClick={() => setState({ settingsOpen: true })}
+              >
+                <Icon name="settings" size={21} />
+              </button>
+            </header>
+            <div class="study-m-content">{renderMobileRoot()}</div>
+            <StudyMobileNav active={mobileTab} onSelect={selectMobileTab} />
+          </>
+        )}
+
+        {practice && practiceSubject ? (
+          <div class="study-practice-overlay" role="dialog" aria-modal="true" aria-label="Practice">
+            <div class="study-practice-dialog">
+              <PracticeLoop
+                key={`${practiceSubject.id}-${practice.all ? "all" : "due"}`}
+                data={data}
+                subject={practiceSubject}
+                includeFuture={practice.all}
+                onChange={update}
+                onExit={() => setPractice(null)}
+                onNotice={say}
+              />
+            </div>
+          </div>
+        ) : null}
+      </main>
+    );
+  }
+
   return (
     <main class="study-mode-surface" aria-label="Study Mode" data-study-route={view}>
       <header class="mode-surface-header">
         <div class="mode-drag-region" data-tauri-drag-region aria-hidden="true" />
         <div class="mode-brand">
-          <span class="titlebar-mark" aria-hidden="true">N</span>
-          <span>Neelima</span>
+          <span class="titlebar-brand" title="Neelima">
+            <span class="titlebar-mark" aria-hidden="true">N</span>
+            <span class="titlebar-wordmark">Neelima</span>
+          </span>
           <span class="mode-header-divider study-brand-suffix">/</span>
-          <span class="study-brand-suffix">Study Mode</span>
+          <span class="study-brand-suffix study-header-context">Study Mode</span>
         </div>
         <div
           ref={tabsRef}
@@ -470,7 +804,7 @@ export function StudyMode({
           ) : null}
         </div>
         <div class="mode-header-actions">
-          <button class="mode-link-button" type="button" onClick={onChangeMode}>Change mode</button>
+          <button class="mode-switch-control" type="button" onClick={onChangeMode}>Change mode</button>
           <ModeWindowControls />
         </div>
       </header>
@@ -498,6 +832,21 @@ export function StudyMode({
         />
 
         <section class="study-center" aria-label="Study workspace">
+          {/* The same ambient aurora as the Coding main panel. No spot carriers:
+              the static anchors keep the decorative light behind the content
+              while the user's aurora style, speed and brightness tokens apply. */}
+          <div class="aurora-waves" aria-hidden="true">
+            <span class="aurora-glow aurora-glow-1" />
+            <span class="aurora-ripple aurora-ripple-1" />
+            <span class="aurora-glow aurora-glow-2" />
+            <span class="aurora-ripple aurora-ripple-2" />
+            <span class="aurora-glow aurora-glow-3" />
+            <span class="aurora-ripple aurora-ripple-3" />
+            <span class="aurora-wash aurora-wash-1" />
+            <span class="aurora-wash aurora-wash-2" />
+            <span class="aurora-wash aurora-wash-3" />
+            <AuroraFlower />
+          </div>
           {notice ? (
             <p class={`study-notice study-notice-${notice.tone}`} role="status">
               {notice.text}

@@ -199,7 +199,8 @@
    controls keep rounded light instead of looking like square outlines. */
 #app .rail-button.active,
 #app .rail-button[aria-current="page"],
-#app .settings-nav button.active {
+#app .settings-nav button.active,
+#app .study-nav-item.active {
   /* Keep the halo on the same soft-corner rectangle as its control. */
   border-radius: var(--v-r-md);
   box-shadow:
@@ -208,7 +209,9 @@
     0 0 var(--glow-blur, 0px) 6px color-mix(in srgb, var(--glow-purple) 16%, transparent);
 }
 :root[data-palette="refreshed"][data-glow="subtle"] #app .rail-button.active,
-:root[data-palette="refreshed"][data-glow="enhanced"] #app .rail-button.active {
+:root[data-palette="refreshed"][data-glow="enhanced"] #app .rail-button.active,
+:root[data-palette="refreshed"][data-glow="subtle"] #app .study-nav-item.active,
+:root[data-palette="refreshed"][data-glow="enhanced"] #app .study-nav-item.active {
   background-image: linear-gradient(90deg, var(--v-mint), color-mix(in srgb, var(--v-mint) 78%, var(--glow-purple) 22%));
 }
 #app .send-btn:not(:disabled):not(.capsule-stop) {

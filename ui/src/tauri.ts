@@ -97,6 +97,8 @@ export const cmd = {
     document: args.document,
     history: args.history,
   }),
+  /** Stop waiting for the current Study answer. Mode-gated like studyAsk. */
+  studyStop: () => invoke<void>("ui_study_stop"),
   adaptersList: () => invoke<Adapter[]>("ui_adapters_list"),
   adaptersOpenFolder: () => invoke<void>("ui_adapters_open_folder"),
   inspectorStart: (name: string, url: string) => invoke<void>("ui_adapter_start_inspector", { name, url }),
