@@ -1412,6 +1412,18 @@ liquid-glass.liquid-glass-layer { display: none; }
   border-color: color-mix(in srgb, var(--v-accent) 52%, var(--v-line));
   color: var(--v-ink);
 }
+/* Declare the interaction transition on the base rule, not on :hover, so the
+ * hover-out animates instead of snapping back. */
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .rail-button,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .settings-nav button,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .settings-subtabs button,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .appearance-subtabs button,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .theme-option,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .palette-option,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .glow-option,
+:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .combination-option {
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 180ms ease;
+}
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .rail-button:hover,
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .settings-nav button:hover,
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .settings-subtabs button:hover,
@@ -1423,7 +1435,6 @@ liquid-glass.liquid-glass-layer { display: none; }
   box-shadow:
     inset 0 0 0 1px color-mix(in srgb, var(--v-accent) 10%, transparent),
     0 0 12px 2px color-mix(in srgb, var(--v-accent) 18%, transparent);
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, box-shadow 180ms ease;
 }
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app button:disabled {
   color: var(--v-muted);

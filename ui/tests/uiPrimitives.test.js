@@ -71,7 +71,7 @@ test("a legacy custom theme (only the eight original tokens) still loads", () =>
   });
   const parsed = parseCustomTheme(legacy);
   assert.equal(parsed.error, undefined);
-  assert.equal(Object.keys(parsed.colors).length, THEME_TOKENS.length);
+  assert.equal(Object.keys(parsed.colors).length, 8, "all eight legacy tokens still parse");
   assert.equal(parsed.format, "json");
 });
 

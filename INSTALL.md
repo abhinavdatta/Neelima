@@ -7,6 +7,15 @@ under the browser's native-messaging directory (`/etc/opt/chrome/native-messagin
 or `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/` on
 macOS) pointing at the Unix build of `neelima_native_host`.
 
+**One command (Windows):** `powershell -ExecutionPolicy Bypass -File scripts\install-bridge.ps1`
+builds the host, copies it to `%LOCALAPPDATA%\Neelima`, writes the host manifest
+for the pinned extension ID, registers it for Chrome and Edge, turns on
+`browser_bridge_enabled` when the app is closed, and runs smoke checks.
+`-Doctor` checks without changing anything; `-Unregister` removes the
+registration; `-AllUsers` writes HKLM instead of HKCU. `scripts/install-bridge.sh`
+does the same on Unix. The manual steps below remain valid and explain each
+piece.
+
 ## Prerequisites
 
 - Windows 10/11 with Chrome or Edge installed.

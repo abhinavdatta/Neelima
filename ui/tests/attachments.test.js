@@ -10,7 +10,7 @@ const source = readFileSync(join(here, "../src/attachments.ts"), "utf8");
 const { code } = transformSync(source, { loader: "ts", format: "cjs" });
 const mod = { exports: {} };
 new Function("module", "exports", code)(mod, mod.exports);
-const { validateAttachment, extractAttachmentText, joinPdfPages, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES, MAX_ATTACHMENT_TEXT_CHARS } = mod.exports;
+const { validateAttachment, extractAttachment, extractAttachmentText, joinPdfPages, MAX_ATTACHMENT_BYTES, MAX_TOTAL_ATTACHMENT_BYTES, MAX_ATTACHMENT_TEXT_CHARS } = mod.exports;
 
 function file({ name, type = "", size = 10, contents = "hello" }) {
   const bytes = new TextEncoder().encode(contents);
@@ -31,6 +31,20 @@ test("validates supported image/doc types, per-file and aggregate caps", () => {
   assert.match(validateAttachment(file({ name: "archive.zip" }), 0).error, /Unsupported/);
   assert.match(validateAttachment(file({ name: "huge.txt", size: MAX_ATTACHMENT_BYTES + 1 }), 0).error, /15 MB/);
   assert.match(validateAttachment(file({ name: "next.txt", size: 2 }), MAX_TOTAL_ATTACHMENT_BYTES - 1).error, /30 MB/);
+});
+
+test("extraction says when the source held more text than the limit", async () => {
+  const small = await extractAttachment(file({ name: "note.txt" }));
+  assert.equal(small.truncated, false);
+  assert.equal(small.text, "hello");
+
+  const large = await extractAttachment(file({ name: "chapter.txt", size: 120_000, contents: "hello" }));
+  assert.equal(large.truncated, true, "a caller must be able to refuse a prefix");
+
+  const exact = await extractAttachment(
+    file({ name: "exact.txt", size: MAX_ATTACHMENT_TEXT_CHARS, contents: "c".repeat(MAX_ATTACHMENT_TEXT_CHARS) }),
+  );
+  assert.equal(exact.truncated, false, "a file at the limit is complete, not cut");
 });
 
 test("plain text extraction is local, capped, and rejects NUL-containing data", async () => {

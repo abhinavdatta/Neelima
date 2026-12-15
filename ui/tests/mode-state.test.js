@@ -71,7 +71,10 @@ test("selecting and returning preserves separate coding and study state", () => 
   assert.equal(session.activeMode, "study");
   assert.equal(session.coding.mounted, true);
   assert.equal(session.coding.lastRoute, "files");
-  assert.deepEqual(session.study, { route: "overview", subjectId: null, documentId: null, sessionId: null });
+  // Study keeps its own route and record. The mode state must not grow a
+  // second copy of them, so the state holds only the mode and the Coding slice.
+  assert.deepEqual(Object.keys(session).sort(), ["activeMode", "coding"]);
+  assert.equal("study" in session, false);
   const returned = enterMode(returnToModeSelection(session, "files"), "coding");
   assert.equal(returned.activeMode, "coding");
   assert.equal(returned.coding.lastRoute, "files");

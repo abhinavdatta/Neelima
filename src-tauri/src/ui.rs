@@ -26,7 +26,7 @@ use crate::terminal::TermState;
 use crate::webprov::{self, InspectorSession, WebviewState};
 use crate::workspace::Workspace;
 
-fn guard(webview: &Webview) -> Result<(), String> {
+pub(crate) fn guard(webview: &Webview) -> Result<(), String> {
     if webview.label() == "ui" {
         Ok(())
     } else {
@@ -3013,6 +3013,137 @@ fn build_provider(
     }
 }
 
+#[derive(serde::Deserialize)]
+pub struct StudyAskDocument {
+    title: String,
+    text: String,
+}
+
+#[derive(serde::Deserialize)]
+pub struct StudyAskTurn {
+    role: String,
+    content: String,
+}
+
+const STUDY_PROMPT_MAX_CHARS: usize = 120_000;
+const STUDY_DOCUMENT_MAX_CHARS: usize = 60_000;
+const STUDY_TURN_MAX_CHARS: usize = 4_000;
+const STUDY_HISTORY_TURNS: usize = 20;
+
+fn study_clamp(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        text.chars().take(max).collect()
+    }
+}
+
+/// One Study Mode question. Rust builds the prompt from Study-only inputs —
+/// the question, the student's earlier turns and at most one study document —
+/// and sends it through the shared provider runtime. There is no workspace,
+/// task, tool, skill, approval or checkpoint in this path, and the runtime
+/// mode must be Study. Web provider sessions and the manual relay are refused
+/// until a Study-specific web path is designed.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+pub async fn ui_study_ask(
+    webview: Webview,
+    app: AppHandle,
+    session: State<'_, crate::session_mode::SessionModeState>,
+    settings: State<'_, SettingsStore>,
+    adapters: State<'_, AdaptersState>,
+    webview_state: State<'_, Arc<WebviewState>>,
+    hub: State<'_, Arc<BridgeHub>>,
+    relay: State<'_, Arc<crate::providers::RelaySlot>>,
+    provider_id: String,
+    conversation_id: String,
+    question: String,
+    document: Option<StudyAskDocument>,
+    history: Vec<StudyAskTurn>,
+) -> Result<String, String> {
+    guard(&webview)?;
+    if session.get() != crate::session_mode::SessionMode::Study {
+        return Err("Study answers are only available in Study Mode.".into());
+    }
+    if provider_id.is_empty() || provider_id.starts_with("web:") || provider_id == "manual" {
+        return Err(
+            "Study Mode uses an API provider or a local model. Choose one in Settings → Providers."
+                .into(),
+        );
+    }
+    let question = question.trim();
+    if question.is_empty() {
+        return Err("Type a question first.".into());
+    }
+    if question.chars().count() > 8_000 {
+        return Err("This question is longer than 8,000 characters. Shorten it and try again.".into());
+    }
+    let settings_snapshot = settings.get();
+    let mut provider = build_provider(
+        &app,
+        &settings_snapshot,
+        &adapters,
+        webview_state.inner(),
+        hub.inner(),
+        relay.inner(),
+        &provider_id,
+    )?;
+    let mut prompt = String::from(
+        "You are Neelima's Study tutor. Explain clearly and accurately for a student. When study material is supplied, ground the answer in it and say plainly when that material does not cover the question. Never invent citations, page numbers or sources. Do not present outside facts as textbook content.",
+    );
+    if let Some(doc) = document.as_ref() {
+        prompt.push_str(&format!(
+            "\n\n--- Study material: {} ---\n{}\n--- End of study material ---",
+            study_clamp(doc.title.trim(), 160),
+            study_clamp(&doc.text, STUDY_DOCUMENT_MAX_CHARS)
+        ));
+    }
+    let recent: Vec<&StudyAskTurn> = history.iter().rev().take(STUDY_HISTORY_TURNS).collect();
+    if !recent.is_empty() {
+        prompt.push_str("\n\n--- Earlier conversation ---");
+        for turn in recent.into_iter().rev() {
+            let who = if turn.role == "assistant" { "Tutor" } else { "Student" };
+            prompt.push_str(&format!(
+                "\n{}: {}",
+                who,
+                study_clamp(turn.content.trim(), STUDY_TURN_MAX_CHARS)
+            ));
+        }
+        prompt.push_str("\n--- End of earlier conversation ---");
+    }
+    prompt.push_str("\n\nSTUDENT QUESTION:\n");
+    prompt.push_str(question);
+    let prompt = study_clamp(&prompt, STUDY_PROMPT_MAX_CHARS);
+
+    let task_id = format!(
+        "study-{}",
+        &uuid::Uuid::new_v4().simple().to_string()[..16]
+    );
+    let safe_conversation: String = conversation_id
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    let conversation = if safe_conversation.is_empty() {
+        task_id.clone()
+    } else {
+        format!("study-{safe_conversation}")
+    };
+    provider
+        .send(
+            &task_id,
+            &conversation,
+            &prompt,
+            true,
+            crate::outbound::SendKind::UserFollowUp,
+        )
+        .await
+        .map_err(|error| format!("{provider_id} request failed: {error}"))?;
+    let cancel = Arc::new(tokio::sync::Notify::new());
+    provider.wait_reply(cancel).await
+}
+
 #[tauri::command]
 pub fn ui_task_stop(webview: Webview, active: State<'_, ActiveAgent>) -> Result<(), String> {
     guard(&webview)?;
@@ -4134,6 +4265,28 @@ pub fn ui_skill_file_read(
 ) -> Result<String, String> {
     guard(&webview)?;
     crate::skills::read_local_file(&app_skill_root(&app)?, &id, &path)
+}
+
+#[tauri::command]
+/// Sound effects: list the user's app-data folder. Every entry is a plain
+/// audio file name; the folder is created on first use.
+pub fn ui_sound_effects_list(app: AppHandle, webview: Webview) -> Result<crate::sound::SoundList, String> {
+    guard(&webview)?;
+    crate::sound::list_sound_files(&app)
+}
+
+/// One sound file as base64. The webview decodes it with the Web Audio API, so
+/// the bytes never become a URL the page could fetch.
+#[tauri::command]
+pub fn ui_sound_effect_data(app: AppHandle, webview: Webview, file: String) -> Result<String, String> {
+    guard(&webview)?;
+    crate::sound::read_sound_file(&app, &file)
+}
+
+#[tauri::command]
+pub fn ui_sound_effects_open_folder(app: AppHandle, webview: Webview) -> Result<(), String> {
+    guard(&webview)?;
+    crate::sound::open_sound_folder(&app)
 }
 
 #[tauri::command]

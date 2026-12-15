@@ -97,7 +97,7 @@ const mountedRoots = [];
 const withDom = async (run) => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
   const previous = {};
-  for (const key of ["document", "window", "MutationObserver", "KeyboardEvent", "MouseEvent",
+  for (const key of ["document", "window", "Window", "MutationObserver", "KeyboardEvent", "MouseEvent",
     "Event", "HTMLElement", "Element", "Node", "requestAnimationFrame", "cancelAnimationFrame",
     "getComputedStyle"]) {
     previous[key] = globalThis[key];
@@ -828,6 +828,31 @@ test("Space previews without opening a tab", async () => {
     key(row("a.txt"), " ");
     await until("preview toggled off", () => assert.equal(q(".file-preview-pane"), null));
     noWrites(stub);
+  });
+});
+
+test("the explorer header exposes the selected file's action menu", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    const stub = globalThis.__ftStub;
+    stub.calls.length = 0;
+    stub.tree = async () => ({ path: "", entries: [file("a.txt")] });
+    setWorkspace(bundle, "C:/ws");
+    mount(bundle);
+    await until("rows", () => assert.deepEqual(rowNames(), ["a.txt"]));
+
+    click(row("a.txt"));
+    await until("selection enables file actions", () => {
+      const button = q('button[aria-label="File actions"]');
+      assert.ok(button, "the visible actions control exists beside the explorer tools");
+      assert.equal(button.disabled, false);
+    });
+    click(q('button[aria-label="File actions"]'));
+    await until("action menu", () => assert.ok(q('[role="menu"]')));
+    assert.deepEqual(
+      qa('[role="menuitem"]').map((item) => item.textContent.trim()),
+      ["Open in editor", "Preview", "Rename file…", "Copy relative path", "Copy absolute path", "Share with chat"],
+    );
   });
 });
 

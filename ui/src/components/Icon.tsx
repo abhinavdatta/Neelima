@@ -6,7 +6,11 @@ export type IconName =
   | "minimize" | "maximize" | "restore" | "arrow-up-right"
   | "code" | "layers" | "send" | "move" | "refresh" | "chevron-left"
   | "chevron-right" | "arrow-left" | "clock" | "check" | "alert" | "mail"
-  | "compass" | "info" | "file" | "shield" | "activity";
+  | "compass" | "info" | "file" | "shield" | "activity"
+  | "undo" | "redo" | "wrap" | "save" | "edit" | "copy"
+  | "menu" | "lock" | "play"
+  | "files" | "git-branch" | "blocks" | "panel-left-close" | "panel-left-open"
+  | "pin" | "pin-off";
 
 const paths: Record<IconName, JSX.Element> = {
   add: <path d="M12 5v14M5 12h14" />,
@@ -58,6 +62,24 @@ const paths: Record<IconName, JSX.Element> = {
     </>
   ),
   activity: <><path d="M3 12h4l3-8 4 16 3-8h4" /><path d="M2 4v16m20-16v16" opacity=".5" /></>,
+  undo: <><path d="M9 7 4 12l5 5" /><path d="M4 12h8a6 6 0 0 1 6 6v1" /></>,
+  redo: <><path d="m15 7 5 5-5 5" /><path d="M20 12h-8a6 6 0 0 0-6 6v1" /></>,
+  wrap: <><path d="M4 6h16M4 12h12a3 3 0 1 1 0 6h-2" /><path d="m16 16-2 2 2 2M4 18h6" /></>,
+  save: <><path d="M5 4h12l2 2v14H5z" /><path d="M8 4v6h8V4M8 20v-6h8v6" /></>,
+  edit: <><path d="M4 20h4L20 8l-4-4L4 16v4Z" /><path d="m14 6 4 4" /></>,
+  copy: <><rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></>,
+  menu: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18M8 9v11" /></>,
+  lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></>,
+  play: <path d="m8 5 11 7-11 7V5Z" />,
+  // Activity-bar set. Lucide geometry on the shared 24 grid so the rails keep
+  // one stroke weight and one optical size across every surface.
+  files: <><path d="M20 7h-3a2 2 0 0 1-2-2V2" /><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z" /><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8" /></>,
+  "git-branch": <><path d="M6 3v12" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M18 9a9 9 0 0 1-9 9" /></>,
+  blocks: <><rect width="7" height="7" x="14" y="3" rx="1" /><path d="M10 21V8a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5a1 1 0 0 0-1-1H3" /></>,
+  "panel-left-close": <><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m16 15-3-3 3-3" /></>,
+  "panel-left-open": <><rect width="18" height="18" x="3" y="3" rx="2" /><path d="M9 3v18" /><path d="m14 9 3 3-3 3" /></>,
+  pin: <><path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" /></>,
+  "pin-off": <><path d="M12 17v5" /><path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" /><path d="m2 2 20 20" /><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" /></>,
 };
 
 export function Icon({ name, size = 20, class: className, ...props }: { name: IconName; size?: number; class?: string } & JSX.SVGAttributes<SVGSVGElement>) {
