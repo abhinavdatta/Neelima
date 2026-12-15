@@ -29,6 +29,8 @@ import StatusBar from "./components/StatusBar";
 import DiffModal from "./components/DiffModal";
 import ApprovalAnnouncer from "./components/ApprovalAnnouncer";
 import BootFailure from "./components/BootFailure";
+import { MotionLabHost } from "./components/MotionLabHost";
+import { DeveloperMode } from "./developer/DeveloperMode";
 import { Icon } from "./components/Icon";
 import { workspaceName } from "./shell";
 import { DEFAULT_CUSTOM_THEME, parseCustomTheme, THEME_TOKENS } from "./theme";
@@ -38,6 +40,9 @@ import {
   GLOW_TOKENS,
   REFRESHED_THEME_TOKENS,
   REFRESHED_VERDE_TOKENS,
+  auroraBrightnessFactor,
+  auroraSpeedDivisor,
+  auroraStyleValue,
   deriveRefreshedTheme,
   glowTokens,
   normalizeAppearance,
@@ -52,6 +57,9 @@ import { noteSecretClick } from "./easterEggs";
 import { toastIconName, toastToneClass } from "./uiPrimitives";
 import { codingBackgroundActivity, commitModeSession, createModeSession, enterMode, normalizeLastMode, returnToModeSelection, taskEventDisposition } from "./modeState";
 import { isSilentAuthoringNotification } from "./authoring";
+import { initSoundEffects, playSoundEvent, playTaskStateSound } from "./soundEffects";
+import { startAuroraSpots } from "./aurora";
+import { AuroraFlower } from "./components/AuroraFlower";
 import type { AppMode, CodingRoute } from "./modeState";
 import ModeSelection from "./components/ModeSelection";
 import StudyMode from "./components/StudyMode";
@@ -62,6 +70,9 @@ import "./verde.css";
 import "./refreshed.css";
 import "./workspace.css";
 import "./themeStyles.css";
+import "./aurora.css";
+import "./motion/motion.css";
+import "./study/study.css";
 
 let earlyTaskEvents: any[] = [];
 
@@ -158,6 +169,16 @@ export function App() {
       root.dataset.palette = appearance.palette;
       root.dataset.combination = appearance.combination;
       root.dataset.glow = appearance.glow;
+      // Aurora waves (aurora.css): on for every theme unless switched off in
+      // Settings → Appearance → Aurora. Absent settings mean on (the shipped
+      // default) at normal tempo; the speed sets the CSS divisor the loop
+      // durations are divided by.
+      root.dataset.aurora = appearance.aurora_enabled === false ? "off" : "on";
+      // Style picks which animation set the CSS runs (waves drift or bloom
+      // pulses); both share the same speed divisor and brightness factor.
+      root.dataset.auroraStyle = auroraStyleValue(appearance.aurora_style);
+      root.style.setProperty("--wave-speed", auroraSpeedDivisor(appearance.aurora_speed));
+      root.style.setProperty("--aurora-brightness", auroraBrightnessFactor(appearance.aurora_brightness));
       root.style.colorScheme = resolved === "light" ? "light" : "dark";
       for (const token of [
         ...THEME_TOKENS,
@@ -233,6 +254,13 @@ export function App() {
       console.error("Could not reveal Neelima after startup", error);
     });
   }, [s.settings, bootError]);
+
+  // Chat sounds need one user gesture before WebView2 lets the audio context
+  // start. Register that unlock once for the life of the window.
+  useEffect(() => { initSoundEffects(); }, []);
+  // Aurora spots: the waves and bloom lights sit on sampled points and move
+  // only while they are dimmed (aurora.ts). The flower style stays fixed.
+  useEffect(() => startAuroraSpots(), []);
 
   useEffect(() => {
     let disposed = false;
@@ -410,23 +438,34 @@ export function App() {
         </>
       ) : null}
       {!bootFailed && modeSession.activeMode === "study" ? (
-        <StudyMode study={modeSession.study} onChangeMode={returnToSelection}
+        <StudyMode onChangeMode={returnToSelection}
           onReturnToCoding={returnToCoding} codingActivity={codingActivity} />
       ) : null}
-      {(modeSession.activeMode === "coding" || bootFailed) ? <SettingsModal wallpaperColor={systemWallpaperColor} /> : null}
+      {(modeSession.activeMode === "coding" || modeSession.activeMode === "study" || bootFailed) ? (
+        <SettingsModal mode={modeSession.activeMode === "study" ? "study" : "coding"} wallpaperColor={systemWallpaperColor} />
+      ) : null}
       {(modeSession.activeMode === "coding" || bootFailed) ? <DiffModal /> : null}
       {/* Screen-reader only: announces each newly pending approval once (3Q-4B). */}
       <ApprovalAnnouncer />
-      <div class="toasts" role="status" aria-live="polite">
-        {s.toasts.map((t) => (
-          <div class={toastToneClass(t.level)} key={t.id} title={t.text}>
-            <span class="toast-icon" aria-hidden="true">
-              <Icon name={toastIconName(t.level)} size={12} />
-            </span>
-            <span class="toast-text">{t.text}</span>
-          </div>
-        ))}
-      </div>
+      {/* Developer-only: absent unless the lab opt-in is present (see host). */}
+      <MotionLabHost />
+      {/* Developer infrastructure: closed until Ctrl+Shift+Alt+D or Settings → Developer. */}
+      <DeveloperMode />
+      {/* While the provider sign-in webview is open it paints over the page, so
+          ProviderPane shows the same stack in its own strip above the webview.
+          Rendering both would announce every notification twice. */}
+      {s.view === "provider" && s.providerAuthOpen ? null : (
+        <div class="toasts" role="status" aria-live="polite">
+          {s.toasts.map((t) => (
+            <div class={toastToneClass(t.level)} key={t.id} title={t.text}>
+              <span class="toast-icon" aria-hidden="true">
+                <Icon name={toastIconName(t.level)} size={12} />
+              </span>
+              <span class="toast-text">{t.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
     </GlobalContextMenu>
   );
 }
@@ -449,6 +488,36 @@ function CodingExperience({
       <Sidebar />
       <div class="window-shell">
         <main class={`main-panel${showWelcome ? " is-home" : ""}`}>
+          {/* Animated aurora (aurora.css), in the three styles of the merged
+              mockup: waves, bloom and the petal flower. Three spot carriers
+              hold the wave/bloom lights on sampled points (aurora.ts moves
+              them on a glow-down); the flower scene is fixed by design.
+              Decorative only — aria-hidden, pointer-events none. */}
+          <div class="aurora-waves" aria-hidden="true">
+            <div class="aurora-spot aurora-spot-1">
+              <span class="aurora-wx"><span class="aurora-wy">
+                <span class="aurora-glow aurora-glow-1" />
+                <span class="aurora-ripple aurora-ripple-1" />
+              </span></span>
+            </div>
+            <div class="aurora-spot aurora-spot-2">
+              <span class="aurora-wx"><span class="aurora-wy">
+                <span class="aurora-glow aurora-glow-2" />
+                <span class="aurora-ripple aurora-ripple-2" />
+              </span></span>
+            </div>
+            <div class="aurora-spot aurora-spot-3">
+              <span class="aurora-wx"><span class="aurora-wy">
+                <span class="aurora-glow aurora-glow-3" />
+                <span class="aurora-ripple aurora-ripple-3" />
+              </span></span>
+            </div>
+            {/* Flower style only: fixed anchor washes behind the petal fan. */}
+            <div class="aurora-wash aurora-wash-1" />
+            <div class="aurora-wash aurora-wash-2" />
+            <div class="aurora-wash aurora-wash-3" />
+            <AuroraFlower />
+          </div>
           <TitleBar onReturnToModeSelection={onReturnToSelection} />
           {showWelcome ? <Welcome /> : null}
           <section class="content">
@@ -578,8 +647,12 @@ function handleEvent(p: any) {
           risk: p.risk ?? "high",
         },
       });
+      void playSoundEvent("approval_required");
       break;
     case "agent-state":
+      // Chat sound: only a real transition plays, so a repeated "done" event
+      // cannot chime twice.
+      playTaskStateSound(st.agentState, p.state);
       setState({
         agentState: p.state,
         agentText: p.text ?? null,
@@ -622,6 +695,7 @@ function handleEvent(p: any) {
       const incoming = { pendingCalls: p.pending_calls ?? [], state: p.state ?? null };
       if (shouldAcceptApprovalEvent(incoming, st)) {
         setState({ pendingCalls: incoming.pendingCalls });
+        if (incoming.pendingCalls.length > 0) void playSoundEvent("approval_required");
       } else {
         toast(
           "warn",

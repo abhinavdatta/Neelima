@@ -4,6 +4,90 @@ Every release records the date and time it was published, in IST. Entries kept
 from earlier builds that never recorded a time carry the date of the release
 that consolidated them, and say so.
 
+## v0.6.23 — Study Practice Entry and Card List
+
+**Updated:** 2026-12-14 20:48:32 IST
+
+- Study Mode: **Practice** on a subject with nothing due now starts a full round
+  instead of opening an empty “Round finished” screen with 0 cards reviewed. The
+  button label says which round it will start.
+- A subject with no cards is told to add one, so a round can never open empty.
+- The practice screen offers **Save review session** only after at least one card
+  was graded, and says when the round has been saved. A round that never had a
+  card offers no session at all.
+- Starting a round starts the review timer from the subject page. A paused timer
+  is reused rather than reset, and a round never starts a timer on its own.
+- Card and pasted-material drafts are cleared when another subject opens, so a
+  draft cannot be added to the wrong subject.
+- Card answers in the subject list are shown in full instead of being clipped to
+  four lines.
+- Version bumped in the UI, Tauri and Cargo manifests.
+
+## v0.6.21 — Developer Mode, Activity Bar & OS-Aware Navigation
+
+**Updated:** 2026-12-10 22:15:41 IST
+
+> Renumbered from v0.6.8 to v0.6.21 on 2026-12-13 so the newest entry is also the
+> highest number again. The shipped features did not change. The installed v0.6.20
+> build stays below it, which keeps the order monotonic.
+
+- Added **Developer Mode**, a full diagnostics workspace opened with
+  `Ctrl + Shift + Alt + D` or Settings → Developer. It reports the running view,
+  mode, theme, workspace, WebView version and IPC counts, and adds tabs for
+  unhandled errors and failed loads, DOM/Tauri events, an element inspector, a
+  control audit, live context-menu geometry, motion coverage, real frame
+  sampling, in-app checks, read-only security facts and exportable JSON reports.
+- Developer Mode can be hidden from normal Settings navigation and the About
+  page, then revealed again with the same shortcut, following the Android
+  Developer Options model. Hiding removes the entry points only; the tools,
+  configuration and saved diagnostics stay intact.
+- Retired the hidden Settings-click sequence for the Animation Laboratory. The
+  lab now has a single documented entry point in Developer Mode.
+- Rebuilt the collapsed explorer as a compact activity bar with independent
+  controls: collapse/expand, Explorer, Search, Source Control, Extensions, and
+  Settings pinned to the bottom. Each control has its own action, tooltip,
+  focus ring and active indicator, and the selected activity survives a
+  collapse/expand round trip.
+- Added **Editor Settings** as a scope separate from Application Settings, so
+  explorer, editor, tab, autosave and formatting preferences no longer share a
+  page with account, provider and integration settings.
+- Added project-wide search across file names and file contents, with results
+  opening in the editor.
+- Gave the editor line numbers, active-line and active-gutter highlighting, and
+  a command toolbar for undo, redo, find, word wrap and review-and-save. Word
+  wrap turns on by default below 720 px and remains toggleable.
+- Context menus now measure the popup against the application viewport, flip
+  above the anchor when there is no room below, shift horizontally and clamp
+  their height with internal scrolling, so no action is clipped at a window
+  edge.
+- Added Windows-style auto-hide for the **main application navigation**: it
+  hides after inactivity, returns when the pointer reaches the left edge of the
+  window, stays visible during interaction and supports pin/unpin. The header,
+  footer and content follow one shared layout offset, so hiding leaves no empty
+  column and no jump on return.
+- Added **Main Navigation Auto-Hide Delay** under Application Settings →
+  Appearance (1, 5, 10, 15 or 20 seconds, or never; default 3 seconds). The
+  choice is saved and applied immediately, and a pinned navigation ignores it.
+- Added **Settings → Sound effects**: a short chime when a task completes,
+  fails or is stopped, and when a permission request is waiting, with an on/off
+  switch and a volume slider. Each event can use a built-in tone or a file the
+  user drops into the `sound-effects` folder in app data (`.wav`, `.mp3`,
+  `.ogg`, `.m4a`, `.flac`, `.aac`, `.opus`). Settings lists that folder and can
+  open or rescan it. Files stay local, only direct children of that folder are
+  read, and the bytes are decoded in memory, so no asset protocol or CSP change
+  was needed.
+- Navigation behaviour is chosen from the runtime operating system, not the
+  viewport: Windows uses edge-reveal auto-hide, macOS keeps desktop navigation,
+  and Android and iOS use touch navigation with no edge trigger, pin control or
+  window chrome. Resizing a desktop window never switches it to mobile
+  behaviour.
+- Mobile layouts use a floating bottom navigation, an explorer drawer and a
+  wrapping composer, and omit minimize, maximize and close because those are
+  desktop window controls.
+- Re-enabled the motion system, including the Settings page and block entrance
+  animations, with the reduced-motion path still disabling them.
+- Bumped the application version in the UI, Tauri and Cargo manifests (0.6.8 at the time; renumbered to 0.6.21 on 2026-12-13).
+
 ## v0.6.20 — Liquid Glass Layout & Surface Refinement
 
 **Updated:** 2026-12-02 19:13:21 IST

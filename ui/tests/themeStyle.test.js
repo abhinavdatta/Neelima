@@ -11,41 +11,46 @@ const { code } = transformSync(source, { loader: "ts", format: "cjs" });
 const mod = { exports: {} };
 new Function("module", "exports", "require", code)(mod, mod.exports, () => ({}));
 
-test("theme style defaults and invalid values preserve Material You", () => {
+test("theme style defaults resolve every experimental id to the Original UI", () => {
   const { normalizeThemeStyle, parseThemeStyle, isThemeStyleAvailable, storedThemeStyleIsUnavailable } = mod.exports;
   assert.equal(normalizeThemeStyle(undefined), "material_you");
   assert.equal(normalizeThemeStyle("future_style"), "material_you");
-  assert.equal(normalizeThemeStyle("expressive_you"), "expressive_you");
+  assert.equal(normalizeThemeStyle("expressive_you"), "material_you");
   // Withdrawn styles keep their persisted ids but resolve to the default, so a
-  // settings.json written before the withdrawal still loads and renders.
+  // settings.json written before the freeze still loads and renders safely.
   assert.equal(parseThemeStyle("liquid_glass"), "liquid_glass");
   assert.equal(parseThemeStyle("material_ui"), "material_ui");
+  assert.equal(parseThemeStyle("expressive_you"), "expressive_you");
   assert.equal(parseThemeStyle("future_style"), null);
   assert.equal(normalizeThemeStyle("liquid_glass"), "material_you");
   assert.equal(normalizeThemeStyle("material_ui"), "material_you");
+  assert.equal(normalizeThemeStyle("expressive_you"), "material_you");
   assert.equal(isThemeStyleAvailable("liquid_glass"), false);
   assert.equal(isThemeStyleAvailable("material_ui"), false);
-  assert.equal(isThemeStyleAvailable("expressive_you"), true);
+  assert.equal(isThemeStyleAvailable("expressive_you"), false);
+  assert.equal(isThemeStyleAvailable("material_you"), true);
   assert.equal(storedThemeStyleIsUnavailable("liquid_glass"), true);
+  assert.equal(storedThemeStyleIsUnavailable("expressive_you"), true);
   assert.equal(storedThemeStyleIsUnavailable("material_you"), false);
 });
 
-test("only Original Neelima UI and Mocked Material You are offered", () => {
+test("only Original Neelima UI is offered while the redesign is paused", () => {
   const { THEME_STYLE_OPTIONS, AVAILABLE_THEME_STYLES, UNAVAILABLE_THEME_STYLES } = mod.exports;
-  assert.deepEqual(THEME_STYLE_OPTIONS.map((option) => option.id), ["material_you", "expressive_you"]);
-  assert.deepEqual(THEME_STYLE_OPTIONS.map((option) => option.name), ["Original Neelima UI", "Mocked Material You"]);
-  assert.deepEqual(AVAILABLE_THEME_STYLES, ["material_you", "expressive_you"]);
-  assert.deepEqual(UNAVAILABLE_THEME_STYLES, ["material_ui", "liquid_glass"]);
+  assert.deepEqual(THEME_STYLE_OPTIONS.map((option) => option.id), ["material_you"]);
+  assert.deepEqual(THEME_STYLE_OPTIONS.map((option) => option.name), ["Original Neelima UI"]);
+  assert.deepEqual(AVAILABLE_THEME_STYLES, ["material_you"]);
+  assert.deepEqual(UNAVAILABLE_THEME_STYLES, ["expressive_you", "material_ui", "liquid_glass"]);
 });
 
-test("withdrawn styles expose no picker controls and explain a saved preference", () => {
+test("Settings exposes no theme picker and resolves a saved style on close", () => {
   const settings = readFileSync(join(here, "../src/components/SettingsModal.tsx"), "utf8");
-  // The material-intensity block belongs to Minimalistic Aero only.
-  assert.match(settings, /isThemeStyleAvailable\("liquid_glass"\) && draft\.theme_style === "liquid_glass"/);
-  // Rendering decisions follow the resolved style, not the raw stored id.
-  assert.match(settings, /const renderedThemeStyle = normalizeThemeStyle\(draft\.theme_style\);/);
-  assert.match(settings, /storedThemeStyleIsUnavailable\(draft\.theme_style\)/);
-  assert.match(settings, /not available in this build/);
+  // The Themes section is absent: no option cards and no preview/apply calls.
+  assert.doesNotMatch(settings, /THEME_STYLE_OPTIONS\.map/);
+  assert.doesNotMatch(settings, /previewThemeStyle\(/);
+  assert.doesNotMatch(settings, /chooseThemeStyle\(/);
+  assert.doesNotMatch(settings, />Themes<\/button>/);
+  // A saved experimental style is still resolved back to the Original UI.
+  assert.match(settings, /document\.documentElement\.dataset\.style = normalizeThemeStyle\(s\.settings\?\.theme_style\);/);
 });
 
 test("central design tokens cover visual and interaction foundations", () => {
@@ -70,14 +75,13 @@ test("theme styles are scoped and each non-default theme defines component styli
   assert.match(css, /prefers-reduced-motion/);
 });
 
-test("Appearance presents independent Mode and Themes tabs with preview and apply controls", () => {
+test("Appearance keeps Mode and palette controls but offers no Themes tab", () => {
   const settings = readFileSync(join(here, "../src/components/SettingsModal.tsx"), "utf8");
-  assert.match(settings, /aria-label="Appearance settings"/);
-  assert.match(settings, />Mode<\/button>/);
-  assert.match(settings, />Themes<\/button>/);
-  assert.match(settings, /THEME_STYLE_OPTIONS\.map/);
-  assert.match(settings, /previewThemeStyle\(option\.id\)/);
-  assert.match(settings, /chooseThemeStyle\(option\.id\)/);
-  assert.match(settings, /theme_style: style/);
+  assert.match(settings, /<section class="appearance-settings">/);
+  assert.match(settings, /<h4>Mode<\/h4>/);
+  assert.match(settings, /aria-label="Theme mode"/);
+  assert.match(settings, /palette-option-refreshed/);
+  assert.doesNotMatch(settings, />Themes<\/button>/);
+  assert.doesNotMatch(settings, /theme_style: style/);
 });
 

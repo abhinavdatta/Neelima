@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { providerSessionLabel, providerStateLabel } from "../providerStatus";
+import { toastIconName, toastToneClass } from "../uiPrimitives";
 import { Icon } from "./Icon";
 
 export function ProviderPane() {
@@ -130,6 +131,23 @@ export function ProviderPane() {
           {s.providerAuthOpen ? "Hide window" : <><Icon name="arrow-left" size={14} /> Back to chat</>}
         </button>
       </header>
+      {/* The provider sign-in page is a native webview painted above this DOM, so
+          a page-fixed toast stack would be hidden behind it. While that window
+          is open, notifications move into this normal-flow strip instead: it
+          takes height, the host below it shrinks, and the reported rect moves
+          the webview down. Nothing is drawn over the webview. */}
+      {s.providerAuthOpen && s.toasts.length > 0 ? (
+        <div class="provider-notices" role="status" aria-live="polite">
+          {s.toasts.map((t) => (
+            <div class={toastToneClass(t.level)} key={t.id} title={t.text}>
+              <span class="toast-icon" aria-hidden="true">
+                <Icon name={toastIconName(t.level)} size={12} />
+              </span>
+              <span class="toast-text">{t.text}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div class={s.providerAuthOpen ? "provider-host" : "provider-host provider-host-page"} ref={host}>
         {!s.providerAuthOpen ? (
           <div class="browser-page page-stack">

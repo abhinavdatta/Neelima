@@ -20,7 +20,7 @@ export interface ThemePreset {
   colors: Record<ThemeToken, string>;
 }
 
-export const THEME_PRESETS: ThemePreset[] = [
+const DARK_PRESETS: ThemePreset[] = [
   {
     id: "emerald",
     name: "Emerald",
@@ -33,6 +33,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#26312b",
       "--theme-hover": "#212b25",
       "--theme-accent": "#22c07d",
+      "--theme-aurora-1": "#26c28a",
+      "--theme-aurora-2": "#1f8f7a",
+      "--theme-aurora-3": "#8fd46a",
     },
   },
   {
@@ -47,6 +50,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#2f2f2f",
       "--theme-hover": "#262626",
       "--theme-accent": "#d4d4d4",
+      "--theme-aurora-1": "#8a94a6",
+      "--theme-aurora-2": "#5f6b7a",
+      "--theme-aurora-3": "#9aa5b1",
     },
   },
   {
@@ -61,6 +67,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#26304a",
       "--theme-hover": "#1d2438",
       "--theme-accent": "#6b8afd",
+      "--theme-aurora-1": "#5f7cff",
+      "--theme-aurora-2": "#2fbfa4",
+      "--theme-aurora-3": "#7c5cff",
     },
   },
   {
@@ -75,6 +84,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#27343f",
       "--theme-hover": "#1f2b36",
       "--theme-accent": "#4d9de0",
+      "--theme-aurora-1": "#4d9de0",
+      "--theme-aurora-2": "#3fc4c0",
+      "--theme-aurora-3": "#7f9de0",
     },
   },
   {
@@ -89,6 +101,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#2c373e",
       "--theme-hover": "#222b31",
       "--theme-accent": "#7aa5c4",
+      "--theme-aurora-1": "#7aa5c4",
+      "--theme-aurora-2": "#5e8fa8",
+      "--theme-aurora-3": "#9ab8cc",
     },
   },
   {
@@ -103,6 +118,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#263430",
       "--theme-hover": "#1d2825",
       "--theme-accent": "#2bb3a3",
+      "--theme-aurora-1": "#2bb3a3",
+      "--theme-aurora-2": "#1f8fa8",
+      "--theme-aurora-3": "#6fd4b8",
     },
   },
   {
@@ -117,6 +135,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#263529",
       "--theme-hover": "#1c2820",
       "--theme-accent": "#4caf50",
+      "--theme-aurora-1": "#4caf50",
+      "--theme-aurora-2": "#2e8f5a",
+      "--theme-aurora-3": "#a4d46a",
     },
   },
   {
@@ -131,6 +152,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#2d3324",
       "--theme-hover": "#222819",
       "--theme-accent": "#8bc34a",
+      "--theme-aurora-1": "#8bc34a",
+      "--theme-aurora-2": "#5da13f",
+      "--theme-aurora-3": "#c9e07a",
     },
   },
   {
@@ -145,6 +169,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#30301f",
       "--theme-hover": "#252515",
       "--theme-accent": "#b5bf4d",
+      "--theme-aurora-1": "#b5bf4d",
+      "--theme-aurora-2": "#8a9440",
+      "--theme-aurora-3": "#d4dc8a",
     },
   },
   {
@@ -159,6 +186,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#342c1c",
       "--theme-hover": "#292314",
       "--theme-accent": "#e0b24a",
+      "--theme-aurora-1": "#e0b24a",
+      "--theme-aurora-2": "#c98f2f",
+      "--theme-aurora-3": "#f0d489",
     },
   },
   {
@@ -173,6 +203,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#352720",
       "--theme-hover": "#2a1f18",
       "--theme-accent": "#d1773a",
+      "--theme-aurora-1": "#d1773a",
+      "--theme-aurora-2": "#a85a30",
+      "--theme-aurora-3": "#eda56a",
     },
   },
   {
@@ -187,6 +220,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#35262c",
       "--theme-hover": "#2a1f24",
       "--theme-accent": "#c46a6a",
+      "--theme-aurora-1": "#c46a6a",
+      "--theme-aurora-2": "#9e4f55",
+      "--theme-aurora-3": "#e39a8f",
     },
   },
   {
@@ -201,6 +237,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#35262d",
       "--theme-hover": "#2a1e24",
       "--theme-accent": "#e0608a",
+      "--theme-aurora-1": "#e0608a",
+      "--theme-aurora-2": "#b04470",
+      "--theme-aurora-3": "#f29ab4",
     },
   },
   {
@@ -215,6 +254,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#322029",
       "--theme-hover": "#261820",
       "--theme-accent": "#a8456f",
+      "--theme-aurora-1": "#a8456f",
+      "--theme-aurora-2": "#7e3355",
+      "--theme-aurora-3": "#d4729b",
     },
   },
   {
@@ -229,6 +271,9 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#2e2336",
       "--theme-hover": "#25192c",
       "--theme-accent": "#a06ad4",
+      "--theme-aurora-1": "#a06ad4",
+      "--theme-aurora-2": "#7b4aa8",
+      "--theme-aurora-3": "#c998ea",
     },
   },
   {
@@ -243,9 +288,125 @@ export const THEME_PRESETS: ThemePreset[] = [
       "--theme-border": "#282141",
       "--theme-hover": "#201a35",
       "--theme-accent": "#8b6ff5",
+      "--theme-aurora-1": "#8b6ff5",
+      "--theme-aurora-2": "#6a4fd0",
+      "--theme-aurora-3": "#b49aff",
     },
   },
 ];
+
+// Light presets are deliberately a separate row, not a pale copy of the dark
+// set: each is a complete palette with dark ink, a near-white canvas and an
+// accent dark enough to carry white button text. The custom theme path maps
+// these tokens through Verde, so they behave exactly like the dark presets.
+const LIGHT_PRESETS: ThemePreset[] = [
+  {
+    id: "ivory",
+    name: "Ivory",
+    colors: {
+      "--theme-bg": "#f6f3ec",
+      "--theme-surface": "#fbf9f4",
+      "--theme-raised": "#fffdf9",
+      "--theme-text": "#1f2723",
+      "--theme-muted": "#5c6a63",
+      "--theme-border": "#ddd7ca",
+      "--theme-hover": "#ede8dd",
+      "--theme-accent": "#0e7a52",
+      "--theme-aurora-1": "#6fa88a",
+      "--theme-aurora-2": "#3d9a8b",
+      "--theme-aurora-3": "#a8c77a",
+    },
+  },
+  {
+    id: "mist",
+    name: "Mist",
+    colors: {
+      "--theme-bg": "#f1f5f9",
+      "--theme-surface": "#f8fafc",
+      "--theme-raised": "#ffffff",
+      "--theme-text": "#1b2530",
+      "--theme-muted": "#5b6b7c",
+      "--theme-border": "#d5dee8",
+      "--theme-hover": "#e7eef5",
+      "--theme-accent": "#1d63d8",
+      "--theme-aurora-1": "#7fa8dd",
+      "--theme-aurora-2": "#58b6c9",
+      "--theme-aurora-3": "#a5b8e8",
+    },
+  },
+  {
+    id: "sage",
+    name: "Sage",
+    colors: {
+      "--theme-bg": "#f3f7f1",
+      "--theme-surface": "#f9fbf7",
+      "--theme-raised": "#ffffff",
+      "--theme-text": "#1e2a21",
+      "--theme-muted": "#5c6e60",
+      "--theme-border": "#d6e1d3",
+      "--theme-hover": "#e7f0e3",
+      "--theme-accent": "#2c7a4b",
+      "--theme-aurora-1": "#75ad7c",
+      "--theme-aurora-2": "#3f9f86",
+      "--theme-aurora-3": "#a9cf7b",
+    },
+  },
+  {
+    id: "lavender",
+    name: "Lavender",
+    colors: {
+      "--theme-bg": "#f6f2fb",
+      "--theme-surface": "#fbf8fe",
+      "--theme-raised": "#ffffff",
+      "--theme-text": "#241e31",
+      "--theme-muted": "#685e7a",
+      "--theme-border": "#e0d7eb",
+      "--theme-hover": "#eee7f7",
+      "--theme-accent": "#6d3bd1",
+      "--theme-aurora-1": "#a78bfa",
+      "--theme-aurora-2": "#7c6bd0",
+      "--theme-aurora-3": "#c7b8fa",
+    },
+  },
+  {
+    id: "sand",
+    name: "Sand",
+    colors: {
+      "--theme-bg": "#f8f2e7",
+      "--theme-surface": "#fcf8f0",
+      "--theme-raised": "#fffdf8",
+      "--theme-text": "#2b241b",
+      "--theme-muted": "#71614e",
+      "--theme-border": "#e5d8c3",
+      "--theme-hover": "#f1e6d4",
+      "--theme-accent": "#a64b0a",
+      "--theme-aurora-1": "#d79a5a",
+      "--theme-aurora-2": "#c07a46",
+      "--theme-aurora-3": "#e7c98a",
+    },
+  },
+  {
+    id: "rosewater",
+    name: "Rosewater",
+    colors: {
+      "--theme-bg": "#fbf1f4",
+      "--theme-surface": "#fdf8fa",
+      "--theme-raised": "#ffffff",
+      "--theme-text": "#2d1f25",
+      "--theme-muted": "#78606a",
+      "--theme-border": "#eed7de",
+      "--theme-hover": "#f7e7ec",
+      "--theme-accent": "#b01b45",
+      "--theme-aurora-1": "#e68ba8",
+      "--theme-aurora-2": "#ce6b8f",
+      "--theme-aurora-3": "#f2b9c8",
+    },
+  },
+];
+
+export const DARK_THEME_PRESETS: ThemePreset[] = DARK_PRESETS;
+export const LIGHT_THEME_PRESETS: ThemePreset[] = LIGHT_PRESETS;
+export const THEME_PRESETS: ThemePreset[] = [...DARK_PRESETS, ...LIGHT_PRESETS];
 
 /** The palette a preset writes into `settings.custom_theme`. */
 export function presetThemeJson(preset: ThemePreset): string {

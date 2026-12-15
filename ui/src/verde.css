@@ -1521,19 +1521,30 @@ body,
 }
 #app .mode-surface-hidden { display: none !important; }
 #app .mode-coding-root { display: flex; flex: 1; width: 100%; min-width: 0; height: 100%; }
-#app .mode-selection { display: grid; place-items: center; padding: 40px 24px; }
-#app .mode-selection-content { width: min(760px, 100%); }
+/* Mode surfaces open before the Coding shell exists, so they carry the header
+   themselves. It is the same band as the Coding titlebar: full width, 48 px,
+   hairline bottom edge, brand left and window controls right. It used to float
+   over the canvas as a bare logo, which read as a missing header. */
+#app .mode-selection { display: flex; flex-direction: column; padding: 0; }
+#app .mode-selection-header {
+  flex: none;
+  height: 48px;
+  padding: 0 var(--panel-gutter);
+  border-bottom: 1px solid var(--v-line);
+  background: var(--v-rail);
+}
+#app .mode-selection-content {
+  width: min(760px, 100%);
+  /* auto margins centre the block without ever going negative, so a short
+     window scrolls the content instead of clipping its first line. */
+  margin: auto;
+  padding: 32px var(--panel-gutter) 40px;
+}
+#app .mode-selection .mode-eyebrow { margin-top: 0; }
 #app .mode-selection-header,
 #app .mode-header-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #app .mode-selection-header,
 #app .mode-surface-header { position: relative; }
-#app .mode-selection-header {
-  position: fixed;
-  top: 8px;
-  right: 12px;
-  left: 16px;
-  z-index: 90;
-}
 #app .mode-drag-region { position: absolute; inset: 0 118px 0 0; z-index: 0; }
 #app .mode-selection-header > :not(.mode-drag-region),
 #app .mode-surface-header > :not(.mode-drag-region) { position: relative; z-index: 1; }
@@ -1639,8 +1650,9 @@ body,
 
 @media (max-width: 620px) {
   #app .mode-choices { grid-template-columns: 1fr; }
-  #app .mode-selection { place-items: start center; padding-top: 32px; }
-  #app .mode-eyebrow { margin-top: 30px; }
+  #app .mode-selection-header { padding: 0 14px; }
+  #app .mode-selection-content { padding: 22px 14px 28px; }
+  #app .mode-eyebrow { margin-top: 0; }
   #app .mode-choice { min-height: 140px; }
   #app .mode-surface-header { padding: 0 14px; }
 }
@@ -3274,6 +3286,23 @@ body,
   cursor: pointer;
 }
 #app .settings-panel .theme-restore:hover { color: var(--v-accent-deep); }
+#app .settings-panel .theme-preset-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+#app .settings-panel .theme-preset-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#app .settings-panel .theme-preset-group-label {
+  font-family: var(--v-mono);
+  font-size: 9px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--v-faint);
+}
 #app .settings-panel .theme-swatches {
   display: flex;
   flex-wrap: wrap;
@@ -3710,6 +3739,58 @@ body,
 }
 #app .about-meta span { color: var(--v-muted); }
 #app .about-meta b { color: var(--v-ink-2); font-weight: 500; }
+
+/* Developer shortcut reference. Keycaps are drawn with the app's own surfaces
+   so the hint reads as part of Neelima rather than as raw text. */
+#app .about-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  margin-top: 12px;
+  padding: 12px 15px;
+  border: 1px solid var(--v-line);
+  border-radius: 9px;
+  background: var(--v-surface);
+}
+#app .about-shortcut-icon {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 7px;
+  color: var(--v-accent-deep);
+  background: var(--v-mint);
+}
+#app .about-shortcut > div { display: grid; gap: 3px; min-width: 0; }
+#app .about-shortcut p {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+}
+#app .about-shortcut kbd {
+  min-width: 20px;
+  padding: 2px 5px;
+  border: 1px solid var(--v-line);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+  background: var(--v-surface-2);
+  color: var(--v-ink-2);
+  font: 10px/1.4 var(--v-mono);
+  text-align: center;
+}
+#app .about-shortcut > small {
+  margin-left: auto;
+  max-width: 270px;
+  color: var(--v-muted);
+  font-size: 9.5px;
+  line-height: 1.5;
+  text-align: right;
+}
 #app .about-bottom {
   display: flex;
   justify-content: space-between;
@@ -3725,6 +3806,8 @@ body,
   #app .about-grid { grid-template-columns: 1fr; }
   #app .doc-content { padding-left: 15px; }
   #app .about-meta { grid-template-columns: 1fr 1.5fr; }
+  #app .about-shortcut { flex-wrap: wrap; }
+  #app .about-shortcut > small { margin-left: 39px; max-width: none; text-align: left; }
   #app .about-bottom { flex-direction: column; }
 }
 

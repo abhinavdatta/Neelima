@@ -2,7 +2,7 @@
 // light/dark/system/custom choice stays the canvas; this module derives a
 // second semantic palette for it and separate glow tokens. All values are
 // computed locally from the fixed nine-colour collection.
-import type { AppearanceSettings, GlowIntensity } from "./types";
+import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, GlowIntensity } from "./types";
 
 export interface RefreshedColor {
   id: string;
@@ -53,7 +53,61 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   custom: { dominant: "tanzanite", secondary: "lilac", accent: "gilded" },
   glow: "off",
   wallpaper_color: null,
+  aurora_enabled: true,
+  aurora_speed: "normal",
+  aurora_style: "waves",
+  aurora_brightness: "normal",
 };
+
+/** The three wave-speed choices and their CSS divisors (see aurora.css:
+ *  loop durations are `calc(<base>s / var(--wave-speed))`). */
+export const AURORA_SPEEDS: readonly { id: AuroraSpeed; label: string; divisor: string }[] = [
+  { id: "calm", label: "Calm", divisor: "1.8" },
+  { id: "normal", label: "Normal", divisor: "1" },
+  { id: "lively", label: "Lively", divisor: "0.6" },
+] as const;
+
+export function isAuroraSpeed(value: unknown): value is AuroraSpeed {
+  return value === "calm" || value === "normal" || value === "lively";
+}
+
+/** The CSS `--wave-speed` value for a speed choice; unknown means normal. */
+export function auroraSpeedDivisor(value: unknown): string {
+  return AURORA_SPEEDS.find((speed) => speed.id === value)?.divisor ?? "1";
+}
+
+/** The two motion styles the user can pick (Settings → Appearance → Aurora). */
+export const AURORA_STYLES: readonly { id: AuroraStyle; label: string; description: string }[] = [
+  { id: "waves", label: "Waves", description: "Drifting curtains of light" },
+  { id: "bloom", label: "Bloom", description: "Pulsing orbs with light rings" },
+  { id: "flower", label: "Flower", description: "Petal bloom that opens and closes" },
+] as const;
+
+export function isAuroraStyle(value: unknown): value is AuroraStyle {
+  return value === "waves" || value === "bloom" || value === "flower";
+}
+
+/** The `data-aurora-style` value for a style choice; unknown means waves. */
+export function auroraStyleValue(value: unknown): AuroraStyle {
+  return isAuroraStyle(value) ? value : "waves";
+}
+
+/** The three brightness choices and their CSS strength multipliers (see
+ *  aurora.css: each glow alpha is `min(0.85, base * var(--aurora-brightness))`). */
+export const AURORA_BRIGHTNESSES: readonly { id: AuroraBrightness; label: string; factor: string }[] = [
+  { id: "dim", label: "Dim", factor: "0.55" },
+  { id: "normal", label: "Normal", factor: "1" },
+  { id: "bright", label: "Bright", factor: "1.45" },
+] as const;
+
+export function isAuroraBrightness(value: unknown): value is AuroraBrightness {
+  return value === "dim" || value === "normal" || value === "bright";
+}
+
+/** The CSS `--aurora-brightness` value for a brightness choice; unknown means normal. */
+export function auroraBrightnessFactor(value: unknown): string {
+  return AURORA_BRIGHTNESSES.find((item) => item.id === value)?.factor ?? "1";
+}
 
 export function isRefreshedColorId(value: unknown): value is string {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(COLOR_BY_ID, value);
@@ -93,6 +147,15 @@ export function normalizeAppearance(value?: Partial<AppearanceSettings> | null):
     glow: value?.glow === "subtle" || value?.glow === "enhanced" ? value.glow : "off",
     wallpaper_color: typeof value?.wallpaper_color === "string" && /^#[0-9a-f]{6}$/i.test(value.wallpaper_color)
       ? value.wallpaper_color.toLowerCase() : null,
+    // Absent means on: the aurora ships enabled for every theme, and older
+    // profiles must not lose it when their settings.json is normalized.
+    aurora_enabled: value?.aurora_enabled !== false,
+    // Absent or unrecognised means normal (the shipped wave tempo).
+    aurora_speed: isAuroraSpeed(value?.aurora_speed) ? value.aurora_speed : "normal",
+    // Absent or unrecognised means waves (the shipped drift).
+    aurora_style: isAuroraStyle(value?.aurora_style) ? value.aurora_style : "waves",
+    // Absent or unrecognised means normal brightness (the shipped look).
+    aurora_brightness: isAuroraBrightness(value?.aurora_brightness) ? value.aurora_brightness : "normal",
   };
 }
 

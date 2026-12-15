@@ -14,8 +14,10 @@ import {
 } from "../shell";
 import { Icon } from "./Icon";
 import { ContextMenu } from "./ContextMenu";
-import { ConfirmDialog } from "./ui";
+import { ConfirmDialog, SelectionIndicator } from "./ui";
 import { LiquidGlassLayer } from "./LiquidGlassLayer";
+import { usesAutoHideNavigation } from "../platform";
+import { mayAutoHideNav, navHideDelayMs, nextRailRevealed } from "../navAutoHide";
 
 function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
   const s = useStore();
@@ -124,6 +126,7 @@ export function Sidebar() {
     railPresentation(typeof window === "undefined" ? 0 : window.innerWidth)
   );
   const asideRef = useRef<HTMLElement>(null);
+  const navRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const docked = presentation === "dock";
@@ -131,6 +134,122 @@ export function Sidebar() {
   // every other rail route. A history preview leaves the transcript readable
   // but is not Home; opening a task sets `openTask`.
   const homeActive = s.view === "chat" && !s.openTask;
+
+  // Windows desktop keeps its navigation one pointer gesture from the window's
+  // left edge; every other OS keeps the rail where it is. This is decided from
+  // the runtime platform, so resizing the window can never switch it.
+  const autoHide = usesAutoHideNavigation();
+  // 0 means the user chose "Never"; a missing value is the documented default.
+  const hideDelay = navHideDelayMs(s.settings?.nav_autohide_delay_ms);
+  const [pinned, setPinned] = useState(() => s.settings?.nav_pinned === true);
+  const [revealed, setRevealed] = useState(true);
+  const [hovering, setHovering] = useState(false);
+  const [focusWithin, setFocusWithin] = useState(false);
+
+  useEffect(() => {
+    setPinned(s.settings?.nav_pinned === true);
+  }, [s.settings?.nav_pinned]);
+
+  // Revealing is the only state change. Timer resets come from `hovering` and
+  // `focusWithin` changing, so pointer/focus traffic never re-renders the rail.
+  const reveal = () => setRevealed(true);
+
+  // Idle hide. Any interaction bumps the tick or clears a block, which restarts
+  // the delay; the timer re-checks the same predicate before it hides. The panel
+  // and an open Settings dialog keep the rail visible without a timer at all.
+  useEffect(() => {
+    if (!autoHide || !revealed || hideDelay === 0) return;
+    const blocked = {
+      enabled: autoHide,
+      pinned,
+      hovering,
+      focusWithin,
+      panelOpen: !!panel,
+      overlayOpen: s.settingsOpen,
+    };
+    if (!mayAutoHideNav(blocked)) return;
+    const timer = window.setTimeout(() => {
+      // Re-read the live blocks: the pointer can arrive during the delay.
+      if (mayAutoHideNav({ ...blocked, hovering: hovering || asideRef.current?.matches(":hover") === true })) {
+        setRevealed(false);
+      }
+    }, hideDelay);
+    return () => window.clearTimeout(timer);
+  }, [autoHide, revealed, pinned, hovering, focusWithin, panel, s.settingsOpen, hideDelay]);
+
+  // Focus inside the rail blocks hiding (keyboard users must never lose the
+  // control they are tabbing through), and a hidden rail leaves the tab order.
+  useEffect(() => {
+    const rail = asideRef.current;
+    if (!rail) return;
+    const onFocusIn = () => setFocusWithin(true);
+    const onFocusOut = (event: FocusEvent) => {
+      const next = event.relatedTarget as Node | null;
+      if (!next || !rail.contains(next)) setFocusWithin(false);
+    };
+    rail.addEventListener("focusin", onFocusIn);
+    rail.addEventListener("focusout", onFocusOut);
+    return () => {
+      rail.removeEventListener("focusin", onFocusIn);
+      rail.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+
+  // A hidden rail must not be reachable by pointer or Tab. `inert` does both;
+  // the negative margin in the stylesheet is what hands the column back to the
+  // shell, so the workspace expands instead of leaving a permanent gap.
+  useEffect(() => {
+    const rail = asideRef.current as (HTMLElement & { inert?: boolean }) | null;
+    if (rail) rail.inert = autoHide && !revealed;
+  }, [autoHide, revealed]);
+
+  // One shared layout signal for the fixed footer: the rail owns whether the
+  // navigation column exists, and #app carries the offset every fixed edge
+  // reads. The rail itself sits inside .mode-coding-root, so the signal has to
+  // go to the app root the stylesheet targets, not to the immediate parent.
+  useEffect(() => {
+    const root = (asideRef.current?.closest("#app") as HTMLElement | null) ?? asideRef.current?.parentElement;
+    if (!root) return;
+    root.dataset.navHidden = autoHide && !revealed ? "true" : "false";
+    return () => { delete root.dataset.navHidden; };
+  }, [autoHide, revealed]);
+
+  // Ctrl+B toggles the rail on Windows and reveals it again for the keyboard,
+  // moving focus to the first navigation item so the rail is immediately usable.
+  useEffect(() => {
+    if (!autoHide) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      if (event.key.toLowerCase() !== "b") return;
+      event.preventDefault();
+      setRevealed((current) => {
+        const next = nextRailRevealed(current);
+        if (next) {
+          window.setTimeout(() => {
+            const first = navRef.current?.querySelector<HTMLElement>(".rail-button");
+            first?.focus();
+          }, 40);
+        }
+        return next;
+      });
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [autoHide]);
+
+  const togglePin = async () => {
+    const next = !pinned;
+    setPinned(next);
+    if (next) setRevealed(true);
+    if (!s.settings) return;
+    try {
+      const saved = await cmd.settingsSet({ ...s.settings, nav_pinned: next });
+      setState({ settings: saved });
+    } catch (error) {
+      setPinned(!next);
+      toast("error", `The navigation pin was not saved: ${String(error)}`);
+    }
+  };
 
   useEffect(() => {
     const onResize = () => setPresentation(railPresentation(window.innerWidth));
@@ -196,14 +315,35 @@ export function Sidebar() {
   };
 
   return (
-    <aside
-      ref={asideRef}
-      class={`sidebar${docked && panel ? " rail-docked" : ""}`}
-      style={docked && panel ? `width:${RAIL_DOCK_WIDTH}px; min-width:${RAIL_DOCK_WIDTH}px` : undefined}
-    >
+    <>
+      {/* The window's own left edge, not the monitor's: 8px of invisible
+          hover target that stays live while the rail is off-screen. Entering
+          it also counts as hovering, so the rail cannot slide back out from
+          under a pointer that is still parked on the edge. */}
+      {autoHide ? <div
+        class="rail-edge"
+        aria-hidden="true"
+        onPointerEnter={() => { setHovering(true); reveal(); }}
+        onPointerLeave={() => setHovering(false)}
+        onPointerDown={() => { setHovering(true); reveal(); }}
+      /> : null}
+      <aside
+        ref={asideRef}
+        class={`sidebar${docked && panel ? " rail-docked" : ""}${autoHide ? " rail-autohide" : ""}${autoHide && !revealed ? " rail-hidden" : ""}`}
+        data-autohide={autoHide ? "on" : undefined}
+        data-revealed={autoHide ? (revealed ? "true" : "false") : undefined}
+        style={docked && panel ? `width:${RAIL_DOCK_WIDTH}px; min-width:${RAIL_DOCK_WIDTH}px` : undefined}
+        onPointerEnter={autoHide ? () => { setHovering(true); reveal(); } : undefined}
+        onPointerLeave={autoHide ? () => setHovering(false) : undefined}
+      >
       <LiquidGlassLayer theme={s.settings?.theme} />
       <div class="rail-column">
-        <nav class="rail-nav" aria-label="Main navigation">
+        <nav ref={navRef} class="rail-nav" aria-label="Main navigation">
+          <SelectionIndicator
+            container={navRef}
+            selector=".rail-button.active"
+            deps={[homeActive, panel, s.view, s.settingsOpen]}
+          />
           <button
             class={`rail-button rail-logo${homeActive ? " active" : ""}`}
             title="Neelima home"
@@ -267,7 +407,19 @@ export function Sidebar() {
             primary navigation just as the titlebar is separated from content. */}
         <footer class="rail-footer" aria-label="Footer navigation">
           <div class="rail-bottom">
-          <button class={`rail-button rail-settings ${s.settingsOpen ? "active" : ""}`} title="Settings" aria-label="Open Settings" aria-expanded={s.settingsOpen} onClick={() => { setPanel(null); setState({ settingsOpen: true }); }}>
+          {autoHide ? (
+            <button
+              class={`rail-button rail-pin${pinned ? " active" : ""}`}
+              title={pinned ? "Unpin navigation (allow it to auto-hide)" : "Pin navigation (keep it visible)"}
+              aria-label={pinned ? "Unpin navigation" : "Pin navigation"}
+              aria-pressed={pinned}
+              onClick={() => void togglePin()}
+            >
+              <Icon name={pinned ? "pin" : "pin-off"} size={17} />
+              <span class="rail-label">{pinned ? "Pinned" : "Pin"}</span>
+            </button>
+          ) : null}
+          <button class={`rail-button rail-settings ${s.settingsOpen ? "active" : ""}`} title="Settings (application)" aria-label="Open Settings" aria-expanded={s.settingsOpen} onClick={() => { setPanel(null); setState({ settingsOpen: true }); }}>
             <Icon name="settings" size={19} />
             <span class="rail-label">Settings</span>
           </button>
@@ -309,7 +461,8 @@ export function Sidebar() {
           )}
         </div>
       ) : null}
-    </aside>
+      </aside>
+    </>
   );
 }
 

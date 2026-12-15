@@ -16,7 +16,7 @@ async function withDom(run) {
   const borrowed = [];
   for (const key of [
     "MutationObserver", "Range", "InputEvent", "Selection", "KeyboardEvent", "MouseEvent",
-    "CustomEvent", "Element", "Node", "HTMLElement", "CharacterData", "Text", "DOMParser",
+    "CustomEvent", "Element", "Node", "HTMLElement", "Window", "CharacterData", "Text", "DOMParser",
     "requestAnimationFrame", "cancelAnimationFrame", "getComputedStyle", "CSSStyleDeclaration",
   ]) {
     if (dom.window[key] !== undefined && globalThis[key] === undefined) {
@@ -54,6 +54,11 @@ test("editor host: creates one view, syncs externally without echo, destroys cle
     assert.equal(handle.languageId, "python");
     const content = host.querySelector(".cm-content");
     assert.equal(content.getAttribute("aria-label"), "Editing calculator.py");
+    assert.ok(host.querySelector(".cm-lineNumbers"), "line numbers are part of the editing surface");
+    assert.equal(handle.toggleWrap(), true, "word wrap can be enabled");
+    assert.equal(handle.toggleWrap(), false, "word wrap can be disabled");
+    await handle.openSearch();
+    assert.ok(host.querySelector(".cm-search"), "find opens the editor search panel");
 
     // External value sync never echoes back as a user edit.
     handle.setText("// reverted\n");
@@ -68,6 +73,38 @@ test("editor host: creates one view, syncs externally without echo, destroys cle
     handle.destroy();
     assert.equal(host.innerHTML, "");
     assert.equal(document.querySelectorAll(".cm-content").length, 0);
+  });
+});
+
+test("editor focus claim: a deliberate move made while the editor loads is not overridden", async () => {
+  await withDom(async (dom) => {
+    const { shouldClaimEditorFocus } = await import("../src/editorHost.ts");
+    const document = dom.window.document;
+    const pane = document.createElement("div");
+    pane.className = "fw-editor";
+    const host = document.createElement("div");
+    pane.appendChild(host);
+    const tabClose = document.createElement("button");
+    tabClose.className = "editor-tab-close";
+    const dialogButton = document.createElement("button");
+    document.body.append(pane, tabClose, dialogButton);
+
+    // Nothing focused at start, or focus stayed where it was: claim it.
+    assert.equal(shouldClaimEditorFocus(null, host), true, "empty focus is the editor's to take");
+    document.body.focus();
+    assert.equal(shouldClaimEditorFocus(document.body, host), true, "body is not a real target");
+    tabClose.focus();
+    assert.equal(shouldClaimEditorFocus(tabClose, host), true, "unchanged focus belongs to the opener");
+
+    // Focus already inside the editor pane: still the editor.
+    pane.tabIndex = 0;
+    pane.focus();
+    assert.equal(shouldClaimEditorFocus(null, host), true, "focus inside the editor pane stays there");
+
+    // Focus moved elsewhere while the view was loading: keep the user's move.
+    dialogButton.focus();
+    assert.equal(shouldClaimEditorFocus(null, host), false, "a dialog control keeps focus");
+    assert.equal(shouldClaimEditorFocus(document.body, host), false, "a changed target wins over the editor");
   });
 });
 

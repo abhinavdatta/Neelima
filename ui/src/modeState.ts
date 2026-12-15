@@ -7,12 +7,6 @@ export type CodingRoute = "chat" | "provider" | "automations" | "marketplace" | 
 export interface ModeSessionState {
   activeMode: AppMode | null;
   coding: { mounted: boolean; lastRoute: CodingRoute };
-  study: {
-    route: "overview";
-    subjectId: string | null;
-    documentId: string | null;
-    sessionId: string | null;
-  };
 }
 
 export function normalizeLastMode(value: unknown): AppMode | null {
@@ -23,7 +17,6 @@ export function createModeSession(): ModeSessionState {
   return {
     activeMode: null,
     coding: { mounted: false, lastRoute: "chat" },
-    study: { route: "overview", subjectId: null, documentId: null, sessionId: null },
   };
 }
 
