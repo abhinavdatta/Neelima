@@ -137,7 +137,9 @@ pub(crate) fn identity_from_canonical(path: &Path) -> String {
     if cfg!(windows) { value.to_lowercase() } else { value }
 }
 
-fn is_windows_device_name(name: &str) -> bool {
+/// Windows reserved device names. Shared with `webprov` so a provider profile
+/// identity cannot name a device either.
+pub(crate) fn is_windows_device_name(name: &str) -> bool {
     let upper = name.to_uppercase();
     let stem = upper.split('.').next().unwrap_or("");
     matches!(

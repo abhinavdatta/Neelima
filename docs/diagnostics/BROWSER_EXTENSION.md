@@ -36,7 +36,7 @@ web page (untrusted)
 - **Enablement.** No listener exists unless `browser_bridge_enabled` is on (Settings → Safety → Browser bridge, default off); the setting is read at launch, and the request handler re-reads it so disabling refuses traffic immediately.
 
 **Implemented:** backend router, in-app listener, single-flighted hub, stdio host binary and manifests, extension package, Windows host manifest with a pinned extension ID.
-**Not implemented:** an app-driven install/registration step, a cryptographic client proof, and any real Chrome/Edge interoperability test. `register.ps1` / `register.sh` perform registration manually, and the host must already exist at the path the manifest names.
+**Not implemented inside the app:** an install/registration step the desktop app performs by itself, a cryptographic client proof, and any real Chrome/Edge interoperability test. Registration is a manual step. Two manual paths exist: the turnkey `scripts/install-bridge.ps1` (`.sh` on Unix, `.bat` wrapper on Windows), which builds the host, copies it to `%LOCALAPPDATA%\Neelima`, writes the host manifest for the pinned extension ID, registers Chrome and Edge, and has `-Doctor` / `-Unregister` / `-AllUsers` modes; or the plain `register.ps1` / `register.sh` in the host bundle, which only register an already-built host. See `INSTALL.md` for both.
 
 ## Extension package and install
 

@@ -18,6 +18,19 @@ export type ThemeMode = "light" | "dark" | "pure_dark" | "system" | "custom";
 export type GlassMaterial = "standard" | "reduced" | "opaque";
 export type ColorPalette = "cosmic" | "refreshed";
 export type GlowIntensity = "off" | "subtle" | "enhanced";
+/** Aurora wave tempo. Each glow loop divides its base duration by the
+ *  speed, so "calm" is the slowest (divisor 1.8) and "lively" the fastest
+ *  (0.6); "normal" (1) is the shipped default. */
+export type AuroraSpeed = "calm" | "normal" | "lively";
+/** Aurora motion style. "waves" is the shipped drift; "bloom" centers each
+ *  light on its point and pulses it outward with a faint ring (the bloom
+ *  mockup). Both styles share the same hues, per-theme strengths, the copy
+ *  above fields, and the speed divisor. */
+export type AuroraStyle = "waves" | "bloom" | "flower";
+/** Aurora brightness. It scales the per-theme first-stop strength of every
+ *  glow (and the chrome tint) without changing the theme's own numbers:
+ *  dim 0.55, normal 1, bright 1.45 (capped). Normal is the shipped look. */
+export type AuroraBrightness = "dim" | "normal" | "bright";
 /** A user-built Refreshed Colors combination. Values are colour names from
  *  the fixed Refreshed Colors collection, never arbitrary CSS. */
 export interface CustomCombination {
@@ -35,6 +48,33 @@ export interface AppearanceSettings {
   glow: GlowIntensity;
   /** Seed sampled from a wallpaper image selected by the user. */
   wallpaper_color?: string | null;
+  /** Ambient aurora glow behind the main panel. Missing on older profiles
+   *  loads as on (it is the documented default); false turns it off. */
+  aurora_enabled?: boolean;
+  /** Aurora wave tempo. Missing on older profiles loads as "normal". */
+  aurora_speed?: AuroraSpeed;
+  /** Aurora motion style. Missing on older profiles loads as "waves" (the
+   *  shipped drift), so existing installs do not change look on upgrade. */
+  aurora_style?: AuroraStyle;
+  /** Aurora brightness scale. Missing on older profiles loads as "normal". */
+  aurora_brightness?: AuroraBrightness;
+}
+export type SoundEventId = "task_complete" | "task_failed" | "task_stopped" | "approval_required";
+/** Chat-event sounds. A choice is "off", "builtin:<tone>" or a plain file
+ *  name from the sound-effects folder in app data (never a path). */
+export interface SoundEffectsSettings {
+  enabled: boolean;
+  volume: number;
+  events: Record<string, string>;
+}
+/** Editor-scoped preferences (Editor Settings), separate from Application
+ *  Settings. Optional so older saved payloads and test fixtures still type-check;
+ *  Rust fills the documented defaults. */
+export interface EditorSettings {
+  font_size: number;
+  word_wrap: boolean;
+  line_numbers: boolean;
+  explorer_open: boolean;
 }
 export interface Settings {
   theme: ThemeMode;
@@ -45,6 +85,8 @@ export interface Settings {
   custom_theme: string;
   /** Optional for older settings files; the UI falls back to Cosmic Glass. */
   appearance?: AppearanceSettings;
+  /** Optional for older settings files; Rust fills the documented defaults. */
+  sound_effects?: SoundEffectsSettings;
   permission_mode: "ask_all" | "ask_writes" | "full_access";
   max_iterations: number;
   result_cap_bytes: number;
@@ -53,6 +95,13 @@ export interface Settings {
   hotkey: string;
   /** Phase 3Q-2b: remembered width of the Files explorer split (CSS px). */
   explorer_width?: number;
+  /** Editor-owned preferences. Missing on older profiles. */
+  editor?: EditorSettings;
+  /** Windows auto-hide navigation pin. Ignored on platforms without auto-hide. */
+  nav_pinned?: boolean;
+  /** Idle milliseconds before the Windows main rail hides; 0 means never.
+   *  Ignored on platforms without auto-hide. */
+  nav_autohide_delay_ms?: number;
   /** Terminal docking: remembered height of the bottom drawer (CSS px). */
   terminal_height?: number;
   workspaces: WorkspaceEntry[];

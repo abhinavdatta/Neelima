@@ -1,0 +1,46 @@
+<!doctype html>
+<html data-theme="dark">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="../src/verde.css">
+<link rel="stylesheet" href="../src/aurora.css">
+<style>
+  /* Minimal stand-in for fonts.css so the layout check focuses on color. */
+  :root { --v-ui: system-ui, sans-serif; }
+  html, body { margin: 0; height: 100%; }
+  #app { display: flex; height: 100vh; }
+  .window-shell { flex: 1; display: flex; flex-direction: column; min-width: 0; height: 100%; }
+  /* The real shell gives the panel its height through the workspace layout;
+     the mock pins it so the aurora area is visible. */
+  .main-panel.is-home { flex: 1; height: 100%; }
+  .main-panel.is-home .content { display: flex; flex-direction: column; flex: 1 1 auto; }
+  .welcome { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: center; overflow: visible; }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="rail-column"><nav class="rail-nav" aria-label="Main navigation"></nav></div>
+  </aside>
+  <div class="window-shell">
+    <div class="main-panel is-home">
+      <div class="aurora-waves" aria-hidden="true">
+        <div class="aurora-glow aurora-glow-1"></div>
+        <div class="aurora-glow aurora-glow-2"></div>
+        <div class="aurora-glow aurora-glow-3"></div>
+      </div>
+      <div class="content">
+        <section class="welcome">
+          <div class="welcome-hero">
+            <div>
+              <h1>How can I help you today?</h1>
+              <p>Start a task, explore your workspace, or ask Neelima anything. Working in workspace.</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

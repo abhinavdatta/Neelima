@@ -45,6 +45,7 @@ const TEXT_FILES = {
   Unlicense: "Unlicense.txt",
   "CC0-1.0": "CC0-1.0.txt",
   "CDLA-Permissive-2.0": "CDLA-Permissive-2.0.txt",
+  "PSF-2.0": "PSF-2.0.txt",
 };
 
 /** Titles used for the in-app licence filter and text headings. */
@@ -61,6 +62,7 @@ const TEXT_TITLES = {
   Unlicense: "The Unlicense",
   "CC0-1.0": "CC0 1.0 Universal",
   "CDLA-Permissive-2.0": "Community Data License Agreement — Permissive 2.0",
+  "PSF-2.0": "Python Software Foundation License 2.0",
 };
 
 // Preference order used when an expression offers a choice (OR). MIT first, so
@@ -79,6 +81,7 @@ const PREFERENCE = [
   "Unlicense",
   "CC0-1.0",
   "CDLA-Permissive-2.0",
+  "PSF-2.0",
 ];
 
 // Package metadata sometimes uses a non-SPDX shorthand. These aliases are only

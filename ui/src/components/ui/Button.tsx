@@ -14,6 +14,8 @@ export interface ButtonProps {
   title?: string;
   ariaLabel?: string;
   ariaPressed?: boolean;
+  /** Marks the preferred focus target inside a dialog. */
+  dataAutofocus?: boolean;
   class?: string;
   onClick?: (event: MouseEvent) => void;
   children: ComponentChildren;
@@ -28,6 +30,7 @@ export function Button(props: ButtonProps) {
       title={props.title}
       aria-label={props.ariaLabel}
       aria-pressed={props.ariaPressed}
+      data-autofocus={props.dataAutofocus ? "" : undefined}
       onClick={props.onClick}
     >
       {props.children}

@@ -184,9 +184,11 @@ test("the rail shows labels and marks the current view", async () => {
     mountShell(bundle);
     await sleep(30);
 
+    // Scoped to the primary navigation: the footer adds the platform-owned Pin
+    // control on Windows desktop, and the assertions below cover it separately.
     assert.deepEqual(
-      qa(".rail-label").map((el) => el.textContent),
-      ["Home", "Project", "Browser", "Search", "Tools", "Tasks", "Settings"],
+      qa(".rail-nav .rail-label").map((el) => el.textContent),
+      ["Home", "Project", "Browser", "Search", "Tools", "Tasks"],
     );
 
     const primaryNavigation = qa(".rail-nav")[0];
@@ -471,6 +473,10 @@ test("folder options behave as a keyboard menu with Escape and outside dismissal
 
     byLabel("Projects and recent tasks").click();
     await until("history panel opens", () => assert.ok(panel()));
+    // The panel moves focus into itself once it mounts. Waiting for that owner
+    // keeps this test about the folder menu instead of racing the panel.
+    await until("panel owns focus", () =>
+      assert.equal(globalThis.document.activeElement?.getAttribute("aria-label"), "Close panel"));
 
     const trigger = byLabel("Options for proj");
     assert.ok(trigger, "the folder options trigger is labelled");

@@ -35,6 +35,7 @@ pub mod session_mode;
 pub mod settings;
 pub mod skill_author;
 pub mod skills;
+pub mod sound;
 pub mod startup;
 pub mod terminal;
 // Tauri's `mobile` cfg is set only for Android/iOS app targets; keep desktop
@@ -147,6 +148,7 @@ pub fn run() {
             ui::ui_task_continue,
             ui::ui_approve,
             ui::ui_relay_reply,
+            ui::ui_study_ask,
             ui::ui_webview_mode,
             ui::ui_webview_rect,
             ui::ui_sync_viewport,
@@ -190,6 +192,9 @@ pub fn run() {
             ui::ui_skill_author_cancel,
             ui::ui_skill_author_reply,
             ui::ui_open_github,
+            ui::ui_sound_effects_list,
+            ui::ui_sound_effect_data,
+            ui::ui_sound_effects_open_folder,
             ui::ui_provider_diagnose,
             ui::ui_request_log,
             ui::ui_capture_reply,

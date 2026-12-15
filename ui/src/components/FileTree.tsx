@@ -51,13 +51,54 @@ import {
 } from "../fileTree";
 import { fileBadge, fileKind } from "../statusBar";
 import { workspaceName } from "../shell";
+import { ProjectSearch } from "./ProjectSearch";
+import { Checkpoints } from "./Checkpoints";
+import { EditorSettingsDialog } from "./EditorSettingsDialog";
+import { normalizeEditorSettings } from "../editorSettings";
 
 interface FilePreview extends PreviewData {}
+
+/** The independent sections of the Files activity bar. Collapsing the panel
+ *  never clears this: reopening restores the activity the user chose. */
+type ActivitySection = "explorer" | "search" | "scm";
+
+function RailActivity(props: {
+  id: string;
+  label: string;
+  icon: IconName;
+  active: boolean;
+  badge?: number;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      class={`fw-rail-btn${props.active ? " active" : ""}`}
+      title={props.label}
+      aria-label={props.label}
+      aria-pressed={props.active}
+      data-activity={props.id}
+      onClick={props.onSelect}
+    >
+      <Icon name={props.icon} size={17} />
+      {props.badge ? <span class="fw-rail-badge" aria-hidden="true">{props.badge > 9 ? "9+" : props.badge}</span> : null}
+    </button>
+  );
+}
 
 export function FileTree() {
   const s = useStore();
   const [roots, setRoots] = useState<TreeNode[]>([]);
-  const [show, setShow] = useState(true);
+  // Editor Settings owns the panel's default state; the narrow-window drawer
+  // still starts closed so the editor gets the full width on first paint.
+  const [show, setShow] = useState(() => {
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function"
+      && window.matchMedia("(max-width: 767px)").matches) return false;
+    return normalizeEditorSettings(getState().settings?.editor).explorer_open;
+  });
+  const [section, setSection] = useState<ActivitySection>("explorer");
+  const [editorSettingsOpen, setEditorSettingsOpen] = useState(false);
+  const editorPrefs = normalizeEditorSettings(s.settings?.editor);
   // Inline preview: the pane shows this file's on-disk content while every open
   // editor document stays mounted (hidden) with its draft, cursor and scroll.
   const [preview, setPreview] = useState<FilePreview | null>(null);
@@ -102,6 +143,16 @@ export function FileTree() {
   // disk search). The inspector is optional and collapsed by default.
   const [filter, setFilter] = useState("");
   const [inspectorOpen, setInspectorOpen] = useState(false);
+
+  // The explorer is a drawer on phone-width windows. Close it on the way into
+  // that layout so the editor gets the full width; desktop keeps its own state.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const media = window.matchMedia("(max-width: 767px)");
+    const onChange = (event: MediaQueryListEvent) => { if (event.matches) setShow(false); };
+    media.addEventListener?.("change", onChange);
+    return () => media.removeEventListener?.("change", onChange);
+  }, []);
 
   const docs: DocRec[] = s.editorDocs ?? [];
   const activeDoc = s.editorActivePath ? docs.find((d) => d.path === s.editorActivePath) ?? null : null;
@@ -769,10 +820,24 @@ export function FileTree() {
     ? focusPath
     : (rowsForFocus[0]?.node.path ?? "");
   const menuItems = fileMenuItems();
+  const actionPath = selectedPath || active;
   const previewShown = !!previewPath;
   const rootName = workspaceName(workspace) ?? "Workspace";
   const shownPath = previewShown ? previewPath : active || selectedPath;
   const breadcrumbs = [rootName, ...(shownPath ? shownPath.split(/[\\/]/).filter(Boolean) : [])];
+  // The explorer column already animates its width (styles.css, 140ms); the
+  // rail only needs to change visibility, never remount the editor.
+  const showExplorer = (visible: boolean) => setShow(visible);
+  // Switching activity only ever changes the section and, if the panel is
+  // closed, opens it. The collapse control above toggles `show` alone, so the
+  // two jobs cannot overlap.
+  const openSection = (next: ActivitySection) => {
+    setSection(next);
+    setShow(true);
+  };
+  // Real change signal for the Source Control badge: verified agent writes in
+  // this workspace, not a fabricated dirty marker.
+  const changeCount = Object.keys(agentChanged).length;
   const loadedFileCount = rowsForFocus.filter((row) => !row.node.dir).length;
   const activeIsDirty = !!activeDoc && docDirty(activeDoc);
 
@@ -790,33 +855,72 @@ export function FileTree() {
 
   return (
     <div class={`filetree file-workspace ${show ? "" : "collapsed"}`} ref={rootRef}>
-      <div class="fw-explorer" style={`width: ${show ? paneWidth : 44}px`}>
-        <div class="fw-explorer-head">
-          <div class="fw-explorer-title">
-            <strong>{show ? "Explorer" : "Files"}</strong>
-            {show ? <span title={workspace ?? undefined}>{rootName}</span> : null}
-          </div>
-          {show ? <div class="fw-explorer-actions ft-head-actions">
-            <button class="ghost icon-button" title={
-              selectedDoc
-                ? `Share ${selectedPath} with the agent (current editor draft)`
-                : selectedPath
-                  ? `Share ${selectedPath} with the agent (on-disk contents)`
-                  : "Share the active editor with the agent (selection, or whole file when nothing is selected)"
-            }
-              aria-label={selectedPath ? `Share ${selectedPath} with agent` : `Share ${active} with agent`}
-              disabled={!selectedPath && !activeDoc}
-              onClick={() => void shareSelection()}><Icon name="code" size={15} /></button>
-            <button class="ghost icon-button" title={treeStatus === "loading" ? "Refreshing…" : "Refresh (keeps expanded folders)"}
-              aria-label="Refresh file tree" aria-busy={treeStatus === "loading"}
-              disabled={treeStatus === "loading" || !workspace}
-              onClick={() => void refreshTree()}><Icon name="refresh" size={15} /></button>
-            <button class="ghost icon-button" title={show ? "Collapse explorer" : "Expand explorer"} aria-label={show ? "Collapse file tree" : "Expand file tree"} onClick={() => setShow(!show)}><Icon name={show ? "chevron-left" : "chevron-right"} size={15} /></button>
-          </div> : <button class="ghost icon-button" title="Expand explorer" aria-label="Expand file tree" onClick={() => setShow(true)}><Icon name="chevron-right" size={15} /></button>}
+      <div class={`fw-explorer${show ? "" : " is-collapsed"}`} style={`width: ${show ? paneWidth : 44}px`}>
+        {/* Activity bar. One control per job: the top control owns ONLY the
+            panel's visibility, the activities own ONLY which panel is showing,
+            the gear at the bottom opens Editor Settings. No two buttons share
+            an action, and the selected activity survives collapsing. */}
+        <div class="fw-rail" role="toolbar" aria-orientation="vertical" aria-label="Editor activity bar">
+          <button
+            type="button"
+            class="fw-rail-btn fw-rail-expand"
+            title={show ? "Hide explorer panel" : "Show explorer panel"}
+            aria-label={show ? "Hide explorer panel" : "Show explorer panel"}
+            aria-expanded={show}
+            aria-controls="fw-explorer-panel"
+            onClick={() => showExplorer(!show)}
+          ><Icon name={show ? "panel-left-close" : "panel-left-open"} size={16} /></button>
+          <span class="fw-rail-rule" aria-hidden="true" />
+          <RailActivity id="explorer" label={`Explorer — ${rootName}`} icon="files" active={section === "explorer"} onSelect={() => openSection("explorer")} />
+          <RailActivity id="search" label="Search project files" icon="search" active={section === "search"} onSelect={() => openSection("search")} />
+          <RailActivity id="scm" label="Source control — checkpoints and changed files" icon="git-branch" active={section === "scm"} badge={changeCount} onSelect={() => openSection("scm")} />
+          <RailActivity id="extensions" label="Extensions and skills (opens Tools)" icon="blocks" active={false} onSelect={() => setState({ view: "marketplace" })} />
+          <span class="fw-rail-spacer" aria-hidden="true" />
+          <button
+            type="button"
+            class="fw-rail-btn fw-rail-settings"
+            title="Editor settings"
+            aria-label="Open editor settings"
+            aria-haspopup="dialog"
+            onClick={() => setEditorSettingsOpen(true)}
+          ><Icon name="settings" size={17} /></button>
         </div>
         {show ? (
-          <>
-            <label class="fw-tree-filter">
+          <div class="fw-explorer-panel" id="fw-explorer-panel">
+            <div class="fw-explorer-head">
+              <div class="fw-explorer-title">
+                <strong>{section === "explorer" ? "Explorer" : section === "search" ? "Search" : "Source control"}</strong>
+                {section === "explorer" ? <span title={workspace ?? undefined}>{rootName}</span> : null}
+              </div>
+              {section === "explorer" ? <div class="fw-explorer-actions ft-head-actions">
+                <button class="ghost icon-button" title={
+                  selectedDoc
+                    ? `Share ${selectedPath} with the agent (current editor draft)`
+                    : selectedPath
+                      ? `Share ${selectedPath} with the agent (on-disk contents)`
+                      : "Share the active editor with the agent (selection, or whole file when nothing is selected)"
+                }
+                  aria-label={selectedPath ? `Share ${selectedPath} with agent` : `Share ${active} with agent`}
+                  disabled={!selectedPath && !activeDoc}
+                  onClick={() => void shareSelection()}><Icon name="code" size={15} /></button>
+                <button class="ghost icon-button" title={treeStatus === "loading" ? "Refreshing…" : "Refresh (keeps expanded folders)"}
+                  aria-label="Refresh file tree" aria-busy={treeStatus === "loading"}
+                  disabled={treeStatus === "loading" || !workspace}
+                  onClick={() => void refreshTree()}><Icon name="refresh" size={15} /></button>
+                <button class="ghost icon-button" title="File actions for the selected file" aria-label="File actions"
+                  disabled={!actionPath}
+                  onClick={(event: MouseEvent) => {
+                    if (!actionPath) return;
+                    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+                    openMenu(actionPath, Math.max(8, rect.right - 210), rect.bottom + 6);
+                  }}><Icon name="more" size={15} /></button>
+              </div> : null}
+            </div>
+            {section === "search" ? <ProjectSearch onOpen={(path) => void openInEditor(path)} /> : null}
+            {section === "scm" ? <div class="fw-scp"><p class="fw-scp-intro">Verified agent writes in this workspace, plus the git-backed checkpoints Neelima keeps for it.</p><Checkpoints defaultOpen /></div> : null}
+            {section === "explorer" ? (
+              <>
+                <label class="fw-tree-filter">
               <Icon name="search" size={13} />
               <input
                 type="search"
@@ -868,9 +972,12 @@ export function FileTree() {
               <span>{loadedFileCount} loaded {loadedFileCount === 1 ? "file" : "files"}</span>
               {docs.length ? <span>{docs.length} open</span> : null}
             </div>
-          </>
+              </>
+            ) : null}
+          </div>
         ) : null}
       </div>
+      {show ? <button type="button" class="fw-mobile-scrim" aria-label="Close file explorer" onClick={() => showExplorer(false)} /> : null}
       {show ? (
         <SplitPane width={paneWidth} bounds={bounds} label="Resize file explorer"
           defaultWidth={clampSplitWidth(SPLIT_DEFAULT_WIDTH, bounds)}
@@ -878,6 +985,9 @@ export function FileTree() {
       ) : null}
       <section class={`fw-editor ${previewShown ? "fw-previewing" : ""}`} aria-label="File workspace" tabIndex={-1}>
         <div class="fw-editor-bar">
+          <button type="button" class="ghost icon-button fw-mobile-files" aria-label="Show file explorer" title="Show file explorer" onClick={() => showExplorer(true)}>
+            <Icon name="folder" size={16} />
+          </button>
           <nav class="fw-breadcrumbs" aria-label="Current file path" title={shownPath || workspace || undefined}>
             {breadcrumbs.map((part, index) => (
               <span class="fw-crumb" key={`${part}-${index}`}>
@@ -889,17 +999,17 @@ export function FileTree() {
           <div class={`fw-editor-actions${previewShown ? " file-preview-actions" : ""}`}>
             {previewShown ? (
               <>
-                <button class="btn-yes" onClick={() => void openInEditor(previewPath)} disabled={previewLoading || !preview}>Open in editor</button>
-                <button class="btn-no" onClick={() => void shareFileFromDisk(previewPath)} disabled={!preview}>Share with chat</button>
-                <button class="ghost" onClick={() => setRenameTarget(previewPath)} disabled={previewLoading || !preview}>Rename</button>
-                <button class="ghost" onClick={() => void copyPath(previewPath, true)}>Copy path</button>
+                <button class="btn-yes" onClick={() => void openInEditor(previewPath)} disabled={previewLoading || !preview}><Icon name="edit" size={14} /> Open in editor</button>
+                <button class="btn-no" onClick={() => void shareFileFromDisk(previewPath)} disabled={!preview}><Icon name="send" size={14} /> Share with chat</button>
+                <button class="ghost" onClick={() => setRenameTarget(previewPath)} disabled={previewLoading || !preview}><Icon name="edit" size={14} /> Rename</button>
+                <button class="ghost" onClick={() => void copyPath(previewPath, true)}><Icon name="copy" size={14} /> Copy path</button>
                 <button class="ghost icon-button" aria-label="Close preview" title="Close preview" onClick={clearPreview}><Icon name="close" size={15} /></button>
               </>
             ) : editorOpen && activeDoc ? (
               <>
-                <button class="ghost" onClick={() => void shareEditorWithAgent()}>Share with chat</button>
-                <button class="ghost" onClick={() => setRenameTarget(activeDoc.path)}>Rename</button>
-                <button class="btn-yes" onClick={() => saveDoc(activeDoc)} disabled={!docDirty(activeDoc)}>Review &amp; save</button>
+                <button class="ghost" onClick={() => void shareEditorWithAgent()}><Icon name="send" size={14} /> Share</button>
+                <button class="ghost" onClick={() => setRenameTarget(activeDoc.path)}><Icon name="edit" size={14} /> Rename</button>
+                <button class="btn-yes" onClick={() => saveDoc(activeDoc)} disabled={!docDirty(activeDoc)}><Icon name="save" size={14} /> Review &amp; save</button>
                 <button class="btn-no" aria-label="Close all open documents"
                   title={`Close all ${docs.length} document${docs.length > 1 ? "s" : ""}${docs.some(docDirty) ? " — unsaved changes will be confirmed" : ""}`}
                   onClick={() => {
@@ -908,7 +1018,7 @@ export function FileTree() {
                     // Clean close-all: unmounting disposes every view.
                     setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null, editorCursor: null });
                     clearPreview();
-                  }}>Close all</button>
+                  }}><Icon name="close" size={14} /> Close all</button>
               </>
             ) : null}
             <button
@@ -944,8 +1054,9 @@ export function FileTree() {
           onClose={requestCloseDocument} /></div> : null}
         {pane}
         {editorOpen ? (
-          <div class="doc-editors" style={previewShown ? "display:none" : undefined}>
-            {docs.map((d) => <DocEditor key={d.path} doc={d} visible={!previewShown && d.path === active} />)}
+          <div class="doc-editors" style={`${previewShown ? "display:none;" : ""}--editor-font-size:${editorPrefs.font_size}px`}>
+            {docs.map((d) => <DocEditor key={d.path} doc={d} visible={!previewShown && d.path === active} onSave={saveDoc}
+              wordWrap={editorPrefs.word_wrap} lineNumbers={editorPrefs.line_numbers} />)}
           </div>
         ) : null}
         {!editorOpen && !previewShown ? (
@@ -1018,6 +1129,7 @@ export function FileTree() {
       {renameTarget ? <RenameDialog path={renameTarget} busy={renameBusy}
         onCancel={() => { if (!renameBusy) setRenameTarget(null); }}
         onRename={(name) => void renameFile(renameTarget, name)} /> : null}
+      <EditorSettingsDialog open={editorSettingsOpen} onClose={() => setEditorSettingsOpen(false)} />
       {confirmClose ? <CloseConfirm
         docs={docs} path={confirmClose}
         onCancel={() => {
@@ -1179,10 +1291,14 @@ function RenameDialog(props: { path: string; busy: boolean; onCancel: () => void
  * orphans); switching tabs just toggles visibility, preserving the view's
  * own cursor/selection/scroll. A preview does NOT unmount these: it hides the
  * container, so every draft and every view state survives while browsing. */
-function DocEditor(props: { doc: DocRec; visible: boolean }) {
+function DocEditor(props: { doc: DocRec; visible: boolean; wordWrap?: boolean; lineNumbers?: boolean; onSave: (doc: DocRec) => void }) {
   return (
     <div class="doc-editor" data-doc-path={props.doc.path} style={props.visible ? "display:flex" : "display:none"} aria-hidden={props.visible ? undefined : "true"}>
       <EditorSlot path={props.doc.path} value={props.doc.draft} visible={props.visible}
+        dirty={docDirty(props.doc)}
+        wordWrap={props.wordWrap}
+        lineNumbers={props.lineNumbers}
+        onSave={() => props.onSave(props.doc)}
         onInput={(text: string) => {
           setState((st) => ({ editorDocs: (st.editorDocs ?? []).map((d) => (d.path === props.doc.path ? { ...d, draft: text } : d)) }));
         }}
@@ -1281,6 +1397,10 @@ function EditorSlot(props: {
   path: string;
   value: string;
   visible: boolean;
+  dirty?: boolean;
+  wordWrap?: boolean;
+  lineNumbers?: boolean;
+  onSave?: () => void;
   onInput: (text: string) => void;
   onCursor?: (position: { line: number; column: number }) => void;
 }) {
@@ -1295,7 +1415,9 @@ function EditorSlot(props: {
     });
     return () => { alive = false; };
   }, []);
-  if (EditorComponent) return <EditorComponent path={props.path} value={props.value} visible={props.visible} onInput={props.onInput} onCursor={props.onCursor} />;
+  if (EditorComponent) return <EditorComponent path={props.path} value={props.value} visible={props.visible} dirty={props.dirty}
+    wordWrap={props.wordWrap} lineNumbers={props.lineNumbers}
+    onSave={props.onSave} onInput={props.onInput} onCursor={props.onCursor} />;
   if (failed) return (
     <textarea class="file-editor" aria-label={`Editing ${props.path}`} spellcheck={false} value={props.value}
       onInput={(event) => props.onInput((event.currentTarget as HTMLTextAreaElement).value)} />

@@ -2,6 +2,7 @@
 // channel. Every command here is label-checked on the Rust side.
 import { invoke } from "@tauri-apps/api/core";
 import type { Adapter, Settings, TaskMeta, TranscriptEntry, WorkspaceEntry } from "./types";
+import { recordIpcFailure, recordIpcInvocation } from "./developer/diagnostics/core";
 
 /** 3R-2: one startup read. `active` is the workspace actually opened, so a
  *  saved folder that no longer exists arrives as null plus a `warnings` entry
@@ -80,6 +81,22 @@ export const cmd = {
   settingsSet: (s: Settings) => invoke<Settings>("ui_settings_set", { next: s }),
   modeSetLast: (mode: "coding" | "study") => invoke<"coding" | "study">("ui_mode_set_last", { mode }),
   modeSessionSet: (mode: "none" | "coding" | "study") => invoke<"none" | "coding" | "study">("ui_mode_session_set", { mode }),
+  /** Study Mode answer: Rust builds the prompt from Study-only inputs (question,
+   *  earlier turns, one study document) and returns the full reply. It works
+   *  only while the runtime mode is Study and rejects web/manual providers. */
+  studyAsk: (args: {
+    providerId: string;
+    conversationId: string;
+    question: string;
+    document: { title: string; text: string } | null;
+    history: { role: "user" | "assistant"; content: string }[];
+  }) => invoke<string>("ui_study_ask", {
+    providerId: args.providerId,
+    conversationId: args.conversationId,
+    question: args.question,
+    document: args.document,
+    history: args.history,
+  }),
   adaptersList: () => invoke<Adapter[]>("ui_adapters_list"),
   adaptersOpenFolder: () => invoke<void>("ui_adapters_open_folder"),
   inspectorStart: (name: string, url: string) => invoke<void>("ui_adapter_start_inspector", { name, url }),
@@ -198,6 +215,25 @@ export const cmd = {
   skillAuthorCancel: (requestId: string) => invoke<void>("ui_skill_author_cancel", { requestId }),
   skillAuthorReply: (requestId: string, text: string) => invoke<void>("ui_skill_author_reply", { requestId, text }),
   openGitHub: (url: string) => invoke<void>("ui_open_github", { url }),
+  // Sound effects: list the app-data folder, read one file as base64 (decoded
+  // locally with the Web Audio API), or reveal the folder.
+  soundEffectsList: () => invoke<{ dir: string; files: { file: string; name: string; bytes: number }[] }>("ui_sound_effects_list"),
+  soundEffectData: (file: string) => invoke<string>("ui_sound_effect_data", { file }),
+  soundEffectsOpenFolder: () => invoke<void>("ui_sound_effects_open_folder"),
 };
+
+// Developer diagnostics: count every command and record rejections with the
+// command label. Wrapping the exported object is enough because every call site
+// goes through `cmd`; Tauri's own internals object is read-only.
+for (const [name, fn] of Object.entries(cmd)) {
+  if (typeof fn !== "function") continue;
+  (cmd as unknown as Record<string, (...args: any[]) => Promise<unknown>>)[name] = (...args: any[]) => {
+    recordIpcInvocation();
+    return (fn as (...a: any[]) => Promise<unknown>)(...args).catch((error) => {
+      recordIpcFailure(name, error);
+      throw error;
+    });
+  };
+}
 
 export { listen } from "@tauri-apps/api/event";

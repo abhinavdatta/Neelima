@@ -96,13 +96,23 @@ struct HostError {
     message: String,
 }
 
-/// Get the pipe/socket path for the current platform (Unix only).
+/// Get the pipe/socket path candidates for the current platform (Unix only).
+///
+/// MUST match the desktop app's `native_host::pipe_path`, which binds
+/// `app_data_dir()/neelima-native-host`. In Tauri v2 `app_data_dir()` resolves
+/// to `{data_dir}/{bundle_identifier}`, and the app identifier is
+/// `com.neelima.app` (src-tauri/tauri.conf.json). Older builds bound the
+/// legacy `{data_dir}/neelima/` path, so we fall back to it when the primary
+/// socket is absent.
 #[cfg(not(windows))]
-fn pipe_path() -> PathBuf {
+fn pipe_paths() -> Vec<PathBuf> {
     let data_dir = dirs::data_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
         .expect("Could not determine data directory");
-    data_dir.join("neelima").join(PIPE_NAME)
+    vec![
+        data_dir.join("com.neelima.app").join(PIPE_NAME),
+        data_dir.join("neelima").join(PIPE_NAME),
+    ]
 }
 
 /// Send request to the Neelima app and get response.
@@ -164,13 +174,22 @@ async fn forward_request(request_bytes: &[u8]) -> Result<Vec<u8>, String> {
         use tokio::net::UnixStream;
         use tokio::time::timeout;
 
-        let path = pipe_path();
+        let candidates = pipe_paths();
+        // Prefer the first candidate whose socket file actually exists so a
+        // stale legacy socket never shadows the current app. If none exist
+        // (app not running), fall through to the primary path for its error.
+        let path = candidates
+            .iter()
+            .find(|p| p.exists())
+            .unwrap_or(&candidates[0])
+            .clone();
         let mut stream = timeout(CONNECT_TIMEOUT, UnixStream::connect(&path))
             .await
             .map_err(|_| "Connection timeout".to_string())?
             .map_err(|e| {
                 format!(
-                    "Failed to connect to Unix socket at {}: {}",
+                    "Failed to connect to Unix socket at {}: {} \
+                     (is the Neelima app running with Browser Bridge enabled?)",
                     path.display(),
                     e
                 )

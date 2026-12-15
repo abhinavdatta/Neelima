@@ -4,7 +4,7 @@ Neelima is a local-first desktop workspace for building software with AI. It bri
 
 You choose the model or provider, the project folder and the context shared with each request. Neelima supplies the workspace and tools; hosted providers process requests according to their own terms and privacy policies.
 
-**Current release:** v0.6.19 — Theme & Wallpaper Fixes · updated 2026-12-02 18:50:00 IST.
+**Current release:** v0.6.21 — Developer Mode, Activity Bar & OS-Aware Navigation · updated 2026-12-13.
 
 ## How Neelima works
 
@@ -90,7 +90,7 @@ npm exec --prefix ui tauri build
 
 - [Documentation index](docs/diagnostics/README.md)
 - [Changelog](CHANGELOG.md)
-- [Installation guide](INSTALL.md)
+- [Installation guide](INSTALL.md), including the one-command `scripts/install-bridge.ps1` installer for the browser bridge
 - [Phase reports](docs/phases/README.md)
 - [Threat model](docs/diagnostics/THREAT-MODEL.md)
 - [Browser extension guide](docs/diagnostics/BROWSER_EXTENSION.md)
