@@ -3038,18 +3038,55 @@ fn study_clamp(text: &str, max: usize) -> String {
     }
 }
 
+/// Study's claim on the shared provider window while one browser answer runs.
+/// `task_active` stops a profile switch, Close and the hidden idle sweep for
+/// the duration of the question. Dropping the guard restores the flag and the
+/// idle sweep for the exact provider session this question used. A newer
+/// owner's `active_task` value is left alone.
+struct StudyWebClaim<'a> {
+    app: &'a tauri::AppHandle,
+    state: &'a crate::webprov::WebviewState,
+    task_id: String,
+    session: Option<u64>,
+}
+
+impl Drop for StudyWebClaim<'_> {
+    fn drop(&mut self) {
+        let still_ours = self
+            .state
+            .active_task
+            .lock()
+            .map(|active| active.as_deref() == Some(self.task_id.as_str()))
+            .unwrap_or(true);
+        if !still_ours {
+            return;
+        }
+        *self.state.task_active.lock().unwrap() = false;
+        if let Some(session) = crate::webprov::probe_cleanup_session(
+            self.session,
+            crate::webprov::current_session_generation(self.state),
+        ) {
+            crate::webprov::destroy_if_idle_for_session(self.app, self.state, session, false);
+            crate::webprov::schedule_hidden_idle_cleanup(self.app, self.state, session);
+        }
+    }
+}
+
 /// One Study Mode question. Rust builds the prompt from Study-only inputs —
 /// the question, the student's earlier turns and at most one study document —
 /// and sends it through the shared provider runtime. There is no workspace,
 /// task, tool, skill, approval or checkpoint in this path, and the runtime
-/// mode must be Study. Web provider sessions and the manual relay are refused
-/// until a Study-specific web path is designed.
+/// mode must be Study. A configured browser chat (ChatGPT, Claude, Gemini…)
+/// answers through the same adapter runtime Coding uses, with its pane kept
+/// hidden while the question runs. The manual relay is still refused: it has
+/// no Study surface to paste a reply into.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn ui_study_ask(
     webview: Webview,
     app: AppHandle,
     session: State<'_, crate::session_mode::SessionModeState>,
+    active: State<'_, ActiveAgent>,
     settings: State<'_, SettingsStore>,
     adapters: State<'_, AdaptersState>,
     webview_state: State<'_, Arc<WebviewState>>,
@@ -3066,9 +3103,12 @@ pub async fn ui_study_ask(
     if session.get() != crate::session_mode::SessionMode::Study {
         return Err("Study answers are only available in Study Mode.".into());
     }
-    if provider_id.is_empty() || provider_id.starts_with("web:") || provider_id == "manual" {
+    if provider_id.is_empty() {
+        return Err("Choose a provider first.".into());
+    }
+    if provider_id == "manual" {
         return Err(
-            "Study Mode uses an API provider or a local model. Choose one in Settings → Providers."
+            "The manual relay is not available in Study Mode. Choose a browser chat, an API provider or a local model."
                 .into(),
         );
     }
@@ -3131,21 +3171,76 @@ pub async fn ui_study_ask(
     } else {
         format!("study-{safe_conversation}")
     };
-    let (request_id, cancel) = study_request.begin();
-    let result = async {
-        provider
-            .send(
-                &task_id,
-                &conversation,
-                &prompt,
-                true,
-                crate::outbound::SendKind::UserFollowUp,
-            )
-            .await
-            .map_err(|error| format!("{provider_id} request failed: {error}"))?;
-        provider.wait_reply(cancel).await
+    let provider_label = match provider_id.strip_prefix("web:") {
+        Some(profile_id) => settings_snapshot
+            .providers
+            .web
+            .iter()
+            .find(|profile| profile.id == profile_id)
+            .map(|profile| profile.name.clone())
+            .unwrap_or_else(|| "browser chat".to_string()),
+        None => provider_id.clone(),
+    };
+    // A browser answer drives the shared provider window, so Study claims it
+    // for the length of this question. A running Coding task keeps priority:
+    // two prompts are never interleaved in the same provider page.
+    let mut web_claim: Option<StudyWebClaim> = None;
+    if provider_id.starts_with("web:") {
+        {
+            let active_guard = active.0.lock().unwrap();
+            if active_guard.is_some() {
+                return Err(
+                    "A Coding task is using the browser provider window. Stop it or wait for it to end, then try again."
+                        .into(),
+                );
+            }
+        }
+        if webview_state.probe_active.load(Ordering::Acquire) {
+            return Err(
+                "A provider READY check is running. Try the Study question again in a moment."
+                    .into(),
+            );
+        }
+        {
+            let mut busy = webview_state.task_active.lock().unwrap();
+            if *busy {
+                return Err(
+                    "The browser provider window is busy with another request. Try the Study question again in a moment."
+                        .into(),
+                );
+            }
+            *busy = true;
+        }
+        // The page keeps working while hidden; the question must never leave
+        // the provider window covering the Study screen.
+        crate::webprov::hide_if_any(&app, webview_state.inner().as_ref());
+        web_claim = Some(StudyWebClaim {
+            app: &app,
+            state: webview_state.inner().as_ref(),
+            task_id: task_id.clone(),
+            session: None,
+        });
     }
-    .await;
+    let (request_id, cancel) = study_request.begin();
+    let sent = provider
+        .send(
+            &task_id,
+            &conversation,
+            &prompt,
+            true,
+            crate::outbound::SendKind::UserFollowUp,
+        )
+        .await;
+    // Capture the provider session this send used, so cleanup targets it and
+    // not a later replacement.
+    if let (Some(claim), Provider::Web(w)) = (web_claim.as_mut(), &provider) {
+        claim.session = w.session;
+    }
+    let result = match sent {
+        Ok(()) => provider.wait_reply(cancel).await,
+        Err(error) => Err(format!("{provider_label} request failed: {error}")),
+    };
+    drop(web_claim);
     study_request.finish(request_id);
     result
 }

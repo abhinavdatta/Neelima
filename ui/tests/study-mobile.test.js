@@ -528,6 +528,41 @@ test("Study Settings uses the shared dialog and hides Coding-only categories", a
   assert.equal(has("Developer"), false, "developer diagnostics are hidden in Study");
 });
 
+test("A browser chat is offered in Study, opens its window and answers through the web provider", async (t) => {
+  t.after(cleanup);
+  const providers = {
+    api: [],
+    web: [{ id: "web-1", adapter_id: "chatgpt", name: "ChatGPT", url: "https://chatgpt.com/" }],
+    adapters: [{ id: "chatgpt", name: "ChatGPT" }],
+    ollama: { url: "http://localhost:11434", model: "llama3", num_ctx: 8192, temperature: 0.7, timeout_secs: 600 },
+    lmstudio: { url: "http://localhost:1234", model: null, timeout_secs: 600 },
+  };
+  const root = await mount(seedData(), { providers });
+  click(byText(q(".study-m-nav", root), "Chats"));
+  await until("history", () => assert.ok(q(".study-m-chats", root)));
+  click(q(".study-m-chat-card-open", root));
+  await until("conversation", () => assert.ok(q(".study-m-chat", root)));
+  await until("browser provider selected", () => assert.equal(q(".study-m-model select", root).value, "web:web-1"));
+  const option = qa(".study-m-model select option", root).find((el) => el.value === "web:web-1");
+  assert.equal(option.textContent.trim(), "ChatGPT · Browser chat");
+
+  // The window button opens the Study browser window and asks Rust to show it.
+  click(byAria(root, "Open the ChatGPT window"));
+  await until("browser window overlay", () => assert.ok(q(".study-web-window", root)));
+  await until("provider login requested", () =>
+    assert.ok(globalThis.__studyStub.calls.some((call) => call.name === "providersLogin" && call.args[0] === "web-1")));
+  click(byText(root, "Back to Study"));
+  await until("window closed", () => assert.equal(q(".study-web-window", root), null));
+  await sleep(10);
+  assert.equal(globalThis.__studyStub.calls.some((call) => call.name === "webviewMode" && call.args[0] === "chat"), true, "closing hides the page");
+
+  // A question goes to the web provider.
+  await typeInto(q(".study-m-composer textarea", root), "Explain the heart");
+  submit(q(".study-m-composer", root));
+  await until("answer saved", () => assert.ok(q(".study-m-chat-log", root).textContent.includes("Mock answer")));
+  assert.equal(globalThis.__studyStub.askCalls[0].providerId, "web:web-1");
+});
+
 test("mobile source contract: safe areas, touch targets, single store, explicit document send and mobile Study-only mode", () => {
   const read = (...parts) => readFileSync(join(uiDir, ...parts), "utf8");
   const css = read("src", "study", "mobile", "study-mobile.css");
@@ -569,4 +604,22 @@ test("mobile source contract: safe areas, touch targets, single store, explicit 
   assert.match(permissions, /"ui_study_stop",/);
   assert.match(ui, /pub fn ui_study_stop\(/);
   assert.match(ui, /session\.get\(\) != crate::session_mode::SessionMode::Study/);
+
+  // Browser chats (ChatGPT, Claude…) answer Study questions through the shared
+  // web provider path; the manual relay is still refused.
+  const studyChatSrc = read("src", "study", "studyChat.ts");
+  assert.match(studyChatSrc, /Browser chat/);
+  assert.match(studyChatSrc, /id: `web:\$\{web\.id\}`/);
+  assert.match(study, /StudyWebWindow/);
+  assert.match(study, /cmd\.webviewMode\("chat"\)|onOpenWebWindow/);
+  const aside = read("src", "study", "StudyAside.tsx");
+  assert.match(aside, /Stop generating/, "desktop Ask panel has a Stop action while an answer runs");
+  assert.match(study, /<StudyAside[\s\S]*?onStop=\{stopAnswer\}/, "StudyMode wires the desktop Stop to studyStop");
+  const webWindow = read("src", "study", "StudyWebWindow.tsx");
+  assert.match(webWindow, /cmd\.providersLogin\(profileId\)/);
+  assert.match(webWindow, /cmd\.webviewRect\(/);
+  assert.match(webWindow, /cmd\.webviewMode\("chat"\)/);
+  assert.match(ui, /struct StudyWebClaim/);
+  assert.match(ui, /if provider_id == "manual"/);
+  assert.doesNotMatch(ui, /provider_id\.starts_with\("web:"\) \|\| provider_id == "manual"/);
 });

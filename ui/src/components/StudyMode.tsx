@@ -4,7 +4,7 @@ import ModeWindowControls from "./ModeWindowControls";
 import { AuroraFlower } from "./AuroraFlower";
 import { Icon } from "./Icon";
 import { setState, useStore } from "../store";
-import { cmd } from "../tauri";
+import { cmd, listen } from "../tauri";
 import { readStudyData, writeStudyData } from "../study/studyStore";
 import { PracticeLoop } from "../study/PracticeLoop";
 import { PdfReader } from "../study/PdfReader";
@@ -24,8 +24,9 @@ import { StudyMobilePractice } from "../study/mobile/StudyMobilePractice";
 import { StudyMobileReader } from "../study/mobile/StudyMobileReader";
 import { StudyMobileChat } from "../study/mobile/StudyMobileChat";
 import { StudyMobileFocus } from "../study/mobile/StudyMobileFocus";
-import { defaultStudyProvider, studyProviderOptions, studyTurns } from "../study/studyChat";
+import { defaultStudyProvider, isWebProvider, studyProviderOptions, studyTurns, webProfileIdOf } from "../study/studyChat";
 import type { StudyProviderOption } from "../study/studyChat";
+import { StudyWebWindow } from "../study/StudyWebWindow";
 import {
   appendConversationMessage,
   cardStats,
@@ -193,6 +194,7 @@ export function StudyMode({
   const [providers, setProviders] = useState<StudyProviderOption[]>([]);
   const [providerId, setProviderId] = useState("");
   const [sending, setSending] = useState(false);
+  const [webWindowOpen, setWebWindowOpen] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const store = useStore();
   const mobile = mobileOverride ?? isMobilePlatform();
@@ -203,6 +205,14 @@ export function StudyMode({
   const mobileChatMemory = useRef<{ drafts: Record<string, string>; scroll: Record<string, number> }>({ drafts: {}, scroll: {} });
   const stopRequestedRef = useRef(false);
   useMobileVisualViewport(mobileRootRef);
+
+  // The browser profile behind the current picker choice, when it is one.
+  const webProfileId = webProfileIdOf(providerId);
+  const webProviderName = providers.find((option) => option.id === providerId)?.label ?? "Browser chat";
+  const providerIdRef = useRef(providerId);
+  providerIdRef.current = providerId;
+  const webProviderNameRef = useRef(webProviderName);
+  webProviderNameRef.current = webProviderName;
 
   const activeDocument = data.documents.find((document) => document.id === activeDocumentId) ?? null;
   const mobileDocument = mobileDocumentId
@@ -218,9 +228,9 @@ export function StudyMode({
 
   const say = (text: string, tone: "ok" | "warn" = "ok") => setNotice({ tone, text });
 
-  // Study answers use the configured API providers and local models only. The
-  // list is re-read when Settings closes, so a newly added provider appears
-  // without a restart.
+  // Study answers use the configured API providers, browser chats and local
+  // models. The list is re-read when Settings closes, so a newly added
+  // provider appears without a restart.
   const refreshProviders = async () => {
     try {
       const list: any = await cmd.providersList();
@@ -235,6 +245,37 @@ export function StudyMode({
   useEffect(() => {
     void refreshProviders();
   }, [store.settingsOpen]);
+
+  // A browser chat that needs sign-in opens its window inside Study instead of
+  // waiting unseen, so the person can finish sign-in and let the answer run.
+  useEffect(() => {
+    let disposed = false;
+    let off: (() => void) | null = null;
+    void listen("evt", (event: any) => {
+      const payload = event?.payload;
+      if (!payload || payload.kind !== "provider-login-required" || payload.silent) return;
+      if (!isWebProvider(providerIdRef.current)) return;
+      setWebWindowOpen(true);
+      say(
+        `Sign in to ${webProviderNameRef.current} in the window that opened. Neelima will continue the question when you are signed in.`,
+        "warn",
+      );
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten?.();
+        else off = unlisten;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      off?.();
+    };
+  }, []);
+
+  // A non-browser provider has no provider window to show.
+  useEffect(() => {
+    if (!webProfileId) setWebWindowOpen(false);
+  }, [webProfileId]);
 
   // Header tabs scroll sideways when the window is narrow. The fade classes
   // show which side still has tabs.
@@ -430,9 +471,12 @@ export function StudyMode({
   const ask = async (question: string) => {
     if (sending) return;
     if (!providerId) {
-      say("Set up an API provider or a local model in Settings first.", "warn");
+      say("Set up a browser chat, an API provider or a local model in Settings first.", "warn");
       return;
     }
+    // A browser answer runs with the provider page hidden. Close the Study
+    // window first; closing hides the page without reloading it.
+    if (isWebProvider(providerId)) setWebWindowOpen(false);
     let conversation = activeConversation;
     if (!conversation) {
       const seedDocument = mobile ? mobileDocument : activeDocument;
@@ -484,6 +528,12 @@ export function StudyMode({
       setSending(false);
     }
   };
+
+  const openWebWindow = () => {
+    if (!webProfileId) return;
+    setWebWindowOpen(true);
+  };
+  const closeWebWindow = () => setWebWindowOpen(false);
 
   // One entry point for both practice buttons. A subject with nothing due
   // still starts a full round; a subject with no cards is told to add one.
@@ -658,6 +708,8 @@ export function StudyMode({
             onPickDocument={setMobileDocumentId}
             onOpenSettings={() => setState({ settingsOpen: true })}
             onRefreshProviders={() => void refreshProviders()}
+            webProviderName={webProfileId ? webProviderName : ""}
+            onOpenWebWindow={webProfileId ? openWebWindow : undefined}
           />
         ) : mobileSub === "reader" ? (
           <StudyMobileReader
@@ -750,6 +802,10 @@ export function StudyMode({
               />
             </div>
           </div>
+        ) : null}
+
+        {webWindowOpen && webProfileId ? (
+          <StudyWebWindow profileId={webProfileId} name={webProviderName} onClose={closeWebWindow} />
         ) : null}
       </main>
     );
@@ -967,6 +1023,7 @@ export function StudyMode({
             includeDocument={includeDocument}
             onIncludeDocument={setIncludeDocument}
             onAsk={(question) => void ask(question)}
+            onStop={stopAnswer}
             onNotes={(notes) => {
               if (activeDocument) update((latest) => setDocumentNotes(latest, activeDocument.id, notes));
             }}
@@ -977,6 +1034,8 @@ export function StudyMode({
             onPractice={openPractice}
             onOpenSettings={() => setState({ settingsOpen: true })}
             onRefreshProviders={() => void refreshProviders()}
+            webProviderName={webProfileId ? webProviderName : ""}
+            onOpenWebWindow={webProfileId ? openWebWindow : undefined}
           />
         ) : null}
       </div>
@@ -998,6 +1057,10 @@ export function StudyMode({
       ) : null}
 
       {codingActivity ? <BackgroundCodingNotice activity={codingActivity} onReturn={onReturnToCoding} /> : null}
+
+      {webWindowOpen && webProfileId ? (
+        <StudyWebWindow profileId={webProfileId} name={webProviderName} onClose={closeWebWindow} />
+      ) : null}
     </main>
   );
 }
