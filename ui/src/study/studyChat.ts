@@ -3,11 +3,12 @@
  *  are testable without a window. */
 
 export interface StudyProviderOption {
-  /** "api:<id>" for a hosted API provider, "ollama" or "lmstudio" for a local model. */
+  /** "web:<id>" for a browser chat (ChatGPT, Claude, Gemini…), "api:<id>" for
+   *  a hosted API provider, "ollama" or "lmstudio" for a local model. */
   id: string;
   /** Provider name shown in the picker. */
   label: string;
-  /** Model the provider is configured with. */
+  /** Model the provider is configured with, or "Browser chat". */
   model: string;
 }
 
@@ -16,10 +17,20 @@ export interface StudyTurn {
   content: string;
 }
 
-/** Web provider sessions and the manual relay are not offered in Study Mode:
- *  the Rust path refuses them until a Study web flow is designed. Only API
- *  providers with a saved key and a chosen model, and configured local models,
- *  can answer. */
+/** True when a Study provider is a configured browser chat. */
+export function isWebProvider(providerId: string): boolean {
+  return providerId.startsWith("web:");
+}
+
+/** The browser profile id behind a "web:<id>" provider, or "" otherwise. */
+export function webProfileIdOf(providerId: string): string {
+  return isWebProvider(providerId) ? providerId.slice(4) : "";
+}
+
+/** Study answers can use hosted API providers, configured browser chats
+ *  (ChatGPT, Claude, Gemini…) and local models. Browser chats are listed after
+ *  API providers so an existing API choice stays the default. The manual
+ *  relay is still not offered: Study has no surface to paste a reply into. */
 export function studyProviderOptions(list: any): StudyProviderOption[] {
   const options: StudyProviderOption[] = [];
   for (const api of Array.isArray(list?.api) ? list.api : []) {
@@ -28,6 +39,17 @@ export function studyProviderOptions(list: any): StudyProviderOption[] {
     if (!model) continue;
     const name = typeof api.name === "string" && api.name.trim() ? api.name.trim() : "API provider";
     options.push({ id: `api:${api.id}`, label: name, model });
+  }
+  const adapters = Array.isArray(list?.adapters) ? list.adapters : [];
+  for (const web of Array.isArray(list?.web) ? list.web : []) {
+    if (!web || typeof web.id !== "string" || !web.id) continue;
+    const adapter = adapters.find((item: any) => item && item.id === web.adapter_id);
+    const raw = typeof web.name === "string" && web.name.trim()
+      ? web.name.trim()
+      : typeof adapter?.name === "string" && adapter.name.trim()
+        ? adapter.name.trim()
+        : "Browser chat";
+    options.push({ id: `web:${web.id}`, label: raw, model: "Browser chat" });
   }
   for (const kind of ["ollama", "lmstudio"] as const) {
     const cfg = list?.[kind];

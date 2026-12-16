@@ -39,11 +39,14 @@ export function StudyAside({
   includeDocument,
   onIncludeDocument,
   onAsk,
+  onStop,
   onNotes,
   onOpenLibrary,
   onPractice,
   onOpenSettings,
   onRefreshProviders,
+  webProviderName,
+  onOpenWebWindow,
 }: {
   data: StudyData;
   document: StudyDocument | null;
@@ -59,11 +62,15 @@ export function StudyAside({
   includeDocument: boolean;
   onIncludeDocument: (value: boolean) => void;
   onAsk: (question: string) => void;
+  onStop: () => void;
   onNotes: (notes: string) => void;
   onOpenLibrary: () => void;
   onPractice: (subjectId: string, mode: "due" | "all") => void;
   onOpenSettings: () => void;
   onRefreshProviders: () => void;
+  /** Set when the chosen provider is a browser chat (ChatGPT, Claude…). */
+  webProviderName: string;
+  onOpenWebWindow?: () => void;
 }) {
   const [question, setQuestion] = useState("");
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -232,25 +239,58 @@ export function StudyAside({
                   @
                 </button>
               ) : null}
+              {onOpenWebWindow ? (
+                <button
+                  type="button"
+                  class="study-composer-icon"
+                  title={`Open the ${webProviderName || "browser"} window`}
+                  aria-label={`Open the ${webProviderName || "browser"} window`}
+                  onClick={onOpenWebWindow}
+                >
+                  <Icon name="compass" size={15} />
+                </button>
+              ) : null}
               <button type="button" class="study-composer-icon" aria-label="New chat" title="New chat" onClick={onNewChat}>
                 <Icon name="add" size={16} />
               </button>
-              <button
-                type="submit"
-                class="send-btn study-send"
-                disabled={!question.trim() || sending || !providerId}
-                aria-label={sending ? "Waiting for the answer" : "Send question"}
-                title={sending ? "Waiting for the answer" : "Send question"}
-              >
-                <Icon name="send" size={15} />
-              </button>
+              {sending ? (
+                <button
+                  type="button"
+                  class="study-stop-btn"
+                  aria-label="Stop generating"
+                  title="Stop generating"
+                  onClick={onStop}
+                >
+                  <span class="study-stop-square" aria-hidden="true" />
+                  <span>Stop</span>
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  class="send-btn study-send"
+                  disabled={!question.trim() || !providerId}
+                  aria-label="Send question"
+                  title="Send question"
+                >
+                  <Icon name="send" size={15} />
+                </button>
+              )}
             </div>
           </form>
+          {onOpenWebWindow ? (
+            <p class="study-composer-note">
+              {webProviderName} answers in its own window inside Neelima.{" "}
+              <button type="button" class="study-link" onClick={onOpenWebWindow}>
+                Open {webProviderName} window
+              </button>{" "}
+              to sign in or check the chat.
+            </p>
+          ) : null}
           {providers.length === 0 ? (
             <p class="study-composer-note" role="status">
-              Study answers need an API provider or a local model.{" "}
+              Study answers need a browser chat, an API provider or a local model.{" "}
               <button type="button" class="study-link" onClick={onOpenSettings}>Open Settings</button>
-              {" "}to add one. Web sessions are not used in Study Mode.
+              {" "}to add one.
             </p>
           ) : null}
         </div>

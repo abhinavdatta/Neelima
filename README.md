@@ -1,6 +1,6 @@
 # Neelima
 
-Neelima is a desktop app I built for myself and keep adding to. It has two sides: **Coding**, where you work on a project with an AI assistant, and **Study**, where you keep your notes and documents and ask questions about them. Everything runs on your own computer. There is no Neelima account, no telemetry, and nothing phones home — when you use an AI model, you use one you configured yourself (your own API key, or a local model like Ollama).
+Neelima is a desktop app I built for myself and keep adding to. It has two sides: **Coding**, where you work on a project with an AI assistant, and **Study**, where you keep your notes and documents and ask questions about them. Everything runs on your own computer. There is no Neelima account, no telemetry, and nothing phones home — when you use an AI model, you use one you configured yourself (a browser chat signed in with your own account, your own API key, or a local model like Ollama).
 
 **Current version:** 0.8.4 (15 December 2026)
 
@@ -27,7 +27,7 @@ Study mode is the quieter side of Neelima. It's for reading material you saved y
 - **Practice** — flashcards with spaced repetition. Cards move boxes as you get them right; due cards come back up first.
 - **Focus timer** — a simple session timer that keeps accurate time from timestamps, so locking your phone or closing the laptop doesn't break it.
 
-Your study data stays in one local store on the device (`neelima.study.v1` in local storage; PDF bytes in IndexedDB). Nothing syncs, nothing uploads. Study answers come only from API providers or local models you set up in Settings — web sessions aren't used there.
+Your study data stays in one local store on the device (`neelima.study.v1` in local storage; PDF bytes in IndexedDB). Nothing syncs, nothing uploads. Study answers come from whatever you set up in Settings: a browser chat signed in with your own account (ChatGPT, Claude, Gemini), an API provider, or a local model. With a browser chat, the page opens in its own window inside Study so you can sign in or check the conversation. The manual relay isn't offered in Study.
 
 A few things Study mode does **not** have yet, on purpose: highlights and annotations in the reader, Exam/Study/Hybrid modes, and quizzes. They'd be easy to fake with buttons that do nothing, so they aren't there. The reader has page/zoom controls, Notes and Details — that's it for now.
 

@@ -83,7 +83,8 @@ export const cmd = {
   modeSessionSet: (mode: "none" | "coding" | "study") => invoke<"none" | "coding" | "study">("ui_mode_session_set", { mode }),
   /** Study Mode answer: Rust builds the prompt from Study-only inputs (question,
    *  earlier turns, one study document) and returns the full reply. It works
-   *  only while the runtime mode is Study and rejects web/manual providers. */
+   *  only while the runtime mode is Study. Browser chats, API providers and
+   *  local models can answer; the manual relay is refused. */
   studyAsk: (args: {
     providerId: string;
     conversationId: string;

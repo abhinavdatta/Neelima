@@ -40,6 +40,8 @@ export function StudyMobileChat({
   onPickDocument,
   onOpenSettings,
   onRefreshProviders,
+  webProviderName,
+  onOpenWebWindow,
 }: {
   conversation: StudyConversation | null;
   document: StudyDocument | null;
@@ -57,6 +59,9 @@ export function StudyMobileChat({
   onPickDocument: (documentId: string | null) => void;
   onOpenSettings: () => void;
   onRefreshProviders: () => void;
+  /** Set when the chosen provider is a browser chat (ChatGPT, Claude…). */
+  webProviderName?: string;
+  onOpenWebWindow?: () => void;
 }) {
   const conversationId = conversation?.id ?? "";
   const [question, setQuestion] = useState(() => memory.drafts[conversationId] ?? "");
@@ -260,6 +265,18 @@ export function StudyMobileChat({
                   <Icon name="chevron" size={13} />
                 </label>
                 <span class="study-composer-gap" />
+                {onOpenWebWindow ? (
+                  <button
+                    type="button"
+                    class="study-m-composer-icon"
+                    aria-label={`Open the ${webProviderName || "browser"} window`}
+                    title={`Open the ${webProviderName || "browser"} window`}
+                    disabled={sending}
+                    onClick={onOpenWebWindow}
+                  >
+                    <Icon name="compass" size={19} />
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   class="study-m-composer-icon"
@@ -298,11 +315,20 @@ export function StudyMobileChat({
                 )}
               </div>
             </form>
+            {onOpenWebWindow && webProviderName ? (
+              <p class="study-m-composer-note">
+                {webProviderName} answers in its own window inside Neelima.{" "}
+                <button type="button" class="study-link" onClick={onOpenWebWindow}>
+                  Open {webProviderName} window
+                </button>{" "}
+                to sign in or check the chat.
+              </p>
+            ) : null}
             {providers.length === 0 ? (
               <p class="study-m-composer-note" role="status">
-                Study answers need an API provider or a local model.{" "}
+                Study answers need a browser chat, an API provider or a local model.{" "}
                 <button type="button" class="study-link" onClick={openSettings}>Open Settings</button>{" "}
-                to add one. Web sessions are not used in Study Mode.
+                to add one.
               </p>
             ) : null}
           </div>

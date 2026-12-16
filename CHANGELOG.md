@@ -26,9 +26,19 @@ that consolidated them, and say so.
   Send, and only the attached document goes with the question.
 - Drafts and scroll position survive navigating away from a mobile chat and
   back. See `ui/tests/study-mobile.test.js`.
+- Study answers can now use a browser chat you signed in to (ChatGPT, Claude,
+  Gemini) — before, Study only offered API providers and local models and
+  refused browser profiles. The browser chat appears in Study's model list.
+  A button opens its window inside Study for sign-in or checking the chat,
+  and the same window opens by itself when the provider asks for a sign-in.
+  The question runs with that window hidden, and a running Coding task keeps
+  priority so two prompts never share the page at once.
 - Both Study surfaces now have a working Stop button. It calls a new
   mode-gated `ui_study_stop` command that cancels the running request; your
   question stays in the chat and no fake or failed answer is left behind.
+  The desktop Ask panel was missing that button and now shows Stop while an
+  answer is running, so a slow browser answer can be cancelled from desktop
+  too.
 - The mobile search screen finally has a search box (compact results didn't
   render one before).
 - Fixed the mobile chat clearing typed text: a draft-loading effect re-ran on
