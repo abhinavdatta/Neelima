@@ -2,7 +2,7 @@
 
 Neelima is a desktop app I built for myself and keep adding to. It has two sides: **Coding**, where you work on a project with an AI assistant, and **Study**, where you keep your notes and documents and ask questions about them. Everything runs on your own computer. There is no Neelima account, no telemetry, and nothing phones home — when you use an AI model, you use one you configured yourself (a browser chat signed in with your own account, your own API key, or a local model like Ollama).
 
-**Current version:** 0.8.4 (15 December 2026)
+**Current version:** 0.8.5 (16 December 2026)
 
 ## Coding mode
 

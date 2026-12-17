@@ -489,7 +489,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   };
 
   const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? "Settings";
-  const appVersion = appInfo?.version || "0.8.4";
+  const appVersion = appInfo?.version || "0.8.5";
   const appPlatform = appInfo?.os ? appInfo.os.toUpperCase() : "Desktop";
 
   const moveTab = (event: KeyboardEvent) => {
@@ -1428,13 +1428,14 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
           </> : <>
           <div class="about-section-head"><div><h3>Release history</h3><p>What changed in this and earlier builds.</p></div></div>
           <div class="about-changelog" role="region" aria-label="Release history">
-            <div class="release-row"><div><b>v{appVersion} · Developer Mode, Activity Bar &amp; OS-Aware Navigation</b><span class="release-tag">Current build</span></div><time>2026-12-10 22:15:41 IST</time></div>
+            <div class="release-row"><div><b>v{appVersion} · Tab groups, hover previews, chat wrapping fixes, pasted images and the shared rich content foundation</b><span class="release-tag">Current build</span></div><time>2026-12-16 00:00:00 IST</time></div>
             <ul>
-              <li>Added Developer Mode (Ctrl + Shift + Alt + D, or Settings → Developer) with diagnostics, events, UI inspection, control and menu audits, motion coverage, frame sampling, in-app checks, security facts and exportable reports. It can be hidden from Settings and About and revealed again with the same shortcut.</li>
-              <li>Rebuilt the collapsed explorer as an activity bar with independent collapse, Explorer, Search, Source Control, Extensions and Editor Settings controls, and added project-wide search over file names and contents.</li>
-              <li>Gave the editor line numbers, active-line highlighting and an undo/redo/find/wrap/save toolbar, and moved editor preferences into their own Editor Settings scope.</li>
-              <li>Added Windows-style auto-hide for the main navigation with edge reveal, pin/unpin and a configurable delay (default 3 seconds) under Application Settings → Appearance. Platform behaviour follows the runtime OS, so mobile keeps touch navigation and no window chrome.</li>
-              <li>Context menus now flip, shift and clamp to the window instead of clipping, and the Settings entrance animations are enabled again.</li>
+              <li>Editor tabs now support named groups with a palette, right-click menus, drag grouping/ungrouping, collapse, reorder and overflow scrolling; the tab session restores names, colors, groups and collapse state.</li>
+              <li>Tab hover previews appear after a delay and never for the active tab; leaving, scrolling, dragging or pressing Escape dismisses them.</li>
+              <li>Chat text wrapping was fixed at the root: normal prose wraps at word boundaries and long tokens are handled safely; code blocks, tables and inline code stay intact.</li>
+              <li>Pasted images get themed previews in the composer, themed removal, paste support and a session-only echo in Main Chat user bubbles.</li>
+              <li>Context menus now support nested submenus, disabled reasons and keyboard/pointer submenu handling.</li>
+              <li>A versioned normalized rich-message foundation was added under ui/src/rich: safe SVG sanitization, sandboxed HTML artifact previews, chart/math/table/link/image handling, and an image lightbox. Main Chat and Study still render through the existing safe Markdown subset.</li>
             </ul>
             <div class="release-row"><div><b>v0.6.20 · Liquid Glass Layout &amp; Surface Refinement</b><span class="release-tag">Previous</span></div><time>2026-12-02 19:13:21 IST</time></div>
             <ul>

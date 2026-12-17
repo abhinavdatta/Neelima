@@ -134,6 +134,23 @@ export function Sidebar() {
   // every other rail route. A history preview leaves the transcript readable
   // but is not Home; opening a task sets `openTask`.
   const homeActive = s.view === "chat" && !s.openTask;
+  const collapsed = s.sidebarCollapsed === true;
+  const collapseHydrated = useRef(false);
+
+  // Restore the collapsed preference across restarts and save every change.
+  useEffect(() => {
+    try {
+      if (globalThis.localStorage?.getItem("neelima.ui.sidebarCollapsed.v1") === "true") {
+        setState({ sidebarCollapsed: true });
+      }
+    } catch { /* storage disabled */ }
+  }, []);
+  useEffect(() => {
+    if (!collapseHydrated.current) { collapseHydrated.current = true; return; }
+    try {
+      globalThis.localStorage?.setItem("neelima.ui.sidebarCollapsed.v1", collapsed ? "true" : "false");
+    } catch { /* storage disabled */ }
+  }, [collapsed]);
 
   // Windows desktop keeps its navigation one pointer gesture from the window's
   // left edge; every other OS keeps the rail where it is. This is decided from
@@ -214,13 +231,27 @@ export function Sidebar() {
     return () => { delete root.dataset.navHidden; };
   }, [autoHide, revealed]);
 
-  // Ctrl+B toggles the rail on Windows and reveals it again for the keyboard,
-  // moving focus to the first navigation item so the rail is immediately usable.
+  // The status bar and other fixed edges follow the rail width, so the
+  // collapsed state is published on #app the same way auto-hide is.
   useEffect(() => {
-    if (!autoHide) return;
+    const root = (asideRef.current?.closest("#app") as HTMLElement | null) ?? asideRef.current?.parentElement;
+    if (!root) return;
+    root.dataset.navCollapsed = collapsed ? "true" : "false";
+    return () => { delete root.dataset.navCollapsed; };
+  }, [collapsed]);
+
+  // Ctrl+Shift+B always toggles the collapsed icon rail. On platforms without
+  // auto-hide, Ctrl+B does the same; on auto-hide platforms Ctrl+B keeps its
+  // existing reveal behaviour and moves focus to the first navigation item.
+  useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
       if (event.key.toLowerCase() !== "b") return;
+      if (event.shiftKey || !autoHide) {
+        event.preventDefault();
+        setState((current) => ({ sidebarCollapsed: !(current.sidebarCollapsed === true) }));
+        return;
+      }
       event.preventDefault();
       setRevealed((current) => {
         const next = nextRailRevealed(current);
@@ -302,6 +333,12 @@ export function Sidebar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel]);
 
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    if (next) closePanel(false);
+    setState({ sidebarCollapsed: next });
+  };
+
   const start = () => {
     closePanel(false);
     // Home always returns to a fresh chat. Project selection belongs only to
@@ -329,8 +366,9 @@ export function Sidebar() {
       /> : null}
       <aside
         ref={asideRef}
-        class={`sidebar${docked && panel ? " rail-docked" : ""}${autoHide ? " rail-autohide" : ""}${autoHide && !revealed ? " rail-hidden" : ""}`}
+        class={`sidebar${docked && panel ? " rail-docked" : ""}${autoHide ? " rail-autohide" : ""}${autoHide && !revealed ? " rail-hidden" : ""}${collapsed ? " rail-collapsed" : ""}`}
         data-autohide={autoHide ? "on" : undefined}
+        data-collapsed={collapsed ? "true" : "false"}
         data-revealed={autoHide ? (revealed ? "true" : "false") : undefined}
         style={docked && panel ? `width:${RAIL_DOCK_WIDTH}px; min-width:${RAIL_DOCK_WIDTH}px` : undefined}
         onPointerEnter={autoHide ? () => { setHovering(true); reveal(); } : undefined}
@@ -407,6 +445,16 @@ export function Sidebar() {
             primary navigation just as the titlebar is separated from content. */}
         <footer class="rail-footer" aria-label="Footer navigation">
           <div class="rail-bottom">
+          <button
+            class={`rail-button rail-collapse${collapsed ? " active" : ""}`}
+            title={collapsed ? "Expand sidebar (Ctrl+Shift+B)" : "Collapse sidebar (Ctrl+Shift+B)"}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-pressed={collapsed}
+            onClick={toggleCollapsed}
+          >
+            <Icon name={collapsed ? "panel-left-open" : "panel-left-close"} size={19} />
+            <span class="rail-label">{collapsed ? "Expand" : "Collapse"}</span>
+          </button>
           {autoHide ? (
             <button
               class={`rail-button rail-pin${pinned ? " active" : ""}`}

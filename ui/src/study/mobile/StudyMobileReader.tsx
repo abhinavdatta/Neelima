@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../components/Icon";
 import { PdfReader } from "../PdfReader";
+import { StudyDocumentView } from "../StudyDocumentView";
 import { MAX_DOCUMENT_NOTES } from "../studyData";
 import type { StudyDocument } from "../studyData";
+import { documentFormat, formatLabel } from "../studyFormats";
 
 /** Full-screen mobile reader. It keeps the existing reader actions and adds
  *  only real features: PDF/text reading, page and zoom controls, Ask AI,
@@ -38,6 +40,8 @@ export function StudyMobileReader({
   const [panel, setPanel] = useState<"notes" | "details" | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const seenDocRef = useRef<string | null>(document?.id ?? null);
+  const docFormat = document ? documentFormat(document) : null;
+  const isPlainText = docFormat === "txt" || docFormat === "json";
 
   // Reset transient UI only when the document really changes. Comparing in
   // the effect body (instead of relying on deps alone) keeps a deferred
@@ -92,7 +96,7 @@ export function StudyMobileReader({
         <div class="study-m-chat-head-main">
           <h1 title={document?.title ?? "Reader"}>{document?.title ?? "Reader"}</h1>
           <p class="study-m-chat-context">
-            {document ? `${subjectName || "Study material"} · ${document.kind === "pdf" ? "PDF" : "Text"}` : "Study reader"}
+            {document ? `${subjectName || "Study material"} · ${formatLabel(docFormat!)}` : "Study reader"}
           </p>
         </div>
         {document ? (
@@ -183,7 +187,7 @@ export function StudyMobileReader({
                 </button>
               </div>
             ) : (
-              <span class="study-m-reader-kind">{document.kind === "pdf" ? "PDF document" : "Text document"}</span>
+              <span class="study-m-reader-kind">{formatLabel(docFormat!)}</span>
             )}
             <div class="study-m-zoom" role="group" aria-label="Zoom">
               <button
@@ -209,12 +213,24 @@ export function StudyMobileReader({
               <div class="study-page-scroll study-m-pdf-scroll">
                 <PdfReader documentId={document.id} page={page} zoom={zoom} onPages={onPages} />
               </div>
-            ) : (
+            ) : isPlainText ? (
               <article class="study-m-text-page" style={`font-size:${Math.max(14, Math.min(25, 16 * zoom))}px`}>
                 {document.text.split(/\n{2,}/).slice(0, 600).map((paragraph, index) => (
                   <p key={index}>{paragraph}</p>
                 ))}
               </article>
+            ) : (
+              <StudyDocumentView
+                key={document.id}
+                document={document}
+                zoom={zoom}
+                page={page}
+                sheetIndex={0}
+                onPage={onPage}
+                onPages={onPages}
+                onSheetIndex={() => undefined}
+                onZoom={onZoom}
+              />
             )}
           </div>
         </>
@@ -268,7 +284,7 @@ export function StudyMobileReader({
             <dl class="study-details study-m-details">
               <dt>Title</dt><dd>{document.title}</dd>
               <dt>Subject</dt><dd>{subjectName || "No subject"}</dd>
-              <dt>Type</dt><dd>{document.kind === "pdf" ? "PDF" : "Text material"}</dd>
+              <dt>Type</dt><dd>{formatLabel(docFormat!)}</dd>
               {document.kind === "pdf" ? (
                 <><dt>Pages</dt><dd>{document.pages > 0 ? document.pages : "Not opened yet"}</dd></>
               ) : null}

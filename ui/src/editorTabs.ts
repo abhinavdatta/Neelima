@@ -5,6 +5,47 @@
 // which makes "failed save keeps dirty" and "successful save clears dirty"
 // structural facts of the data instead of flags that can desync.
 
+export type TabColorId = "grey" | "blue" | "red" | "yellow" | "green" | "pink" | "purple" | "cyan" | "orange";
+
+export const TAB_COLORS: { id: TabColorId; label: string }[] = [
+  { id: "grey", label: "Grey" },
+  { id: "blue", label: "Blue" },
+  { id: "red", label: "Red" },
+  { id: "yellow", label: "Yellow" },
+  { id: "green", label: "Green" },
+  { id: "pink", label: "Pink" },
+  { id: "purple", label: "Purple" },
+  { id: "cyan", label: "Cyan" },
+  { id: "orange", label: "Orange" },
+];
+
+const LEGACY_TAB_COLORS: Record<string, TabColorId> = {
+  violet: "purple",
+  amber: "yellow",
+  rose: "pink",
+  teal: "cyan",
+  slate: "grey",
+};
+
+export function isTabColor(value: unknown): value is TabColorId {
+  return typeof value === "string" && TAB_COLORS.some((color) => color.id === value);
+}
+
+/** Accept the fixed palette and migrate colour ids saved by older builds. */
+export function normalizeTabColor(value: unknown): TabColorId | null {
+  if (isTabColor(value)) return value;
+  if (typeof value === "string" && LEGACY_TAB_COLORS[value]) return LEGACY_TAB_COLORS[value];
+  return null;
+}
+
+export interface TabGroup {
+  id: string;
+  name: string;
+  color: TabColorId;
+  /** Collapsed groups show only their chip in the tab strip. */
+  collapsed?: boolean;
+}
+
 export interface DocRec {
   /** Canonical workspace-relative path — the document identity. */
   path: string;
@@ -12,9 +53,145 @@ export interface DocRec {
   original: string;
   /** Current draft (the only thing ever submitted to the review gate). */
   draft: string;
+  /** Optional user-chosen tab name; absent shows the file name. */
+  tabName?: string;
+  /** Optional user-chosen tab colour; absent falls back to the group colour. */
+  tabColor?: TabColorId | null;
+  /** Optional tab group this document belongs to. */
+  groupId?: string | null;
 }
 
 export const MAX_DOCS = 12;
+export const MAX_TAB_GROUPS = 8;
+export const MAX_TAB_NAME = 40;
+export const MAX_GROUP_NAME = 32;
+export const TAB_PREVIEW_LINES = 8;
+export const TAB_PREVIEW_CHARS = 480;
+
+/** The label shown on a tab: the custom tab name when set, else the file name. */
+export function tabDisplayName(doc: DocRec): string {
+  const custom = (doc.tabName ?? "").trim();
+  return custom || docName(doc.path);
+}
+
+export function sanitizeTabName(name: string): string {
+  return String(name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_TAB_NAME);
+}
+
+export function sanitizeGroupName(name: string): string {
+  return String(name ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_GROUP_NAME);
+}
+
+/** Rename one tab. An empty name removes the override. */
+export function setTabName(docs: DocRec[], path: string, name: string): DocRec[] {
+  const clean = sanitizeTabName(name);
+  return docs.map((d) => (d.path === path ? { ...d, tabName: clean || undefined } : d));
+}
+
+/** Set or clear one tab's colour (group colour still applies when cleared). */
+export function setTabColor(docs: DocRec[], path: string, color: TabColorId | null | undefined): DocRec[] {
+  const next = normalizeTabColor(color);
+  return docs.map((d) => (d.path === path ? { ...d, tabColor: next } : d));
+}
+
+/** Move a tab into a group, or out of any group with null/empty. */
+export function assignTabGroup(docs: DocRec[], path: string, groupId: string | null | undefined): DocRec[] {
+  const next = typeof groupId === "string" && groupId ? groupId : null;
+  return docs.map((d) => (d.path === path ? { ...d, groupId: next } : d));
+}
+
+function nextGroupId(groups: TabGroup[]): string {
+  for (let n = groups.length + 1; ; n += 1) {
+    const id = `group-${n}`;
+    if (!groups.some((g) => g.id === id)) return id;
+  }
+}
+
+/** Create a named, coloured group. Returns null when invalid or at the cap. */
+export function createTabGroup(
+  groups: TabGroup[],
+  name: string,
+  color: TabColorId,
+  id?: string,
+): { groups: TabGroup[]; group: TabGroup } | null {
+  const clean = sanitizeGroupName(name);
+  if (!clean || groups.length >= MAX_TAB_GROUPS) return null;
+  const newId = id && !groups.some((g) => g.id === id) ? id : nextGroupId(groups);
+  const group: TabGroup = { id: newId, name: clean, color: isTabColor(color) ? color : TAB_COLORS[0].id, collapsed: false };
+  return { groups: [...groups, group], group };
+}
+
+export function renameTabGroup(groups: TabGroup[], id: string, name: string): TabGroup[] {
+  const clean = sanitizeGroupName(name);
+  if (!clean) return groups;
+  return groups.map((g) => (g.id === id ? { ...g, name: clean } : g));
+}
+
+export function setTabGroupColor(groups: TabGroup[], id: string, color: TabColorId): TabGroup[] {
+  const next = normalizeTabColor(color);
+  if (!next) return groups;
+  return groups.map((g) => (g.id === id ? { ...g, color: next } : g));
+}
+
+export function setTabGroupCollapsed(groups: TabGroup[], id: string, collapsed: boolean): TabGroup[] {
+  return groups.map((g) => (g.id === id ? { ...g, collapsed } : g));
+}
+
+/** Drop groups that no longer contain any open tab. */
+export function pruneEmptyGroups(groups: TabGroup[], docs: DocRec[]): TabGroup[] {
+  const used = new Set(docs.map((d) => d.groupId).filter(Boolean));
+  const next = groups.filter((g) => used.has(g.id));
+  return next.length === groups.length ? groups : next;
+}
+
+/** Move a tab before or after another tab (drag reorder). */
+export function reorderTabs(docs: DocRec[], fromPath: string, targetPath: string, place: "before" | "after"): DocRec[] {
+  if (fromPath === targetPath) return docs;
+  const from = docs.find((d) => d.path === fromPath);
+  if (!from) return docs;
+  const without = docs.filter((d) => d.path !== fromPath);
+  const targetIndex = without.findIndex((d) => d.path === targetPath);
+  if (targetIndex < 0) return docs;
+  const insertAt = place === "before" ? targetIndex : targetIndex + 1;
+  return [...without.slice(0, insertAt), from, ...without.slice(insertAt)];
+}
+
+/** Normalize groups read from storage; unknown colours migrate and empty groups drop. */
+export function normalizeTabGroups(value: unknown, docs: DocRec[] = []): TabGroup[] {
+  if (!Array.isArray(value)) return [];
+  const groups: TabGroup[] = [];
+  for (const raw of value) {
+    if (!raw || typeof raw !== "object") continue;
+    const item = raw as Record<string, unknown>;
+    const id = typeof item.id === "string" ? item.id : "";
+    const name = sanitizeGroupName(typeof item.name === "string" ? item.name : "");
+    if (!id || !name || groups.some((g) => g.id === id)) continue;
+    groups.push({
+      id,
+      name,
+      color: normalizeTabColor(item.color) ?? TAB_COLORS[0].id,
+      collapsed: item.collapsed === true,
+    });
+    if (groups.length >= MAX_TAB_GROUPS) break;
+  }
+  return docs.length ? pruneEmptyGroups(groups, docs) : groups;
+}
+
+/** Delete a group and remove its tabs from it; the tabs stay open. */
+export function removeTabGroup(groups: TabGroup[], docs: DocRec[], id: string): { groups: TabGroup[]; docs: DocRec[] } {
+  return {
+    groups: groups.filter((g) => g.id !== id),
+    docs: docs.map((d) => (d.groupId === id ? { ...d, groupId: null } : d)),
+  };
+}
+
+/** First lines of the draft for the tab hover preview card. */
+export function tabPreviewText(doc: Pick<DocRec, "draft">): string {
+  const draft = String(doc.draft ?? "").replace(/\r\n?/g, "\n");
+  if (!draft.trim()) return "";
+  const firstLines = draft.split("\n").slice(0, TAB_PREVIEW_LINES).join("\n");
+  return firstLines.length > TAB_PREVIEW_CHARS ? firstLines.slice(0, TAB_PREVIEW_CHARS) : firstLines;
+}
 
 export function docDirty(doc: DocRec): boolean {
   return doc.draft !== doc.original;

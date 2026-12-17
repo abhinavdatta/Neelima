@@ -19,3 +19,18 @@
   attribute work only to the repository owner.
 - Do not credit findings, reviews or generated text to an AI tool, vendor or any
   other identity, and do not add tool names, handles or addresses to them.
+
+## Design system
+
+- The design system lives in `docs/design-system/`; start with
+  `docs/design-system/README.md`.
+- Authority order: `DESIGN.md` → `COMPONENT_GUIDELINES.md` →
+  `DESIGN_ENFORCEMENT.md` → feature docs (`ICONOGRAPHY_AND_ASSETS.md`,
+  `RESPONSIVE_DESIGN.md`, `INSTALLER_DESIGN.md`).
+- Before any UI change, read `DESIGN.md` and `DESIGN_ENFORCEMENT.md`. Reuse the
+  existing components, `--v-*` tokens, motion tokens and inline `Icon` component.
+  Update the matching design document when a component, token, breakpoint or asset
+  changes.
+- `INSTALLER_DESIGN.md` is a proposal only. Do not change NSIS configuration,
+  templates, hooks, installer assets or the app icon without a reviewed design
+  decision.

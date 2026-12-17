@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../components/Icon";
 import { ChatMarkdown } from "../components/ChatMarkdown";
+import { StudyModelPicker } from "./StudyModelPicker";
 import { MAX_DOCUMENT_NOTES } from "./studyData";
 import type { StudyConversation, StudyData, StudyDocument } from "./studyData";
+import { documentFormat, formatLabel } from "./studyFormats";
 import type { StudyProviderOption } from "./studyChat";
 
 export type StudyRightTab = "ask" | "notes" | "details" | "related" | "annotations";
@@ -212,21 +214,13 @@ export function StudyAside({
               }}
             />
             <div class="study-composer-bar">
-              <label class="study-model">
-                <select
-                  aria-label="Model"
-                  value={providerId}
-                  disabled={sending}
-                  onFocus={onRefreshProviders}
-                  onChange={(event: any) => onProvider(event.currentTarget.value)}
-                >
-                  {providers.length === 0 ? <option value="">No model set up</option> : null}
-                  {providers.map((option) => (
-                    <option key={option.id} value={option.id}>{`${option.label} · ${option.model}`}</option>
-                  ))}
-                </select>
-                <Icon name="chevron" size={13} />
-              </label>
+              <StudyModelPicker
+                providers={providers}
+                value={providerId}
+                disabled={sending}
+                onRefresh={onRefreshProviders}
+                onChange={onProvider}
+              />
               <span class="study-composer-gap" />
               {document && !includeDocument ? (
                 <button
@@ -325,9 +319,10 @@ export function StudyAside({
             <dl class="study-details">
               <dt>Title</dt><dd>{document.title}</dd>
               <dt>Subject</dt><dd>{subjectName || "No subject"}</dd>
-              <dt>Type</dt><dd>{document.kind === "pdf" ? "PDF" : "Text material"}</dd>
+              <dt>Type</dt><dd>{formatLabel(documentFormat(document))}</dd>
               {document.kind === "pdf" ? (<><dt>Pages</dt><dd>{document.pages > 0 ? document.pages : "Not opened yet"}</dd></>) : null}
-              <dt>Text</dt><dd>{document.text.length.toLocaleString()} characters</dd>
+              {document.sourceName ? (<><dt>File</dt><dd>{document.sourceName}</dd></>) : null}
+              <dt>Text</dt><dd>{document.text ? `${document.text.length.toLocaleString()} characters` : "No selectable text"}</dd>
               <dt>Added</dt><dd>{new Date(document.addedAt).toLocaleDateString()}</dd>
               <dt>Cards</dt><dd>{relatedCards.length === 1 ? "1 card" : `${relatedCards.length} cards`}</dd>
             </dl>
@@ -377,7 +372,7 @@ export function StudyAside({
             <>
               <p class="study-aside-lede">Highlights for “{document.title}”.</p>
               <p class="study-empty">
-                Text highlights are not available yet. Use the Notes tab to keep a quote or a page reference in the meantime.
+                You can select and copy text in the document. Saved highlights are not available yet; use the Notes tab to keep a quote or a page, slide or cell reference.
               </p>
             </>
           ) : (

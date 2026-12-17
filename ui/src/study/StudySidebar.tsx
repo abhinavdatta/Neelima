@@ -1,6 +1,7 @@
 import { useState } from "preact/hooks";
 import { Icon } from "../components/Icon";
 import type { StudyData } from "./studyData";
+import { documentFormat, formatIcon, formatLabel } from "./studyFormats";
 
 /** Study sidebar: workspace scope, the four destinations, and the Files/Chats
  *  tree. It reads Study data only and never shows Coding folders or tasks. */
@@ -117,10 +118,11 @@ export function StudySidebar({
                               <button
                                 type="button"
                                 class={`study-tree-doc${document.id === activeDocumentId && view === "reader" ? " active" : ""}`}
-                                title={document.title}
+                                title={`${document.title} · ${formatLabel(documentFormat(document))}`}
+                                data-format={documentFormat(document)}
                                 onClick={() => onOpenDocument(document.id)}
                               >
-                                <Icon name="file" size={14} />
+                                <Icon name={formatIcon(documentFormat(document))} size={14} />
                                 <span>{document.title}</span>
                               </button>
                             </li>

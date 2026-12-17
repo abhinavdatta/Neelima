@@ -4,13 +4,37 @@ Every release records the date and time it was published, in IST. Entries kept
 from earlier builds that never recorded a time carry the date of the release
 that consolidated them, and say so.
 
-## v0.8.4 — Study on mobile, and a real Stop button
+## v0.8.5 — Tab grouping, hover previews, chat wrapping fixes, pasted images and the shared rich content foundation
 
-**Updated:** 2026-12-15 IST (time not recorded)
+**Updated:** 2026-12-16 IST (time not recorded)
 
-> The version number jumped from 0.6.23 to 0.8.4 because the Study work was
-> versioned on its own line for a while. There were no public 0.7 or 0.8.0–0.8.3
-> releases; everything listed below shipped together in this build.
+- Editor tabs now support named groups with a fixed palette, right-click menus,
+  drag grouping/ungrouping, collapse, reorder and overflow scrolling. The tab
+  session restores names, colors, group membership and collapse state, and the
+  group is removed when its last tab closes.
+- Tab hover previews appear after a delay and are suppressed for the active
+  tab; they dismiss on leave, scrolling, dragging and Escape, and are clamped to
+  the viewport.
+- Chat text wrapping was fixed at the root: normal prose wraps at word
+  boundaries and long tokens are handled safely; code blocks, tables and
+  inline code stay intact.
+- Pasted images get themed previews in the composer, themed removal, paste
+  support and a session-only echo in Main Chat user bubbles.
+- Context menus now support nested submenus, disabled reasons and
+  keyboard/pointer submenu handling.
+- A versioned normalized rich-message foundation was added under
+  `ui/src/rich`: safe SVG sanitization, sandboxed HTML artifact previews,
+  chart/math/table/link/image handling and an image lightbox. Main Chat and
+  Study still render through the existing safe Markdown subset until that
+  integration lands.
+
+## v0.8.0 — Study on mobile, real Stop, layout fixes and multi-format documents
+
+**Updated:** 2026-12-16 IST (time not recorded)
+
+> 0.8.0 follows 0.6.23. The Study work was versioned on its own line while in
+> progress, so earlier draft labels called this 0.8.4; this release is 0.8.0.
+> No 0.7 or 0.8.1+ release was published. The 0.6.23 entry below is unchanged.
 
 - Study Mode now has a touch layout on Android and iOS: Home, Chats, Library
   and Practice along the bottom, full-screen conversations and reader with
@@ -45,7 +69,39 @@ that consolidated them, and say so.
   the parent re-render that typing triggers and restored a stale empty value.
   The chat screen is now keyed by conversation, so the draft loads once.
 - Fixed the reader's overflow menu closing itself on the tap that opened it.
-- Version bumped to 0.8.4 in the Cargo, Tauri and UI manifests.
+- Study Mode's three-panel layout is corrected: a stale prose rule clipped the
+  reader wrapper to 76 characters and left an empty band before the assistant
+  panel. The reader now uses the full workspace, the PDF page is centred and
+  scales to fit on window resize, side panels use clamped responsive widths and
+  the assistant tabs wrap instead of overflowing.
+- PDF text can now be selected, copied and highlighted with the pointer. A
+  pdf.js text layer sits over the page canvas and stays aligned at every zoom.
+- Study imports accept files up to 50 MB (previously 15 MB). Large PDFs and
+  scanned PDFs without extractable text open in the viewer; the first 24,000
+  characters of text are used for questions and search.
+- Study Mode can open and render more document formats locally: DOCX (sanitised
+  HTML with headings, lists, tables and images), PPTX and ODP (slides with
+  thumbnails, navigation, zoom and fit), XLSX and ODS (sheet tabs, merged
+  cells, basic formatting, number formats and a formula bar), CSV, TXT,
+  Markdown, JSON, RTF, ODT and images. Legacy .doc/.ppt/.xls files show a clear
+  message with the format to save as instead of an empty viewer.
+- Multiple Study documents stay open in tabs; each tab keeps its own page or
+  slide, zoom, selected worksheet and scroll view. Importing the same file
+  twice in a subject opens the existing copy instead of adding a duplicate.
+- The Study assistant receives the active document's extracted text with page,
+  slide and sheet markers, plus the current PDF page or slide in view. Word,
+  presentation and workbook files reuse the same Study provider path.
+- Subjects can now be deleted from the subject page as well as the subject
+  list, with a two-step confirmation, and all stored files for that subject
+  are removed with it. Materials list format icons and badges.
+- The Study model menu is now a themed listbox built from buttons instead of a
+  native select, so its popup follows Neelima's colours in both themes.
+- Editor tabs in Coding Mode can be renamed, coloured, grouped into named
+  coloured groups, and previewed on hover; the sidebar rail can be collapsed
+  to icons.
+- Chat answers keep their Markdown formatting (lists, bold, headings, tables,
+  code fences) when a conversation is serialized for storage and reload.
+- Version bumped to 0.8.0 in the Cargo, Tauri and UI manifests.
 
 ## v0.6.23 — Study Practice Entry and Card List
 

@@ -3372,7 +3372,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "neelima",
-    "version": "0.8.4",
+    "version": "0.8.5",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -8349,7 +8349,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "npm",
     "name": "jszip",
-    "version": "3.10.2",
+    "version": "3.10.1",
     "licence": "(MIT OR GPL-3.0-or-later)",
     "selected": [
       "MIT"

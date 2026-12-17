@@ -11,6 +11,7 @@ import type { BootController } from "./boot";
 import { clearedTaskView, workspaceSwitchClearsTask } from "./workspaceSwitch";
 import Sidebar from "./components/Sidebar";
 import { GlobalContextMenu } from "./components/GlobalContextMenu";
+import { ImageLightboxHost } from "./rich/RichMessage";
 import FileTree from "./components/FileTree";
 import TitleBar from "./components/TitleBar";
 import Chat from "./components/Chat";
@@ -69,6 +70,7 @@ import "./styles.css";
 import "./verde.css";
 import "./refreshed.css";
 import "./workspace.css";
+import "./rich/rich.css";
 import "./themeStyles.css";
 import "./aurora.css";
 import "./motion/motion.css";
@@ -446,6 +448,8 @@ export function App() {
         <SettingsModal mode={modeSession.activeMode === "study" ? "study" : "coding"} wallpaperColor={systemWallpaperColor} />
       ) : null}
       {(modeSession.activeMode === "coding" || bootFailed) ? <DiffModal /> : null}
+      {/* Shared image viewer for Main Chat, provider chat and Study Mode. */}
+      <ImageLightboxHost />
       {/* Screen-reader only: announces each newly pending approval once (3Q-4B). */}
       <ApprovalAnnouncer />
       {/* Developer-only: absent unless the lab opt-in is present (see host). */}

@@ -3,10 +3,13 @@
 // Distinct from the editor `Tabs` below: this is the page/section tab bar used
 // by Settings-style surfaces and the animation lab. It keeps every panel
 // mounted, so switching tabs never discards a draft or a live session.
+import { Fragment } from "preact";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { ComponentChildren } from "preact";
+import { Icon } from "../Icon";
 import { geometryStyle, measureIndicator } from "../../motion";
 import { tabBarClass, tabClass } from "../../uiPrimitives";
+import { TAB_COLORS, type TabColorId, type TabGroup } from "../../editorTabs";
 
 export interface MotionTabItem {
   id: string;
@@ -166,86 +169,5 @@ export function TabPanels(props: {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Editor tab strip (Phase 3Q-2a / 3Q-4A). Kept separate because its contract is
-// document tabs with close buttons, not page navigation.
-
-export interface TabItem {
-  /** Stable identity, never the display label. */
-  id: string;
-  label: string;
-  /** Tooltip; callers pass the full path (and dirty hint) where they have it. */
-  title?: string;
-  dirty?: boolean;
-}
-
-export interface TabsProps {
-  items: TabItem[];
-  active: string;
-  ariaLabel: string;
-  onActivate: (id: string) => void;
-  /** Omit to render a strip without close controls. */
-  onClose?: (id: string) => void;
-  class?: string;
-}
-
-export function Tabs(props: TabsProps) {
-  return (
-    <div class={tabBarClass(props.class)} role="tablist" aria-label={props.ariaLabel}>
-      {props.items.map((item) => (
-        <span
-          key={item.id}
-          role="tab"
-          tabIndex={item.id === props.active ? 0 : -1}
-          aria-selected={item.id === props.active}
-          title={item.title ?? item.label}
-          class={tabClass({ active: item.id === props.active, dirty: item.dirty })}
-          onClick={() => props.onActivate(item.id)}
-          onKeyDown={(event: KeyboardEvent) => {
-            if (event.target !== event.currentTarget) return;
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              props.onActivate(item.id);
-              return;
-            }
-            if (event.key !== "ArrowRight" && event.key !== "ArrowLeft" && event.key !== "Home" && event.key !== "End") return;
-            const strip = (event.currentTarget as HTMLElement).closest('[role="tablist"]');
-            const tabs = Array.from(strip?.querySelectorAll<HTMLElement>('[role="tab"]') ?? []);
-            const index = tabs.indexOf(event.currentTarget as HTMLElement);
-            if (index < 0 || tabs.length === 0) return;
-            event.preventDefault();
-            let next = index;
-            if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
-            else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
-            else if (event.key === "Home") next = 0;
-            else next = tabs.length - 1;
-            if (next === index) return;
-            tabs[next].focus();
-            const nextItem = props.items[next];
-            if (nextItem) props.onActivate(nextItem.id);
-          }}
-        >
-          <span class="editor-tab-name">{item.label}</span>
-          {item.dirty ? (
-            <span class="editor-tab-dot" aria-label="Unsaved changes" title="Unsaved changes">●</span>
-          ) : null}
-          {props.onClose ? (
-            <button
-              class="editor-tab-close"
-              aria-label={`Close ${item.label}${item.dirty ? " (unsaved changes)" : ""}`}
-              title="Close tab"
-              onClick={(event: any) => {
-                event.stopPropagation();
-                props.onClose?.(item.id);
-              }}
-            >
-              ×
-            </button>
-          ) : null}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-export default Tabs;
+// Editor tab strip lives in EditorTabs.tsx; re-exported here for existing imports.
+export { Tabs, type TabsProps, type TabItem, type TabGroupRef } from "./EditorTabs";

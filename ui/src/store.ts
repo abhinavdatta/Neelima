@@ -79,6 +79,10 @@ export interface State {
   editorDocs: import("./editorTabs").DocRec[];
   editorActivePath: string;
   editorWorkspaceTag: string | null;
+  /** Named, coloured tab groups for the open editor tabs. */
+  editorTabGroups: import("./editorTabs").TabGroup[];
+  /** User preference: the left navigation rail shows icons only. */
+  sidebarCollapsed: boolean;
   /// CP9: explicit, one-shot editor context attached to the next prompt. The
   /// workspace is stored on every item; only the current workspace's items are
   /// displayed or sent. Cleared on task reset and after an accepted prompt.
@@ -148,6 +152,8 @@ const initial: State = {
   editorDocs: [],
   editorActivePath: "",
   editorWorkspaceTag: null,
+  editorTabGroups: [],
+  sidebarCollapsed: false,
   editorContexts: [],
   agentChanges: [],
   agentHandledKeys: [],

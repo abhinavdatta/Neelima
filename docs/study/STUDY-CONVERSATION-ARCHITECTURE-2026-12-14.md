@@ -1,6 +1,6 @@
 # Study Mode — Conversation-First Architecture Proposal
 
-> **Where this landed (added 2026-12-15, v0.8.4):** the conversation-first
+> **Where this landed (added 2026-12-16, v0.8.0):** the conversation-first
 > direction below is what got built on desktop — Study has a persistent chat
 > per document, a mode-gated Rust request path (`ui_study_ask`), and one
 > shared Settings dialog. A browser chat signed in with your own account
