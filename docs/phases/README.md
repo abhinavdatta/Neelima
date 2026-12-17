@@ -1,6 +1,6 @@
 # Phase documentation
 
-Phase records are grouped in a dedicated folder for each project phase. Older root-level filenames are short compatibility pointers; the maintained reports live in the folders below. The consolidated documents summarize related work, while the linked reports retain their detailed implementation and acceptance records.
+Phase records are grouped in a dedicated folder for each project phase. The consolidated documents summarize related work, while the linked reports retain their detailed implementation and acceptance records.
 
 - [Phase 0](phase-0/PHASE-0-REPORT.md)
 - [Phase 0 spike runs](phase-0/PHASE-0-SPIKE-CONSOLIDATED.md)
