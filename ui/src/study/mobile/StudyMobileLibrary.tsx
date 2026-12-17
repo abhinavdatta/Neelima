@@ -8,7 +8,6 @@ import {
   addDocument,
   addSubject,
   cardStats,
-  documentTitleFromFile,
   formatStudyDuration,
   removeCard,
   removeDocument,
@@ -17,7 +16,15 @@ import {
 } from "../studyData";
 import type { StudyData, StudyDocument, StudyKind } from "../studyData";
 import { deleteStudyFile, saveStudyFile } from "../studyFiles";
-import { extractAttachment, validateAttachment } from "../../attachments";
+import { prepareStudyImport } from "../studyImport";
+import {
+  MAX_STUDY_FILE_BYTES,
+  STUDY_ACCEPT,
+  documentFormat,
+  formatLabel,
+  formatIcon,
+  needsStoredBytes,
+} from "../studyFormats";
 
 const formatDate = (timestamp: number) => new Date(timestamp).toLocaleDateString();
 
@@ -53,6 +60,7 @@ export function StudyMobileLibrary({
   const [newBack, setNewBack] = useState("");
   const [newCardKind, setNewCardKind] = useState<"card" | "question">("card");
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [confirmDeleteSubject, setConfirmDeleteSubject] = useState(false);
 
   const now = Date.now();
   const stats = studyStats(data, now);
@@ -77,40 +85,48 @@ export function StudyMobileLibrary({
 
   const importFile = async (file: File | null) => {
     if (!file || !activeSubject) return;
-    const check = validateAttachment(file, 0);
-    if (check.error) {
-      onNotice(check.error, "warn");
-      return;
-    }
     setImporting(true);
     try {
-      const extracted = await extractAttachment(file);
-      const text = extracted.text.trim();
-      if (!text) {
-        onNotice("No readable text in this file. A scanned PDF needs a text copy.", "warn");
+      const existing = data.documents.filter((item) => item.subjectId === activeSubject.id);
+      const prepared = await prepareStudyImport(file, existing);
+      if (prepared.error) {
+        onNotice(prepared.error, "warn");
         return;
       }
-      const title = documentTitleFromFile(file.name);
-      if (extracted.truncated || text.length > MAX_DOCUMENT_TEXT) {
-        onNotice(
-          `“${title}” is longer than ${MAX_DOCUMENT_TEXT.toLocaleString()} characters, so it was not imported. Split the file or paste the part you need.`,
-          "warn",
-        );
+      if (prepared.duplicate) {
+        onNotice(`“${prepared.duplicate.title}” is already in this subject. Opened the existing file.`);
+        onOpenDocument(prepared.duplicate.id);
         return;
       }
-      const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
-      const isPdf = extension === "pdf" || file.type === "application/pdf";
-      const added = addDocument(data, { subjectId: activeSubject.id, title, text, kind: isPdf ? "pdf" : "text" }, Date.now());
+      const format = prepared.format!;
+      const title = prepared.title!;
+      const added = addDocument(
+        data,
+        {
+          subjectId: activeSubject.id,
+          title,
+          text: prepared.text!,
+          kind: format === "pdf" ? "pdf" : "text",
+          format,
+          sourceName: prepared.sourceName,
+          sourceSize: prepared.sourceSize,
+        },
+        Date.now(),
+      );
       if (!commit(added)) return;
       const document = added.value;
-      if (document && isPdf) {
+      if (document && needsStoredBytes(format)) {
         try {
           await saveStudyFile(document.id, await file.arrayBuffer(), file.name);
         } catch {
-          onNotice(`“${title}” was added, but its PDF pages could not be stored. The text is still usable.`, "warn");
+          onNotice(`“${title}” was added, but its original file could not be stored. The extracted text is still usable.`, "warn");
         }
       }
-      onNotice(`Added “${title}”.`);
+      onNotice(
+        prepared.truncated
+          ? `Added “${title}”. The full file is shown; questions use the first ${MAX_DOCUMENT_TEXT.toLocaleString()} characters.`
+          : `Added “${title}”.`,
+      );
       if (document) onOpenDocument(document.id);
     } catch (error) {
       onNotice(`Could not read that file: ${String(error)}`, "warn");
@@ -144,7 +160,7 @@ export function StudyMobileLibrary({
 
   const removeDoc = (document: StudyDocument) => {
     onChange(removeDocument(data, document.id));
-    if (document.kind === "pdf") void deleteStudyFile(document.id);
+    void deleteStudyFile(document.id);
     onNotice(`Removed “${document.title}”.`);
   };
 
@@ -231,7 +247,7 @@ export function StudyMobileLibrary({
                         }
                         setConfirmDelete(null);
                         for (const document of data.documents.filter((item) => item.subjectId === subject.id)) {
-                          if (document.kind === "pdf") void deleteStudyFile(document.id);
+                          void deleteStudyFile(document.id);
                         }
                         onChange(removeSubject(data, subject.id));
                         onNotice(`Removed “${subject.name}” and its material.`);
@@ -280,18 +296,42 @@ export function StudyMobileLibrary({
         </button>
       </div>
 
+      <div class="study-m-inline-actions">
+        <button
+          class="study-m-secondary study-danger"
+          type="button"
+          onClick={() => {
+            if (!confirmDeleteSubject) {
+              setConfirmDeleteSubject(true);
+              return;
+            }
+            for (const document of subjectDocuments) void deleteStudyFile(document.id);
+            onChange(removeSubject(data, activeSubject.id));
+            setConfirmDeleteSubject(false);
+            onSelectSubject(null);
+            onNotice(`Removed “${activeSubject.name}” and its material.`);
+          }}
+        >
+          {confirmDeleteSubject ? "Confirm delete subject" : "Delete subject"}
+        </button>
+        {confirmDeleteSubject ? (
+          <button class="study-m-secondary" type="button" onClick={() => setConfirmDeleteSubject(false)}>Cancel</button>
+        ) : null}
+      </div>
+
       <details class="study-m-card study-m-add">
-        <summary><span><Icon name="add" size={17} /> Add material</span><small>PDF, DOCX, TXT, MD, CSV, JSON</small></summary>
+        <summary><span><Icon name="add" size={17} /> Add material</span><small>PDF, Word, Slides, Sheets, images</small></summary>
         <div class="study-m-add-body">
           <p class="study-m-muted-line">
-            Files up to 15 MB, with up to {MAX_DOCUMENT_TEXT.toLocaleString()} characters of text. The text stays in this app.
+            Files up to {Math.round(MAX_STUDY_FILE_BYTES / (1024 * 1024))} MB. Files stay on this computer; the first{" "}
+            {MAX_DOCUMENT_TEXT.toLocaleString()} characters of text are used for questions and search.
           </p>
           <label class="study-m-file-field">
             <span>Choose a file</span>
             <input
               type="file"
               aria-label="Import study material"
-              accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json"
+              accept={STUDY_ACCEPT}
               onChange={(event: any) => {
                 const file = event.currentTarget.files?.[0] ?? null;
                 void importFile(file);
@@ -343,12 +383,12 @@ export function StudyMobileLibrary({
             {subjectDocuments.map((document) => (
               <li class="study-m-card study-m-doc-row" key={document.id}>
                 <button class="study-m-doc-open" type="button" onClick={() => onOpenDocument(document.id)}>
-                  <span class="study-m-row-icon" aria-hidden="true"><Icon name="file" size={18} /></span>
+                  <span class="study-m-row-icon" aria-hidden="true"><Icon name={formatIcon(documentFormat(document))} size={18} /></span>
                   <span class="study-m-row-main">
                     <b>{document.title}</b>
                     <small>
-                      {document.kind === "pdf" ? `PDF${document.pages > 0 ? ` · ${document.pages} pages` : ""} · ` : "Text · "}
-                      {document.text.length.toLocaleString()} characters · added {formatDate(document.addedAt)}
+                      {formatLabel(documentFormat(document))}{document.kind === "pdf" && document.pages > 0 ? ` · ${document.pages} pages` : ""}{" "}
+                      {document.text ? `· ${document.text.length.toLocaleString()} characters · ` : "· "}added {formatDate(document.addedAt)}
                     </small>
                   </span>
                   <Icon name="chevron-right" size={17} />

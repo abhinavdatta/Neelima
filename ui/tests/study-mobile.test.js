@@ -312,7 +312,7 @@ test("Chats creates a conversation, reopens it, sends only on submit and preserv
   // New chat + first question creates a conversation and awaits the answer.
   click(byAria(root, "New chat"));
   await until("new chat", () => assert.equal(q(".study-m-chat-head-main h1", root).textContent.trim(), "New chat"));
-  await until("provider ready", () => assert.equal(q(".study-m-model select", root).value, "ollama"));
+  await until("provider ready", () => assert.equal(q(".study-m-model .study-model-button", root).getAttribute("data-value"), "ollama"));
   await typeInto(q(".study-m-composer textarea", root), "What are the chambers?");
   submit(q(".study-m-composer", root));
   await until("answer saved", () => assert.ok(q(".study-m-chat-log", root).textContent.includes("Mock answer")));
@@ -341,7 +341,7 @@ test("Stop is a real mode-gated action during generation and leaves the question
   await until("history", () => assert.ok(q(".study-m-chats", root)));
   click(q(".study-m-chat-card-open", root));
   await until("conversation", () => assert.ok(q(".study-m-chat", root)));
-  await until("provider ready", () => assert.equal(q(".study-m-model select", root).value, "ollama"));
+  await until("provider ready", () => assert.equal(q(".study-m-model .study-model-button", root).getAttribute("data-value"), "ollama"));
   await typeInto(q(".study-m-composer textarea", root), "Hold this answer");
   submit(q(".study-m-composer", root));
   await until("pending and Stop button", () => assert.ok(byAria(root, "Stop generating")));
@@ -542,9 +542,17 @@ test("A browser chat is offered in Study, opens its window and answers through t
   await until("history", () => assert.ok(q(".study-m-chats", root)));
   click(q(".study-m-chat-card-open", root));
   await until("conversation", () => assert.ok(q(".study-m-chat", root)));
-  await until("browser provider selected", () => assert.equal(q(".study-m-model select", root).value, "web:web-1"));
-  const option = qa(".study-m-model select option", root).find((el) => el.value === "web:web-1");
-  assert.equal(option.textContent.trim(), "ChatGPT · Browser chat");
+  await until("browser provider selected", () => assert.equal(q(".study-m-model .study-model-button", root).getAttribute("data-value"), "web:web-1"));
+  const trigger = q(".study-m-model .study-model-button", root);
+  assert.equal(trigger.querySelector(".study-model-value").textContent.trim(), "ChatGPT · Browser chat");
+  assert.equal(q(".study-m-model select", root), null, "the native select is replaced by the themed picker");
+  click(trigger);
+  await until("themed model list", () => assert.ok(q(".study-m-model .study-model-list[role=listbox]", root)));
+  const option = qa(".study-m-model .study-model-option", root).find((el) => el.getAttribute("data-value") === "web:web-1");
+  assert.ok(option, "the browser chat is a listbox option");
+  assert.equal(option.querySelector(".study-model-option-label").textContent.trim(), "ChatGPT");
+  assert.equal(option.querySelector(".study-model-option-model").textContent.trim(), "Browser chat");
+  click(trigger);
 
   // The window button opens the Study browser window and asks Rust to show it.
   click(byAria(root, "Open the ChatGPT window"));

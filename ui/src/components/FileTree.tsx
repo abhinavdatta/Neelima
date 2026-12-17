@@ -24,9 +24,12 @@ import {
   changeSummary, mergeListing, reconcileDocsAfterExternalWrite, refreshDirFor,
 } from "../agentChanges";
 import {
-  DocRec, SAVE_CONFLICT_PREFIX, closeDocument, cycleActive,
-  docsAfterConflictRebase, docsAfterSave, docDir, docName, docDirty, openDocument, tabKeyAction,
+  DocRec, SAVE_CONFLICT_PREFIX, TabGroup, assignTabGroup, closeDocument, createTabGroup, cycleActive,
+  docsAfterConflictRebase, docsAfterSave, docDir, docName, docDirty, normalizeTabColor, openDocument,
+  pruneEmptyGroups, removeTabGroup, renameTabGroup, reorderTabs, setTabColor, setTabGroupCollapsed,
+  setTabGroupColor, setTabName, tabDisplayName, tabKeyAction, tabPreviewText,
 } from "../editorTabs";
+import { readTabSession, writeTabSession } from "../tabSession";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
 import { ContextMenu } from "./ContextMenu";
@@ -155,6 +158,7 @@ export function FileTree() {
   }, []);
 
   const docs: DocRec[] = s.editorDocs ?? [];
+  const tabGroups: TabGroup[] = s.editorTabGroups ?? [];
   const activeDoc = s.editorActivePath ? docs.find((d) => d.path === s.editorActivePath) ?? null : null;
   const active = activeDoc?.path ?? "";
   const editorOpen = docs.length > 0;
@@ -164,7 +168,61 @@ export function FileTree() {
   // same path also has an open tab (which may hold unsaved edits).
   const selectedDirty = selectedPath ? dirtyPaths.includes(selectedPath) : false;
 
-  const setDocs = (d: DocRec[], act: string) => setState({ editorDocs: d, editorActivePath: act });
+  const setDocs = (d: DocRec[], act: string) => setState({
+    editorDocs: d,
+    editorActivePath: act,
+    editorTabGroups: pruneEmptyGroups(getState().editorTabGroups ?? [], d),
+  });
+
+  // Restore the previous tab session (paths and group metadata only) once the
+  // workspace is known. Files are re-read from disk, so drafts never persist.
+  const restoredSession = useRef(false);
+  useEffect(() => {
+    const workspaceTag = s.activeWorkspacePath;
+    if (!workspaceTag || restoredSession.current) return;
+    if ((getState().editorDocs ?? []).length > 0) { restoredSession.current = true; return; }
+    restoredSession.current = true;
+    const session = readTabSession();
+    if (!session || session.workspaceTag !== workspaceTag || session.docs.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      let restored: DocRec[] = [];
+      for (const meta of session.docs) {
+        try {
+          const exact = await cmd.fileText(meta.path);
+          const opened = openDocument(restored, meta.path, exact.content);
+          restored = opened.docs.map((item) => item.path === meta.path
+            ? { ...item, tabName: meta.tabName, tabColor: meta.tabColor ?? null, groupId: meta.groupId ?? null }
+            : item);
+        } catch {
+          // A file that vanished since the last session is skipped quietly.
+        }
+      }
+      if (cancelled || restored.length === 0) return;
+      const groups = pruneEmptyGroups(session.groups, restored);
+      const activePath = restored.some((doc) => doc.path === session.activePath) ? session.activePath : restored[restored.length - 1].path;
+      setState({ editorDocs: restored, editorActivePath: activePath, editorWorkspaceTag: workspaceTag, editorTabGroups: groups });
+    })();
+    return () => { cancelled = true; };
+  }, [s.activeWorkspacePath]);
+
+  // Persist tab metadata whenever the session changes.
+  useEffect(() => {
+    const workspaceTag = s.activeWorkspacePath;
+    if (!workspaceTag || s.editorWorkspaceTag !== workspaceTag) return;
+    writeTabSession({
+      version: 1,
+      workspaceTag,
+      activePath: active,
+      docs: docs.map((doc) => ({
+        path: doc.path,
+        tabName: doc.tabName,
+        tabColor: doc.tabColor ?? null,
+        groupId: doc.groupId ?? null,
+      })),
+      groups: tabGroups,
+    });
+  }, [s.activeWorkspacePath, s.editorWorkspaceTag, active, docs, tabGroups]);
 
   /**
    * Activate an already-open document. Always reads the CURRENT store rather
@@ -210,7 +268,7 @@ export function FileTree() {
   // would silently point into another tree) and every cached preview.
   useEffect(() => {
     if (s.editorWorkspaceTag !== null && s.activeWorkspacePath !== s.editorWorkspaceTag) {
-      setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null });
+      setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null, editorTabGroups: [] });
       clearPreview();
       setSelectedPath("");
       setMenu(null);
@@ -549,6 +607,7 @@ export function FileTree() {
         setState({
           editorDocs: remaining,
           editorActivePath: activePath === path ? (remaining[remaining.length - 1]?.path ?? "") : activePath,
+          editorTabGroups: pruneEmptyGroups(getState().editorTabGroups ?? [], remaining),
         });
       }
       clearPreview();
@@ -1016,7 +1075,7 @@ export function FileTree() {
                     const firstDirty = docs.find(docDirty);
                     if (firstDirty) { closeOpener.current = document.activeElement; setConfirmClose(firstDirty.path); return; }
                     // Clean close-all: unmounting disposes every view.
-                    setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null, editorCursor: null });
+                    setState({ editorDocs: [], editorActivePath: "", editorWorkspaceTag: null, editorTabGroups: [], editorCursor: null });
                     clearPreview();
                   }}><Icon name="close" size={14} /> Close all</button>
               </>
@@ -1044,14 +1103,63 @@ export function FileTree() {
           </div>
         ) : null}
         {editorOpen ? <div class="fw-tabs"><Tabs ariaLabel="Open documents" active={active}
-          items={docs.map((d) => ({
-            id: d.path,
-            label: docName(d.path),
-            title: `${d.path}${docDirty(d) ? " — unsaved changes" : ""}`,
-            dirty: docDirty(d),
-          }))}
+          groups={tabGroups}
+          items={docs.map((d) => {
+            const group = d.groupId ? tabGroups.find((g) => g.id === d.groupId) ?? null : null;
+            return {
+              id: d.path,
+              label: tabDisplayName(d),
+              fileName: docName(d.path),
+              customLabel: d.tabName ?? "",
+              title: `${d.path}${docDirty(d) ? " — unsaved changes" : ""}`,
+              dirty: docDirty(d),
+              color: normalizeTabColor(d.tabColor ?? group?.color ?? null),
+              group: group ? { id: group.id, name: group.name, color: group.color, collapsed: group.collapsed === true } : null,
+              preview: tabPreviewText(d),
+            };
+          })}
           onActivate={(p) => { setSelectedPath(p); activateOpenDoc(p); }}
-          onClose={requestCloseDocument} /></div> : null}
+          onClose={requestCloseDocument}
+          onRenameTab={(p, name) => setState({ editorDocs: setTabName(getState().editorDocs ?? [], p, name) })}
+          onSetTabColor={(p, color) => setState({ editorDocs: setTabColor(getState().editorDocs ?? [], p, color) })}
+          onAssignTabGroup={(p, groupId) => {
+            const nextDocs = assignTabGroup(getState().editorDocs ?? [], p, groupId);
+            setState({
+              editorDocs: nextDocs,
+              editorTabGroups: pruneEmptyGroups(getState().editorTabGroups ?? [], nextDocs),
+            });
+          }}
+          onToggleGroup={(groupId, collapsed) => setState({
+            editorTabGroups: setTabGroupCollapsed(getState().editorTabGroups ?? [], groupId, collapsed),
+          })}
+          onReorderTab={(fromId, targetId, place) => {
+            const currentDocs = getState().editorDocs ?? [];
+            const target = currentDocs.find((doc) => doc.path === targetId);
+            if (!target) return;
+            const moved = reorderTabs(currentDocs, fromId, targetId, place);
+            const nextDocs = assignTabGroup(moved, fromId, target.groupId ?? null);
+            setState({
+              editorDocs: nextDocs,
+              editorTabGroups: pruneEmptyGroups(getState().editorTabGroups ?? [], nextDocs),
+            });
+          }}
+          onCreateGroup={(p, name, color) => {
+            const created = createTabGroup(getState().editorTabGroups ?? [], name, color);
+            if (!created) {
+              toast("warn", "Enter a group name first. Up to 8 groups can be open.");
+              return;
+            }
+            setState({
+              editorTabGroups: created.groups,
+              editorDocs: assignTabGroup(getState().editorDocs ?? [], p, created.group.id),
+            });
+          }}
+          onRenameGroup={(groupId, name) => setState({ editorTabGroups: renameTabGroup(getState().editorTabGroups ?? [], groupId, name) })}
+          onSetGroupColor={(groupId, color) => setState({ editorTabGroups: setTabGroupColor(getState().editorTabGroups ?? [], groupId, color) })}
+          onDeleteGroup={(groupId) => {
+            const next = removeTabGroup(getState().editorTabGroups ?? [], getState().editorDocs ?? [], groupId);
+            setState({ editorTabGroups: next.groups, editorDocs: next.docs });
+          }} /></div> : null}
         {pane}
         {editorOpen ? (
           <div class="doc-editors" style={`${previewShown ? "display:none;" : ""}--editor-font-size:${editorPrefs.font_size}px`}>

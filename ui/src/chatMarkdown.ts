@@ -21,7 +21,7 @@ export type InlineNode =
   | { type: "strong"; children: InlineNode[] }
   | { type: "em"; children: InlineNode[] }
   | { type: "link"; children: InlineNode[]; destination: string }
-  | { type: "image"; alt: string };
+  | { type: "image"; alt: string; destination?: string };
 
 export type MarkdownBlock =
   | { type: "paragraph"; children: InlineNode[] }
@@ -148,7 +148,7 @@ function findClosing(source: string, marker: string, from: number): number {
 
 /** Parse inline content. Unknown or incomplete constructs stay literal text,
  *  which is the safe default for model output. */
-function parseInlineDepth(source: string, depth: number): InlineNode[] {
+function parseInlineDepth(source: string, depth: number, media = false): InlineNode[] {
   // Bounded recursion: deeply nested formatting degrades to literal text.
   if (depth > 8) return [text(source)];
   const nodes: InlineNode[] = [];
@@ -190,7 +190,8 @@ function parseInlineDepth(source: string, depth: number): InlineNode[] {
       const end = close === -1 ? -1 : source.indexOf(")", close + 2);
       if (close !== -1 && end !== -1) {
         const alt = source.slice(index + 2, close).trim();
-        appendInline(nodes, { type: "image", alt });
+        const destination = source.slice(close + 2, end).trim();
+        appendInline(nodes, media ? { type: "image", alt, destination } : { type: "image", alt });
         index = end + 1;
         continue;
       }
@@ -207,7 +208,7 @@ function parseInlineDepth(source: string, depth: number): InlineNode[] {
         const destination = source.slice(close + 2, end).trim();
         appendInline(nodes, {
           type: "link",
-          children: parseInlineDepth(label, depth + 1),
+          children: parseInlineDepth(label, depth + 1, media),
           destination,
         });
         index = end + 1;
@@ -223,7 +224,7 @@ function parseInlineDepth(source: string, depth: number): InlineNode[] {
       if (close !== -1) {
         appendInline(nodes, {
           type: "strong",
-          children: parseInlineDepth(source.slice(index + 2, close), depth + 1),
+          children: parseInlineDepth(source.slice(index + 2, close), depth + 1, media),
         });
         index = close + 2;
         continue;
@@ -241,7 +242,7 @@ function parseInlineDepth(source: string, depth: number): InlineNode[] {
       if (underscoreBoundary && close !== -1 && source[close + 1] !== char) {
         appendInline(nodes, {
           type: "em",
-          children: parseInlineDepth(source.slice(index + 1, close), depth + 1),
+          children: parseInlineDepth(source.slice(index + 1, close), depth + 1, media),
         });
         index = close + 1;
         continue;
@@ -259,8 +260,8 @@ function parseInlineDepth(source: string, depth: number): InlineNode[] {
 }
 
 /** Parse inline Markdown without any block structure. */
-export function parseInline(source: string): InlineNode[] {
-  return parseInlineDepth(source ?? "", 0);
+export function parseInline(source: string, options?: { media?: boolean }): InlineNode[] {
+  return parseInlineDepth(source ?? "", 0, options?.media === true);
 }
 
 /**
@@ -269,7 +270,9 @@ export function parseInline(source: string): InlineNode[] {
  * regular expression. Unclosed fences consume the remaining text as code,
  * which preserves the content and cannot execute it.
  */
-export function parseMarkdown(source: string): ParsedMarkdown {
+export function parseMarkdown(source: string, options?: { media?: boolean }): ParsedMarkdown {
+  const media = options?.media === true;
+  const inline = (value: string) => parseInlineDepth(value, 0, media);
   const input = typeof source === "string" ? source.replace(/\r\n?/g, "\n") : "";
   if (input.length > MARKDOWN_MAX_CHARS) return { blocks: [], tooLarge: true };
 
@@ -298,7 +301,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
 
     const heading = headingAt(lines[index]);
     if (heading) {
-      blocks.push({ type: "heading", level: heading.level, children: parseInline(heading.text) });
+      blocks.push({ type: "heading", level: heading.level, children: inline(heading.text) });
       index += 1;
       continue;
     }
@@ -309,11 +312,11 @@ export function parseMarkdown(source: string): ParsedMarkdown {
       const columnCount = Math.max(headerCells.length, table.align.length);
       const normalize = (cells: string[]): string[] =>
         Array.from({ length: columnCount }, (_, column) => cells[column] ?? "");
-      const header = normalize(headerCells).map((cell) => parseInline(cell));
+      const header = normalize(headerCells).map((cell) => inline(cell));
       const rows: InlineNode[][][] = [];
       index += 2;
       while (index < lines.length && !blank(lines[index]) && lines[index].includes("|")) {
-        rows.push(normalize(splitRow(lines[index])).map((cell) => parseInline(cell)));
+        rows.push(normalize(splitRow(lines[index])).map((cell) => inline(cell)));
         index += 1;
       }
       blocks.push({ type: "table", align: table.align, header, rows });
@@ -326,7 +329,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
         quoted.push(quoteText(lines[index]));
         index += 1;
       }
-      blocks.push({ type: "blockquote", children: parseInline(quoted.join("\n")) });
+      blocks.push({ type: "blockquote", children: inline(quoted.join("\n")) });
       continue;
     }
 
@@ -336,7 +339,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
       while (index < lines.length) {
         const item = listItemAt(lines[index]);
         if (!item || item.ordered !== firstItem.ordered) break;
-        items.push(parseInline(item.text));
+        items.push(inline(item.text));
         index += 1;
       }
       blocks.push({ type: "list", ordered: firstItem.ordered, items });
@@ -349,7 +352,7 @@ export function parseMarkdown(source: string): ParsedMarkdown {
       paragraph.push(lines[index]);
       index += 1;
     }
-    blocks.push({ type: "paragraph", children: parseInline(paragraph.join("\n")) });
+    blocks.push({ type: "paragraph", children: inline(paragraph.join("\n")) });
   }
 
   return { blocks, tooLarge: false };

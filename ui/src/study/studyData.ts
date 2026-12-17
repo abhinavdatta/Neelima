@@ -7,6 +7,7 @@
  * Study data is namespaced and separate from Coding state: subjects, materials
  * and study sessions never touch workspaces, tasks or the Coding store.
  */
+import { isStudyDocFormat, type StudyDocFormat } from "./studyFormats";
 
 export type StudyKind = "focus" | "review";
 
@@ -25,13 +26,20 @@ export interface StudyDocument {
   title: string;
   text: string;
   addedAt: number;
-  /** A PDF keeps its original bytes in the renderer file store; text material
-   *  has no pages. Older records without the field read as text. */
+  /** A binary document (PDF, DOCX, PPTX, XLSX, ODF, image…) keeps its original
+   *  bytes in the renderer file store; text material has no pages. Older
+   *  records without the field read as text. */
   kind: StudyDocumentKind;
-  /** Number of PDF pages, or 0 while it is not known yet. */
+  /** Number of PDF pages or presentation slides, or 0 while unknown. */
   pages: number;
   /** The student's notes for this document. */
   notes: string;
+  /** Detected format for the unified document renderer. Older records omit
+   *  it and fall back to kind (pdf or plain text). */
+  format?: StudyDocFormat;
+  /** Original file name and byte size, kept for display and duplicate detection. */
+  sourceName?: string;
+  sourceSize?: number;
 }
 
 export type StudyMessageRole = "user" | "assistant";
@@ -223,16 +231,25 @@ export function normalizeStudyData(raw: unknown, now = Date.now()): StudyData {
     const subjectId = cleanText(item.subjectId, 64);
     if (!subjectIds.has(subjectId)) continue;
     const text = cleanText(item.text, MAX_STORED_DOCUMENT_TEXT);
-    if (!text) continue;
+    const kind: StudyDocumentKind = item.kind === "pdf" ? "pdf" : "text";
+    const format: StudyDocFormat | undefined = isStudyDocFormat(item.format) ? item.format : undefined;
+    // A scanned PDF or an image legitimately has no extracted text: the
+    // viewer renders its stored bytes. Other material needs readable text.
+    if (!text && kind !== "pdf" && format !== "image") continue;
+    const sourceName = cleanText(item.sourceName, 240);
+    const sourceSize = Math.max(0, Math.round(Number(item.sourceSize) || 0));
     documents.push({
       id: cleanText(item.id, 64) || studyId("document"),
       subjectId,
       title: cleanText(item.title, MAX_DOCUMENT_TITLE) || "Untitled material",
       text,
       addedAt: stamp(item.addedAt) || now,
-      kind: item.kind === "pdf" ? "pdf" : "text",
+      kind,
       pages: Math.max(0, Math.min(10_000, Math.round(Number(item.pages) || 0))),
       notes: cleanKeep(item.notes, MAX_DOCUMENT_NOTES),
+      ...(format ? { format } : {}),
+      ...(sourceName ? { sourceName } : {}),
+      ...(sourceSize > 0 ? { sourceSize } : {}),
     });
     if (documents.length === MAX_DOCUMENTS) break;
   }
@@ -379,14 +396,25 @@ export function removeSubject(data: StudyData, subjectId: string): StudyData {
 
 export function addDocument(
   data: StudyData,
-  input: { subjectId: string; title: string; text: string; kind?: StudyDocumentKind; pages?: number },
+  input: {
+    subjectId: string;
+    title: string;
+    text: string;
+    kind?: StudyDocumentKind;
+    pages?: number;
+    format?: StudyDocFormat;
+    sourceName?: string;
+    sourceSize?: number;
+  },
   now = Date.now(),
 ): StudyChange<StudyDocument> {
   if (!data.subjects.some((subject) => subject.id === input.subjectId)) {
     return { ok: false, data, error: "Choose a subject first." };
   }
+  const kind: StudyDocumentKind = input.kind === "pdf" ? "pdf" : "text";
   const text = cleanText(input.text, MAX_STORED_DOCUMENT_TEXT);
-  if (!text) return { ok: false, data, error: "This material has no readable text." };
+  const fileCanBeEmpty = kind === "pdf" || input.format === "image";
+  if (!text && !fileCanBeEmpty) return { ok: false, data, error: "This material has no readable text." };
   // Refused, never cut: a silently shortened chapter is worse than a refusal.
   if (text.length > MAX_DOCUMENT_TEXT) {
     return {
@@ -398,15 +426,20 @@ export function addDocument(
   if (data.documents.length >= MAX_DOCUMENTS) {
     return { ok: false, data, error: `You can keep up to ${MAX_DOCUMENTS} materials.` };
   }
+  const sourceName = cleanText(input.sourceName, 240);
+  const sourceSize = Math.max(0, Math.round(Number(input.sourceSize) || 0));
   const document: StudyDocument = {
     id: studyId("document"),
     subjectId: input.subjectId,
     title: cleanText(input.title, MAX_DOCUMENT_TITLE) || "Untitled material",
     text,
     addedAt: now,
-    kind: input.kind === "pdf" ? "pdf" : "text",
+    kind,
     pages: Math.max(0, Math.min(10_000, Math.round(Number(input.pages) || 0))),
     notes: "",
+    ...(input.format && isStudyDocFormat(input.format) ? { format: input.format } : {}),
+    ...(sourceName ? { sourceName } : {}),
+    ...(sourceSize > 0 ? { sourceSize } : {}),
   };
   return { ok: true, data: { ...data, documents: [...data.documents, document] }, value: document };
 }

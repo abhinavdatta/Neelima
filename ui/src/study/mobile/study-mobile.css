@@ -848,14 +848,20 @@
 #app .study-mobile .study-m-composer textarea:focus-visible { outline: none; }
 #app .study-m-composer-bar { display: flex; align-items: center; gap: 2px; min-width: 0; }
 #app .study-mobile .study-m-model { flex: 0 1 auto; min-width: 0; max-width: 46%; }
-#app .study-mobile .study-m-model select {
+#app .study-mobile .study-m-model .study-model-button {
   width: auto;
   min-height: 40px;
   max-width: 100%;
-  padding: 0 22px 0 10px;
+  padding: 0 12px;
   border-radius: 999px;
   font-size: 11.5px;
 }
+#app .study-mobile .study-m-model .study-model-list {
+  min-width: min(260px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: 300px;
+}
+#app .study-mobile .study-m-model .study-model-option { min-height: 44px; }
 #app .study-m-composer-icon {
   flex: none;
   display: grid;

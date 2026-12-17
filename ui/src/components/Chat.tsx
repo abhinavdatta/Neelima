@@ -14,6 +14,7 @@ import { parseVerdict } from "../verdict";
 import type { TranscriptEntry } from "../types";
 import { providerStateLabel } from "../providerStatus";
 import { executionStatusLabel, formatExecutionDuration, formatExitCode } from "../executionHistory";
+import { userImagesFor } from "../userImageEcho";
 
 export function Chat() {
   const s = useStore();
@@ -69,8 +70,14 @@ function toolArgsText(args: unknown): string {
 
 function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; readOnly: boolean }) {
   if (e.kind === "user_prompt") {
+    const images = userImagesFor(e.text);
     return (
       <div class="bubble-user">
+        {images.length ? (
+          <div class="bubble-images" aria-label="Pasted images">
+            {images.map((src, index) => <img class="bubble-image" key={index} src={src} alt={`Pasted image ${index + 1}`} loading="lazy" />)}
+          </div>
+        ) : null}
         <div class="bubble-text">{e.text}</div>
         <div class="msg-actions"><CopyButton text={e.text} label="Copy message" compact /></div>
       </div>

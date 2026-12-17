@@ -7,8 +7,9 @@ import { setState, useStore } from "../store";
 import { cmd, listen } from "../tauri";
 import { readStudyData, writeStudyData } from "../study/studyStore";
 import { PracticeLoop } from "../study/PracticeLoop";
-import { PdfReader } from "../study/PdfReader";
+import { StudyDocumentView } from "../study/StudyDocumentView";
 import { StudySidebar } from "../study/StudySidebar";
+import { documentFormat, formatBadge, formatIcon, formatLabel } from "../study/studyFormats";
 import { StudyAside } from "../study/StudyAside";
 import type { StudyRightTab } from "../study/StudyAside";
 import { StudyHome } from "../study/StudyHome";
@@ -44,6 +45,14 @@ import type { StudyData, StudyDocument } from "../study/studyData";
 type StudyView = "home" | "library" | "search" | "reader";
 
 type Notice = { tone: "ok" | "warn"; text: string } | null;
+
+interface DocViewState {
+  page: number;
+  zoom: number;
+  sheetIndex: number;
+}
+
+const FRESH_VIEW: DocViewState = { page: 1, zoom: 1, sheetIndex: 0 };
 
 function SearchResults({
   data,
@@ -186,8 +195,30 @@ export function StudyMode({
   const [confirmConversationId, setConfirmConversationId] = useState<string | null>(null);
   const [practice, setPractice] = useState<{ subjectId: string; all: boolean } | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [zoom, setZoom] = useState(1);
-  const [page, setPage] = useState(1);
+  // One view state per open document: switching tabs keeps page, zoom and
+  // selected worksheet for each file.
+  const [docViews, setDocViews] = useState<Record<string, DocViewState>>({});
+  const [slideCounts, setSlideCounts] = useState<Record<string, number>>({});
+  const workspaceRef = useRef<HTMLDivElement | null>(null);
+  const [panelWidths, setPanelWidths] = useState<{ left?: number; right?: number }>({});
+  const activeView = activeDocumentId ? docViews[activeDocumentId] ?? FRESH_VIEW : FRESH_VIEW;
+  const page = activeView.page;
+  const zoom = activeView.zoom;
+  const sheetIndex = activeView.sheetIndex;
+  const patchActiveView = (patch: Partial<DocViewState> | ((view: DocViewState) => DocViewState)) => {
+    const id = activeDocumentId;
+    if (!id) return;
+    setDocViews((views) => {
+      const current = views[id] ?? FRESH_VIEW;
+      const next = typeof patch === "function" ? patch(current) : { ...current, ...patch };
+      return { ...views, [id]: next };
+    });
+  };
+  const setPage = (value: number | ((current: number) => number)) =>
+    patchActiveView((view) => ({ ...view, page: typeof value === "function" ? value(view.page) : value }));
+  const setZoom = (value: number | ((current: number) => number)) =>
+    patchActiveView((view) => ({ ...view, zoom: typeof value === "function" ? value(view.zoom) : value }));
+  const setSheetIndex = (value: number) => patchActiveView((view) => ({ ...view, sheetIndex: value }));
   const [tabFade, setTabFade] = useState({ left: false, right: false });
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const [includeDocument, setIncludeDocument] = useState(true);
@@ -215,6 +246,15 @@ export function StudyMode({
   webProviderNameRef.current = webProviderName;
 
   const activeDocument = data.documents.find((document) => document.id === activeDocumentId) ?? null;
+  const activeFormat = activeDocument ? documentFormat(activeDocument) : null;
+  const activeIsDeck = activeFormat === "pptx" || activeFormat === "odp";
+  const activePageCount = activeDocument
+    ? activeFormat === "pdf"
+      ? activeDocument.pages
+      : activeIsDeck
+        ? slideCounts[activeDocument.id] ?? 0
+        : 0
+    : 0;
   const mobileDocument = mobileDocumentId
     ? data.documents.find((document) => document.id === mobileDocumentId) ?? null
     : null;
@@ -327,8 +367,6 @@ export function StudyMode({
     setActiveDocumentId(documentId);
     setOpenTabs((tabs) => (tabs.includes(documentId) ? tabs : [...tabs, documentId]));
     setView("reader");
-    setPage(1);
-    setZoom(1);
     setIncludeDocument(true);
     if (mobile) {
       setMobileDocumentId(documentId);
@@ -336,15 +374,68 @@ export function StudyMode({
     }
   };
 
+  const startPanelResize = (side: "left" | "right", event: any) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    event.preventDefault();
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const rect = workspace.getBoundingClientRect();
+    const sidebar = workspace.querySelector<HTMLElement>(".study-sidebar");
+    const aside = workspace.querySelector<HTMLElement>(".study-aside");
+    const startX = Number(event.clientX) || 0;
+    const startWidth = side === "left"
+      ? sidebar?.getBoundingClientRect().width ?? 232
+      : aside?.getBoundingClientRect().width ?? 384;
+    const otherWidth = side === "left"
+      ? aside?.getBoundingClientRect().width ?? 0
+      : sidebar?.getBoundingClientRect().width ?? 0;
+    const minWidth = side === "left" ? 180 : 288;
+    const maxWidth = Math.max(minWidth, Math.min(side === "left" ? 340 : 520, rect.width - otherWidth - 380));
+    const move = (ev: any) => {
+      const delta = (Number(ev.clientX) || 0) - startX;
+      const raw = side === "left" ? startWidth + delta : startWidth - delta;
+      const width = Math.round(Math.max(minWidth, Math.min(maxWidth, raw)));
+      setPanelWidths((current) => (current[side] === width ? current : { ...current, [side]: width }));
+    };
+    const stop = () => {
+      globalThis.removeEventListener("pointermove", move);
+      globalThis.removeEventListener("pointerup", stop);
+      globalThis.removeEventListener("pointercancel", stop);
+      globalThis.document.body.classList.remove("study-resizing");
+    };
+    globalThis.document.body.classList.add("study-resizing");
+    globalThis.addEventListener("pointermove", move);
+    globalThis.addEventListener("pointerup", stop);
+    globalThis.addEventListener("pointercancel", stop);
+  };
+  const nudgePanel = (side: "left" | "right", delta: number) => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const current = side === "left"
+      ? workspace.querySelector<HTMLElement>(".study-sidebar")?.getBoundingClientRect().width ?? 232
+      : workspace.querySelector<HTMLElement>(".study-aside")?.getBoundingClientRect().width ?? 384;
+    const width = Math.round(Math.max(side === "left" ? 180 : 288, Math.min(side === "left" ? 340 : 520, current + delta)));
+    setPanelWidths((widths) => ({ ...widths, [side]: width }));
+  };
   const closeTab = (documentId: string) => {
     setOpenTabs((tabs) => {
       const remaining = tabs.filter((id) => id !== documentId);
       if (documentId === activeDocumentId) {
-        const nextId = remaining[0] ?? null;
-        setActiveDocumentId(nextId);
-        setPage(1);
+        setActiveDocumentId(remaining[0] ?? null);
       }
       return remaining;
+    });
+    setDocViews((views) => {
+      if (!(documentId in views)) return views;
+      const next = { ...views };
+      delete next[documentId];
+      return next;
+    });
+    setSlideCounts((counts) => {
+      if (!(documentId in counts)) return counts;
+      const next = { ...counts };
+      delete next[documentId];
+      return next;
     });
   };
 
@@ -503,9 +594,19 @@ export function StudyMode({
         : activeDocument && includeDocument
           ? activeDocument
           : null;
-      const payload = attachmentDocument
-        ? { title: attachmentDocument.title, text: attachmentDocument.text }
-        : null;
+      let payload: { title: string; text: string } | null = null;
+      if (attachmentDocument) {
+        const docFormat = documentFormat(attachmentDocument);
+        let text = attachmentDocument.text;
+        if (docFormat === "pdf" && attachmentDocument.pages > 0) {
+          text = `[Viewer: PDF, page ${page} of ${attachmentDocument.pages}]\n${text}`;
+        } else if (docFormat === "pptx" || docFormat === "odp") {
+          const slides = slideCounts[attachmentDocument.id];
+          text = `[Viewer: presentation, slide ${page}${slides ? ` of ${slides}` : ""}]\n${text}`;
+        }
+        if (!text.trim()) text = `[Viewer: ${formatLabel(docFormat)}; no selectable text was extracted from this file.]`;
+        payload = { title: attachmentDocument.title, text };
+      }
       const answer = await cmd.studyAsk({ providerId, conversationId, question, document: payload, history });
       if (stopRequestedRef.current) {
         say("Answer stopped.");
@@ -569,6 +670,18 @@ export function StudyMode({
     update((latest) => setDocumentPages(latest, activeDocument.id, count));
   };
 
+  const handleDocumentPages = (count: number) => {
+    if (!activeDocument) return;
+    const docFormat = documentFormat(activeDocument);
+    if (docFormat === "pdf") {
+      rememberPages(count);
+    } else {
+      setSlideCounts((counts) =>
+        counts[activeDocument.id] === count ? counts : { ...counts, [activeDocument.id]: count },
+      );
+    }
+  };
+
   const readerBody = () => {
     if (!activeDocument) {
       return (
@@ -580,21 +693,19 @@ export function StudyMode({
         </div>
       );
     }
-    if (activeDocument.kind === "pdf") {
-      return (
-        <div class="study-page-scroll">
-          <PdfReader documentId={activeDocument.id} page={page} zoom={zoom} onPages={rememberPages} />
-        </div>
-      );
-    }
     return (
-      <div class="study-page-scroll">
-        <article class="study-text-page">
-          {activeDocument.text.split(/\n{2,}/).slice(0, 600).map((paragraph, index) => (
-            <p key={index}>{paragraph}</p>
-          ))}
-        </article>
-      </div>
+      <StudyDocumentView
+        key={activeDocument.id}
+        document={activeDocument}
+        zoom={zoom}
+        page={page}
+        sheetIndex={sheetIndex}
+        onPage={setPage}
+        onPages={handleDocumentPages}
+        onSheetIndex={setSheetIndex}
+        onZoom={setZoom}
+        onError={(message) => say(message, "warn")}
+      />
     );
   };
 
@@ -837,10 +948,10 @@ export function StudyMode({
                     type="button"
                     role="tab"
                     aria-selected={document.id === activeDocumentId}
-                    title={document.title}
-                    onClick={() => { setActiveDocumentId(document.id); setPage(1); }}
+                    title={`${document.title} · ${formatLabel(documentFormat(document))}`}
+                    onClick={() => setActiveDocumentId(document.id)}
                   >
-                    <Icon name="file" size={13} />
+                    <Icon name={formatIcon(documentFormat(document))} size={13} />
                     <span>{document.title}</span>
                   </button>
                   <button
@@ -865,7 +976,14 @@ export function StudyMode({
         </div>
       </header>
 
-      <div class={`study-workspace${rightOpen ? "" : " aside-closed"}`}>
+      <div
+        ref={workspaceRef}
+        class={`study-workspace${rightOpen ? "" : " aside-closed"}`}
+        style={{
+          ...(panelWidths.left !== undefined ? { "--study-sidebar-w": `${panelWidths.left}px` } : {}),
+          ...(panelWidths.right !== undefined ? { "--study-aside-w": `${panelWidths.right}px` } : {}),
+        } as any}
+      >
         <StudySidebar
           data={data}
           view={view}
@@ -885,6 +1003,23 @@ export function StudyMode({
           onDeleteConversation={removeConversation}
           onConfirmConversation={setConfirmConversationId}
           onOpenSettings={() => setState({ settingsOpen: true })}
+        />
+
+        <div
+          class="study-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize navigation panel"
+          title="Drag to resize · double-click to reset"
+          tabIndex={0}
+          onPointerDown={(event: any) => startPanelResize("left", event)}
+          onDblClick={() => setPanelWidths((widths) => ({ ...widths, left: undefined }))}
+          onKeyDown={(event: any) => {
+            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              event.preventDefault();
+              nudgePanel("left", event.key === "ArrowRight" ? 16 : -16);
+            }
+          }}
         />
 
         <section class="study-center" aria-label="Study workspace">
@@ -965,24 +1100,35 @@ export function StudyMode({
                       <button type="button" aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(2.5, Math.round((value + 0.1) * 10) / 10))}>+</button>
                     </div>
                     <span class="study-reader-title" title={activeDocument.title}>{activeDocument.title}</span>
-                    {activeDocument.kind === "pdf" && activeDocument.pages > 0 ? (
-                      <div class="study-pager" role="group" aria-label="Pages">
-                        <button type="button" aria-label="Previous page" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
+                    {activeFormat ? <span class="study-reader-format">{formatBadge(activeFormat)}</span> : null}
+                    {activePageCount > 0 ? (
+                      <div class="study-pager" role="group" aria-label={activeIsDeck ? "Slides" : "Pages"}>
+                        <button
+                          type="button"
+                          aria-label={activeIsDeck ? "Previous slide" : "Previous page"}
+                          disabled={page <= 1}
+                          onClick={() => setPage((value) => Math.max(1, value - 1))}
+                        >
                           <Icon name="chevron-left" size={15} />
                         </button>
                         <input
                           type="number"
-                          aria-label="Page number"
+                          aria-label={activeIsDeck ? "Slide number" : "Page number"}
                           min={1}
-                          max={activeDocument.pages}
-                          value={page}
+                          max={activePageCount}
+                          value={Math.min(activePageCount, Math.max(1, page))}
                           onChange={(event: any) => {
                             const next = Number(event.currentTarget.value);
-                            if (Number.isFinite(next)) setPage(Math.min(activeDocument.pages, Math.max(1, Math.round(next))));
+                            if (Number.isFinite(next)) setPage(Math.min(activePageCount, Math.max(1, Math.round(next))));
                           }}
                         />
-                        <span>of {activeDocument.pages}</span>
-                        <button type="button" aria-label="Next page" disabled={page >= activeDocument.pages} onClick={() => setPage((value) => Math.min(activeDocument.pages, value + 1))}>
+                        <span>of {activePageCount}</span>
+                        <button
+                          type="button"
+                          aria-label={activeIsDeck ? "Next slide" : "Next page"}
+                          disabled={page >= activePageCount}
+                          onClick={() => setPage((value) => Math.min(activePageCount, value + 1))}
+                        >
                           <Icon name="chevron-right" size={15} />
                         </button>
                       </div>
@@ -1006,6 +1152,25 @@ export function StudyMode({
             </div>
           ) : null}
         </section>
+
+        {rightOpen ? (
+          <div
+            class="study-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize assistant panel"
+            title="Drag to resize · double-click to reset"
+            tabIndex={0}
+            onPointerDown={(event: any) => startPanelResize("right", event)}
+            onDblClick={() => setPanelWidths((widths) => ({ ...widths, right: undefined }))}
+            onKeyDown={(event: any) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                nudgePanel("right", event.key === "ArrowLeft" ? 16 : -16);
+              }
+            }}
+          />
+        ) : null}
 
         {rightOpen ? (
           <StudyAside

@@ -482,41 +482,260 @@
     return "";
   }
 
-  function serializedAssistantText(node) {
-    var text = node ? (node.innerText || node.textContent || "") : "";
-    var pre = null;
+  // Serialize the assistant content DOM as the small Markdown subset
+  // ChatMarkdown renders. innerText lost list bullets (rendered by CSS), bold
+  // lead-ins, headings and table structure, and inserted blank lines between
+  // list items, so a provider list arrived as one plain paragraph per line.
+  // Walking the DOM keeps those structures. Inline <code> stays plain text:
+  // flattened DIL replies rely on fence-free text for the tool restorer.
+  var MD_BLOCK_TAGS = { P: 1, DIV: 1, SECTION: 1, ARTICLE: 1, HEADER: 1, FOOTER: 1, MAIN: 1, ASIDE: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, UL: 1, OL: 1, LI: 1, BLOCKQUOTE: 1, PRE: 1, TABLE: 1, HR: 1, DL: 1, DT: 1, DD: 1, FIGURE: 1, FIGCAPTION: 1, DETAILS: 1, SUMMARY: 1 };
+  var MD_SKIP_TAGS = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, BUTTON: 1, SVG: 1, TEXTAREA: 1, SELECT: 1, INPUT: 1, IFRAME: 1, CANVAS: 1, VIDEO: 1, AUDIO: 1, FORM: 1, NAV: 1 };
+
+  function mdTag(el) {
+    return el && el.tagName ? String(el.tagName).toUpperCase() : "";
+  }
+
+  function mdSkip(el) {
+    if (!el || el.nodeType !== 1) return true;
+    var tag = mdTag(el);
+    if (MD_SKIP_TAGS[tag]) return true;
     try {
-      pre = node && node.querySelector && node.querySelector("pre");
-    } catch (e) { pre = null; }
-    if (!pre) return stripUiNoise(text);
-    // Fenced content exists: rebuild the message block by block.
-    var out = "";
-    var walk = function (el, insidePreHeader) {
-      var kids = el.childNodes;
-      for (var i = 0; i < kids.length; i++) {
-        var ch = kids[i];
-        if (ch.nodeType === 3) {
-          out += ch.nodeValue || "";
-        } else if (ch.nodeType !== 1) {
-          // comments etc.
-        } else if (isPreNode(ch)) {
-          var lang = preLangOf(ch) || insidePreHeader || "";
-          var codeEl = ch.querySelector("code") || ch;
-          var body = (codeEl.textContent || "").replace(/\n$/, "");
-          out += "```" + lang + "\n" + body + "\n```\n";
-        } else {
-          var hasDeepPre = false;
-          try { hasDeepPre = !!ch.querySelector("pre"); } catch (e) {}
-          if (hasDeepPre) {
-            walk(ch, insidePreHeader);
-          } else {
-            out += (ch.innerText || ch.textContent || "");
-          }
-        }
+      if (el.getAttribute) {
+        if (el.getAttribute("aria-hidden") === "true") return true;
+        if (el.getAttribute("hidden") !== null) return true;
+        if (el.getAttribute("role") === "button") return true;
       }
+      var cls = typeof el.className === "string" ? el.className : "";
+      if (/\b(katex-mathml|sr-only|visually-hidden|screen-reader)\b/.test(cls)) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function mdNormalizeInline(s) {
+    if (!s) return "";
+    s = String(s).replace(/\r\n?/g, "\n");
+    if (!/\S/.test(s)) return " ";
+    if (s.indexOf("\n") !== -1) {
+      return s.split("\n").map(function (line) { return line.replace(/[ \t]+/g, " "); }).join("\n");
+    }
+    return s.replace(/[ \t]+/g, " ");
+  }
+
+  function mdPlain(el) {
+    if (!el) return "";
+    if (el.nodeType === 3) return el.nodeValue || "";
+    if (el.nodeType !== 1) return "";
+    if (mdSkip(el)) return "";
+    var out = "";
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++) out += mdPlain(kids[i]);
+    return out;
+  }
+
+  function mdInlineChildren(el) {
+    var out = "";
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++) out += mdInline(kids[i]);
+    return out;
+  }
+
+  function mdInline(el) {
+    if (!el) return "";
+    if (el.nodeType === 3) return mdNormalizeInline(el.nodeValue || "");
+    if (el.nodeType !== 1) return "";
+    if (mdSkip(el)) return "";
+    var tag = mdTag(el);
+    if (tag === "BR") return "\n";
+    if (tag === "IMG" || tag === "HR") return "";
+    if (tag === "CODE" || tag === "KBD" || tag === "SAMP" || tag === "SUP") return mdPlain(el);
+    if (tag === "STRONG" || tag === "B") {
+      var strong = mdInlineChildren(el).replace(/^\s+|\s+$/g, "");
+      return strong ? "**" + strong + "**" : "";
+    }
+    if (tag === "EM" || tag === "I") {
+      var em = mdInlineChildren(el).replace(/^\s+|\s+$/g, "");
+      return em ? "*" + em + "*" : "";
+    }
+    if (MD_BLOCK_TAGS[tag]) {
+      var block = mdContainer(el).replace(/\s*\n+\s*/g, " ");
+      return block ? " " + block + " " : "";
+    }
+    return mdInlineChildren(el);
+  }
+
+  function mdContainer(el) {
+    var pieces = [];
+    var inlineBuf = "";
+    function flush() {
+      var text = inlineBuf.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+      if (text && /\S/.test(text)) pieces.push(text);
+      inlineBuf = "";
+    }
+    var kids = el.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      var ch = kids[i];
+      if (ch.nodeType === 3) {
+        var raw = mdNormalizeInline(ch.nodeValue || "");
+        if (!/\S/.test(raw)) {
+          if (inlineBuf && !/[ \t\n]$/.test(inlineBuf)) inlineBuf += " ";
+        } else {
+          inlineBuf += raw;
+        }
+        continue;
+      }
+      if (ch.nodeType !== 1) continue;
+      if (mdSkip(ch)) continue;
+      if (MD_BLOCK_TAGS[mdTag(ch)]) {
+        flush();
+        var block = mdBlock(ch);
+        if (block && /\S/.test(block)) pieces.push(block);
+      } else {
+        inlineBuf += mdInline(ch);
+      }
+    }
+    flush();
+    return pieces.join("\n\n");
+  }
+
+  function mdPre(pre) {
+    var lang = preLangOf(pre) || "";
+    var codeEl = pre;
+    try { codeEl = (pre.querySelector && pre.querySelector("code")) || pre; } catch (e) { codeEl = pre; }
+    var body = (codeEl.textContent || "").replace(/\n$/, "");
+    return "```" + lang + "\n" + body + "\n```";
+  }
+
+  function mdTable(table) {
+    var rows = [];
+    var trs = [];
+    try { trs = (table.querySelectorAll && table.querySelectorAll("tr")) || []; } catch (e) { trs = []; }
+    for (var i = 0; i < trs.length; i++) {
+      var cells = [];
+      var kids = trs[i].children || [];
+      for (var j = 0; j < kids.length; j++) {
+        var ch = kids[j];
+        if (!ch || ch.nodeType !== 1) continue;
+        var ctag = mdTag(ch);
+        if (ctag !== "TH" && ctag !== "TD") continue;
+        var text = mdContainer(ch).replace(/\s*\n+\s*/g, " ").replace(/\|/g, "\u00a6").replace(/^\s+|\s+$/g, "");
+        cells.push(text);
+      }
+      if (cells.length) rows.push(cells);
+    }
+    if (!rows.length) return "";
+    var width = 1;
+    for (var r = 0; r < rows.length; r++) width = Math.max(width, rows[r].length);
+    var pad = function (row) {
+      var out = row.slice();
+      while (out.length < width) out.push("");
+      return "| " + out.join(" | ") + " |";
     };
-    walk(node, "");
-    return stripUiNoise(out);
+    var sep = [];
+    for (var c = 0; c < width; c++) sep.push("---");
+    var lines = [pad(rows[0]), "| " + sep.join(" | ") + " |"];
+    for (var b = 1; b < rows.length; b++) lines.push(pad(rows[b]));
+    return lines.join("\n");
+  }
+
+  function mdList(list, ordered) {
+    var lines = [];
+    var index = 0;
+    function handleItem(li) {
+      var main = "";
+      var nested = [];
+      var itemKids = li.childNodes || [];
+      for (var j = 0; j < itemKids.length; j++) {
+        var ch = itemKids[j];
+        if (ch.nodeType === 3) {
+          main += mdNormalizeInline(ch.nodeValue || "");
+          continue;
+        }
+        if (ch.nodeType !== 1) continue;
+        if (mdSkip(ch)) continue;
+        var ctag = mdTag(ch);
+        if (ctag === "UL" || ctag === "OL") {
+          var nestedText = mdList(ch, ctag === "OL");
+          if (nestedText) nested.push(nestedText);
+          continue;
+        }
+        if (ctag === "P" || ctag === "DIV") {
+          var text = mdContainer(ch).replace(/\s*\n+\s*/g, " ");
+          if (text) main += (main && !/\s$/.test(main) ? " " : "") + text;
+          continue;
+        }
+        main += mdInline(ch);
+      }
+      main = main.replace(/[ \t\n]+/g, " ").replace(/^\s+|\s+$/g, "");
+      if (!main && !nested.length) return;
+      index += 1;
+      var marker = ordered ? String(index) + ". " : "- ";
+      lines.push(marker + main);
+      for (var n = 0; n < nested.length; n++) {
+        var nestedLines = nested[n].split("\n");
+        for (var k = 0; k < nestedLines.length; k++) lines.push("  " + nestedLines[k]);
+      }
+    }
+    var kids = list.childNodes || [];
+    for (var i = 0; i < kids.length; i++) {
+      var ch = kids[i];
+      if (ch.nodeType !== 1 || mdSkip(ch)) continue;
+      var tag = mdTag(ch);
+      if (tag === "LI") {
+        handleItem(ch);
+      } else if (tag === "UL" || tag === "OL") {
+        var inner = mdList(ch, tag === "OL");
+        if (inner) lines.push(inner);
+      } else if (ch.querySelectorAll) {
+        var items = [];
+        try { items = ch.querySelectorAll("li"); } catch (e) { items = []; }
+        for (var q = 0; q < items.length; q++) handleItem(items[q]);
+      }
+    }
+    return lines.join("\n");
+  }
+
+  function mdBlock(el) {
+    var tag = mdTag(el);
+    if (tag === "PRE") return mdPre(el);
+    if (tag === "UL" || tag === "OL") return mdList(el, tag === "OL");
+    if (tag === "TABLE") return mdTable(el);
+    if (tag === "BLOCKQUOTE") {
+      var inner = mdContainer(el);
+      if (!inner) return "";
+      return inner.split("\n").map(function (line) { return line ? "> " + line : ">"; }).join("\n");
+    }
+    if (/^H[1-6]$/.test(tag)) {
+      var level = parseInt(tag.slice(1), 10);
+      var head = mdInlineChildren(el).replace(/\s*\n+\s*/g, " ").replace(/^\s+|\s+$/g, "");
+      if (!head) return "";
+      var hashes = "";
+      for (var i = 0; i < level; i++) hashes += "#";
+      return hashes + " " + head;
+    }
+    if (tag === "HR") return "";
+    if (tag === "LI") {
+      var item = mdInlineChildren(el).replace(/\s*\n+\s*/g, " ").replace(/^\s+|\s+$/g, "");
+      return item ? "- " + item : "";
+    }
+    return mdContainer(el);
+  }
+
+  function serializedAssistantText(node) {
+    if (!node) return "";
+    var text = "";
+    if (node.nodeType === 1) {
+      text = mdBlock(node);
+      if (!text) text = mdContainer(node);
+    } else if (node.nodeType === 3) {
+      text = mdPlain(node);
+    } else {
+      // Minimal adapter test doubles and non-DOM text holders have no
+      // nodeType; keep reading their plain text the way the old serializer did.
+      if (typeof node.innerText === "string") text = node.innerText;
+      else if (typeof node.textContent === "string") text = node.textContent;
+      else text = mdPlain(node);
+    }
+    return stripUiNoise(text);
   }
 
   // Live evidence (2026-10, chatgpt.com "DIL" renderer): the whole assistant

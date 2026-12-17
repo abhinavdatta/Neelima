@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const aurora = readFileSync(join(here, "..", "src", "aurora.css"), "utf8");
 const appSource = readFileSync(join(here, "..", "src", "App.tsx"), "utf8");
 const themeSource = readFileSync(join(here, "..", "src", "theme.ts"), "utf8");
-const settingsModal = readFileSync(join(here, "..", "src", "components", "SettingsModal.tsx"), "utf8");
+const settingsModal = readFileSync(join(here, "..", "src", "components", "SettingsModal.tsx"), "utf8").replace(/\r\n/g, "\n");
 
 const rule = (selector) => {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -8,6 +8,7 @@ import { ContextPicker } from "./ContextPicker";
 import { extractAttachmentText, validateAttachment, type AttachmentFile } from "../attachments";
 import { isAgentRunning } from "../agentState";
 import type { DocRec } from "../editorTabs";
+import { rememberUserImages } from "../userImageEcho";
 import { docDir, docDirty, docName } from "../editorTabs";
 import { workspaceName } from "../shell";
 import { addWorkspace } from "./Sidebar";
@@ -20,7 +21,7 @@ import {
   editorContextDetail, formatEditorContext, removeEditorContext,
 } from "../editorContext";
 
-type LocalAttachment = { id: string; file: File; status: string; promptText: string };
+type LocalAttachment = { id: string; file: File; status: string; promptText: string; preview?: string };
 type SlashState = { start: number; end: number; query: string };
 
 const MODE_LABEL: Record<string, string> = {
@@ -82,7 +83,14 @@ export function Composer() {
   const [contextPreviewKey, setContextPreviewKey] = useState("");
   const [contextScanning, setContextScanning] = useState(false);
   const [attachments, setAttachments] = useState<LocalAttachment[]>([]);
+  const attachmentsRef = useRef<LocalAttachment[]>([]);
+  attachmentsRef.current = attachments;
   const fileInput = useRef<HTMLInputElement>(null);
+  useEffect(() => () => {
+    for (const item of attachmentsRef.current) {
+      if (item.preview) { try { URL.revokeObjectURL(item.preview); } catch { /* ignore */ } }
+    }
+  }, []);
   const taskBusy = s.taskStartPending || isAgentRunning(s.agentState);
   const continuationTaskId = s.openTask?.id ?? (!taskBusy ? s.taskId : null);
   const continuationLabel = s.openTask?.title ?? (continuationTaskId ? "this conversation" : null);
@@ -130,7 +138,7 @@ export function Composer() {
     el.style.overflowY = content > max ? "auto" : "hidden";
   }, [s.composerText]);
 
-  const addAttachments = async (files: FileList | null) => {
+  const addAttachments = async (files: FileList | File[] | null) => {
     if (!files?.length) return;
     const chosen = Array.from(files);
     const existingBytes = attachments.reduce((total, item) => total + item.file.size, 0);
@@ -141,7 +149,11 @@ export function Composer() {
       if (!validation.kind) { toast("warn", `${file.name}: ${validation.error}`); continue; }
       const isImage = validation.kind === "image";
       reservedBytes += file.size;
-      const item: LocalAttachment = { id: `${Date.now()}-${next.length}-${file.name}`, file, status: isImage ? "Checking local image…" : "Extracting locally…", promptText: "" };
+      let preview: string | undefined;
+      if (isImage) {
+        try { preview = URL.createObjectURL(file); } catch { preview = undefined; }
+      }
+      const item: LocalAttachment = { id: `${Date.now()}-${next.length}-${file.name}`, file, status: isImage ? "Checking local image…" : "Extracting locally…", promptText: "", preview };
       next.push(item);
       setAttachments((current) => [...current, item]);
       if (isImage) {
@@ -163,7 +175,11 @@ export function Composer() {
       }
     }
   };
-  const removeAttachment = (id: string) => setAttachments((current) => current.filter((attachment) => attachment.id !== id));
+  const removeAttachment = (id: string) => setAttachments((current) => {
+    const target = current.find((attachment) => attachment.id === id);
+    if (target?.preview) { try { URL.revokeObjectURL(target.preview); } catch { /* ignore */ } }
+    return current.filter((attachment) => attachment.id !== id);
+  });
 
   // 3S-3: the library is no longer read once on mount. A workspace switch can
   // change the visible workspace skills, and Settings/Marketplace writes bump
@@ -533,6 +549,20 @@ export function Composer() {
       setContextExclude([]);
       setContextPreview(null);
       setContextPreviewKey("");
+      const pastedImages = await Promise.all(selectedAttachments
+        .filter((attachment) => attachment.file.type.startsWith("image/"))
+        .map(async (attachment) => {
+          try {
+            const bytes = new Uint8Array(await attachment.file.arrayBuffer());
+            let binary = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            return `data:${attachment.file.type};base64,${btoa(binary)}`;
+          } catch { return ""; }
+        }));
+      rememberUserImages(message, pastedImages.filter(Boolean));
+      for (const attachment of attachmentsRef.current) {
+        if (attachment.preview) { try { URL.revokeObjectURL(attachment.preview); } catch { /* ignore */ } }
+      }
       setAttachments([]);
       // Prompt-only chips are consumed by the accepted send; checkboxes stay.
       setPromptSkills([]);
@@ -664,6 +694,23 @@ export function Composer() {
         ) : null}
         <div class="capsule-field">
           <textarea
+            onPaste={(event: ClipboardEvent) => {
+              const items = event.clipboardData?.items;
+              if (!items) return;
+              const pasted: File[] = [];
+              for (const item of Array.from(items)) {
+                if (item.kind !== "file" || !item.type.startsWith("image/")) continue;
+                const file = item.getAsFile();
+                if (!file) continue;
+                const ext = (item.type.split("/")[1] || "png").replace("jpeg", "jpg");
+                const name = file.name && file.name !== "image.png" ? file.name : `pasted-image-${Date.now()}-${pasted.length + 1}.${ext}`;
+                try { pasted.push(new File([file], name, { type: file.type })); } catch { pasted.push(file); }
+              }
+              if (pasted.length) {
+                event.preventDefault();
+                void addAttachments(pasted);
+              }
+            }}
             ref={ref}
             rows={1}
             value={s.composerText}
@@ -679,9 +726,10 @@ export function Composer() {
             <span class="attachment-file" title={item.path}>{item.path}</span><small>{editorContextDetail(item)}</small>
             <button class="ghost" aria-label={`Remove editor context ${item.path}`} onClick={() => removeEditorAttachment(item.key)}>Remove</button>
           </div>)}
-          {attachments.map((attachment) => <div class="attachment-item" key={attachment.id}>
+          {attachments.map((attachment) => <div class={`attachment-item${attachment.preview ? " has-preview" : ""}`} key={attachment.id}>
+            {attachment.preview ? <img class="attachment-thumb" src={attachment.preview} alt={`Preview of ${attachment.file.name}`} /> : null}
             <span class="attachment-file" title={attachment.file.name}>{attachment.file.name}</span><small>{attachment.status}</small>
-            <button class="ghost" aria-label={`Remove ${attachment.file.name}`} onClick={() => removeAttachment(attachment.id)}>Remove</button>
+            <button class="attachment-remove" aria-label={`Remove ${attachment.file.name}`} title={`Remove ${attachment.file.name}`} onClick={() => removeAttachment(attachment.id)}><Icon name="close" size={12} /></button>
           </div>)}
         </div> : null}
         <div class="composer-input-row capsule-bar">

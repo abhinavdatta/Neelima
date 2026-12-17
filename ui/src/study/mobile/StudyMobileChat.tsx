@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../components/Icon";
 import { ChatMarkdown } from "../../components/ChatMarkdown";
+import { StudyModelPicker } from "../StudyModelPicker";
 import type { StudyConversation, StudyDocument, StudySubject } from "../studyData";
 import type { StudyProviderOption } from "../studyChat";
 
@@ -249,21 +250,14 @@ export function StudyMobileChat({
                 }}
               />
               <div class="study-composer-bar study-m-composer-bar">
-                <label class="study-model study-m-model">
-                  <select
-                    aria-label="Model"
-                    value={providerId}
-                    disabled={sending}
-                    onFocus={onRefreshProviders}
-                    onChange={(event: any) => onProvider(event.currentTarget.value)}
-                  >
-                    {providers.length === 0 ? <option value="">No model set up</option> : null}
-                    {providers.map((option) => (
-                      <option key={option.id} value={option.id}>{`${option.label} · ${option.model}`}</option>
-                    ))}
-                  </select>
-                  <Icon name="chevron" size={13} />
-                </label>
+                <StudyModelPicker
+                  class="study-m-model"
+                  providers={providers}
+                  value={providerId}
+                  disabled={sending}
+                  onRefresh={onRefreshProviders}
+                  onChange={onProvider}
+                />
                 <span class="study-composer-gap" />
                 {onOpenWebWindow ? (
                   <button

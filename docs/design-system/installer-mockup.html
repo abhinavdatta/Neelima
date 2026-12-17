@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Neelima Windows installer — visual proposal</title>
+<style>
+  /* Local bundled fonts (relative to docs/design-system/). Fallbacks are system fonts. */
+  @font-face {
+    font-family: "Inter";
+    src: url("../../ui/public/fonts/inter-latin.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "Space Grotesk";
+    src: url("../../ui/public/fonts/space-grotesk-latin.woff2") format("woff2");
+    font-weight: 300 700;
+    font-display: swap;
+  }
+  @font-face {
+    font-family: "JetBrains Mono";
+    src: url("../../ui/public/fonts/jetbrains-mono-latin.woff2") format("woff2");
+    font-weight: 100 800;
+    font-display: swap;
+  }
+
+  /* Dark Verde tokens copied from ui/src/verde.css */
+  :root {
+    --v-canvas: #101613;
+    --v-surface: #161d19;
+    --v-surface-2: #1c2420;
+    --v-rail: #141a16;
+    --v-ink: #e9efe9;
+    --v-ink-2: #d3ded6;
+    --v-muted: #98a79d;
+    --v-faint: #85958b;
+    --v-line: #26312b;
+    --v-line-2: #33413a;
+    --v-mint: #172a20;
+    --v-mint-line: #2b4a39;
+    --v-accent: #22c07d;
+    --v-accent-fill: #22c07d;
+    --v-accent-fill-hover: #35d495;
+    --v-accent-deep: #35d495;
+    --v-accent-ink: #06120c;
+    --v-ok: #35d495;
+    --v-warn: #e5a13d;
+    --v-danger: #e08484;
+    --v-r-sm: 8px;
+    --v-r-md: 12px;
+    --v-r-lg: 15px;
+    --v-ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --v-display: "Space Grotesk", "Inter", system-ui, sans-serif;
+    --v-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+    --page-bg: #090d0b;
+  }
+
+  * { box-sizing: border-box; }
+  html { color-scheme: dark; }
+  body {
+    margin: 0;
+    padding: 32px 24px 48px;
+    background:
+      radial-gradient(700px 380px at 12% -5%, rgba(143, 123, 240, .08), transparent 70%),
+      radial-gradient(640px 360px at 88% 0%, rgba(47, 191, 164, .07), transparent 70%),
+      var(--page-bg);
+    color: var(--v-ink);
+    font: 400 13px/1.55 var(--v-ui);
+  }
+  .page { max-width: 1140px; margin: 0 auto; }
+  .eyebrow {
+    margin: 0 0 8px;
+    font: 500 10px/1 var(--v-mono);
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--v-accent-deep);
+  }
+  h1.page-title {
+    margin: 0 0 10px;
+    font: 600 28px/1.15 var(--v-display);
+    letter-spacing: -.03em;
+    color: var(--v-ink);
+  }
+  .lede { margin: 0; max-width: 78ch; color: var(--v-muted); font-size: 13px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 28px; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--v-line);
+    border-radius: 999px;
+    background: rgba(22, 29, 25, .7);
+    color: var(--v-muted);
+    font: 500 10px/1.4 var(--v-mono);
+    letter-spacing: .02em;
+  }
+  .badge b { color: var(--v-ink); font-weight: 600; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--v-accent); }
+
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+  .shot { min-width: 0; }
+  .shot-label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 8px;
+    font: 500 10px/1.3 var(--v-mono);
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--v-muted);
+  }
+  .shot-label span { color: var(--v-faint); letter-spacing: .02em; }
+
+  /* Window frame */
+  .win {
+    width: 100%;
+    max-width: 540px;
+    border: 1px solid var(--v-line-2);
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--v-canvas);
+    box-shadow: 0 26px 60px -30px rgba(0, 0, 0, .9), 0 2px 12px rgba(0, 0, 0, .35);
+  }
+  .caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 32px;
+    padding: 0 4px 0 12px;
+    background: var(--v-rail);
+    border-bottom: 1px solid var(--v-line);
+    color: var(--v-ink-2);
+    font: 500 11.5px/1 var(--v-ui);
+  }
+  .caption-title { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
+  .cap-ico {
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: var(--v-accent-fill);
+    color: var(--v-accent-ink);
+    font: 700 9px/1 var(--v-display);
+  }
+  .caps { display: flex; gap: 2px; }
+  .cap {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--v-muted);
+    font: 400 12px/1 var(--v-ui);
+  }
+  .cap.close { color: var(--v-muted); }
+
+  .win-body { display: flex; min-height: 348px; }
+
+  /* Brand sidebar, 164 px wide (ratio of the 164 x 314 NSIS bitmap) */
+  .side {
+    position: relative;
+    flex: 0 0 164px;
+    width: 164px;
+    min-height: 348px;
+    padding: 22px 18px 16px;
+    background:
+      radial-gradient(150px 190px at 10% 100%, rgba(34, 192, 125, .14), transparent 72%),
+      var(--v-rail);
+    border-right: 1px solid var(--v-line);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .side-mark {
+    display: grid;
+    place-items: center;
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+    background: var(--v-accent-fill);
+    color: var(--v-accent-ink);
+    font: 700 21px/1 var(--v-display);
+    box-shadow: 0 6px 18px -8px rgba(34, 192, 125, .55);
+  }
+  .side-word {
+    margin-top: 12px;
+    font: 600 17px/1 var(--v-display);
+    letter-spacing: -.02em;
+    color: var(--v-ink);
+  }
+  .side-sub {
+    margin-top: 5px;
+    font: 400 11px/1.45 var(--v-ui);
+    color: var(--v-muted);
+  }
+  .side-meta {
+    margin-top: auto;
+    padding-top: 14px;
+    border-top: 1px solid var(--v-line);
+    font: 500 8.5px/1.7 var(--v-mono);
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--v-faint);
+  }
+  .side-meta b { display: block; color: var(--v-muted); font-weight: 500; }
+
+  /* Content column */
+  .content {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 22px 22px 16px;
+    background: var(--v-canvas);
+  }
+  .content h2 {
+    margin: 0 0 8px;
+    font: 600 22px/1.2 var(--v-display);
+    letter-spacing: -.03em;
+    color: var(--v-ink);
+  }
+  .content h2.danger { color: var(--v-ink); }
+  .content p { margin: 0 0 10px; color: var(--v-ink-2); font-size: 12px; line-height: 1.55; }
+  .content p.muted { color: var(--v-muted); }
+
+  .facts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+  .facts li {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    color: var(--v-ink-2);
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .tick {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    margin-top: 1px;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--v-accent) 16%, transparent);
+    color: var(--v-accent-deep);
+    font-size: 9px;
+  }
+
+  .footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 14px;
+  }
+  .footer .hint {
+    margin-right: auto;
+    color: var(--v-faint);
+    font: 500 8.5px/1.4 var(--v-mono);
+    letter-spacing: .04em;
+    text-transform: uppercase;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--v-line-2);
+    border-radius: var(--v-r-sm);
+    background: var(--v-surface);
+    color: var(--v-ink-2);
+    font: 500 11.5px/1 var(--v-ui);
+    white-space: nowrap;
+  }
+  .btn.primary {
+    border-color: var(--v-accent-fill);
+    background: var(--v-accent-fill);
+    color: var(--v-accent-ink);
+    font-weight: 600;
+    box-shadow: 0 6px 18px -10px rgba(34, 192, 125, .55);
+  }
+  .btn.ghost { border-color: transparent; background: transparent; color: var(--v-muted); }
+  .btn.danger {
+    border-color: color-mix(in srgb, var(--v-danger) 45%, var(--v-line));
+    background: color-mix(in srgb, var(--v-danger) 12%, transparent);
+    color: var(--v-danger);
+    font-weight: 600;
+  }
+  .btn:focus-visible, .field:focus-visible, .check input:focus-visible {
+    outline: 2px solid var(--v-accent);
+    outline-offset: 2px;
+  }
+
+  /* Options screen */
+  .form-label {
+    display: block;
+    margin: 4px 0 6px;
+    font: 500 9px/1.3 var(--v-mono);
+    letter-spacing: .07em;
+    text-transform: uppercase;
+    color: var(--v-muted);
+  }
+  .path-row { display: flex; gap: 6px; }
+  .field {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    border: 1px solid var(--v-line-2);
+    border-radius: var(--v-r-sm);
+    background: var(--v-surface);
+    color: var(--v-ink);
+    font: 400 10.5px/1.3 var(--v-mono);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .link-btn {
+    align-self: flex-start;
+    margin: 7px 0 4px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--v-accent-deep);
+    font: 500 10.5px/1.4 var(--v-ui);
+  }
+  .checks { display: grid; gap: 8px; margin: 6px 0 12px; }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--v-ink-2);
+    font-size: 11.5px;
+  }
+  .check input {
+    appearance: none;
+    flex: none;
+    width: 15px;
+    height: 15px;
+    margin: 0;
+    border: 1px solid var(--v-line-2);
+    border-radius: 4px;
+    background: var(--v-surface);
+    display: grid;
+    place-items: center;
+    font-size: 9px;
+    color: var(--v-accent-ink);
+  }
+  .check input:checked { background: var(--v-accent-fill); border-color: var(--v-accent-fill); }
+  .check input:checked::after { content: "✓"; font-weight: 700; line-height: 1; }
+  .note {
+    display: flex;
+    gap: 8px;
+    padding: 9px 10px;
+    margin-top: 8px;
+    border: 1px solid var(--v-line);
+    border-radius: var(--v-r-md);
+    background: var(--v-surface);
+    color: var(--v-muted);
+    font-size: 10.5px;
+    line-height: 1.5;
+  }
+  .note .info {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    margin-top: 1px;
+    border: 1px solid var(--v-line-2);
+    border-radius: 50%;
+    font: 600 9px/1 var(--v-mono);
+    color: var(--v-muted);
+  }
+  .note + .note { margin-top: 6px; }
+
+  /* Progress screen */
+  .status-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 10px 0 7px;
+    color: var(--v-muted);
+    font-size: 11.5px;
+  }
+  .status-line b {
+    color: var(--v-accent-deep);
+    font: 500 9px/1 var(--v-mono);
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .track {
+    height: 6px;
+    border-radius: 999px;
+    background: var(--v-surface-2);
+    overflow: hidden;
+    border: 1px solid var(--v-line);
+  }
+  .fill {
+    height: 100%;
+    width: 42%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #1eb374, var(--v-accent));
+  }
+  .steps {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: grid;
+    gap: 1px;
+  }
+  .steps li {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 30px;
+    padding: 0 2px;
+    border-bottom: 1px solid color-mix(in srgb, var(--v-line) 62%, transparent);
+    color: var(--v-muted);
+    font-size: 11.5px;
+  }
+  .steps li:last-child { border-bottom: 0; }
+  .step-ico {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    border: 1px solid var(--v-line-2);
+    font-size: 9px;
+    line-height: 1;
+    color: var(--v-faint);
+  }
+  .steps li.done { color: var(--v-ink-2); }
+  .steps li.done .step-ico {
+    border-color: var(--v-mint-line);
+    background: var(--v-mint);
+    color: var(--v-accent-deep);
+  }
+  .steps li.active { color: var(--v-ink); font-weight: 500; }
+  .steps li.active .step-ico { border-color: var(--v-accent); background: var(--v-accent); box-shadow: 0 0 0 3px rgba(34, 192, 125, .18); }
+  .steps li .step-state {
+    margin-left: auto;
+    font: 500 8.5px/1 var(--v-mono);
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--v-faint);
+  }
+  .steps li.done .step-state { color: var(--v-accent-deep); }
+  .steps li.active .step-state { color: var(--v-accent-deep); }
+
+  /* Finish screen */
+  .done-emblem {
+    display: grid;
+    place-items: center;
+    width: 38px;
+    height: 38px;
+    margin-bottom: 12px;
+    border: 1px solid var(--v-mint-line);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--v-accent) 14%, transparent);
+    color: var(--v-accent-deep);
+    font-size: 16px;
+    font-weight: 700;
+  }
+  .simple-note {
+    padding: 8px 10px;
+    margin: 10px 0 0;
+    border: 1px solid var(--v-line);
+    border-radius: var(--v-r-sm);
+    background: var(--v-surface);
+    color: var(--v-muted);
+    font-size: 10.5px;
+  }
+
+  /* Footer notes / stage legend */
+  .stage-notes {
+    margin-top: 30px;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .stage-notes article {
+    padding: 14px 16px;
+    border: 1px solid var(--v-line);
+    border-radius: var(--v-r-md);
+    background: rgba(22, 29, 25, .55);
+  }
+  .stage-notes h3 {
+    margin: 0 0 6px;
+    font: 600 12px/1.35 var(--v-display);
+    color: var(--v-ink);
+  }
+  .stage-notes p { margin: 0; color: var(--v-muted); font-size: 11px; line-height: 1.55; }
+  .stage-notes code {
+    font: 500 10px/1.4 var(--v-mono);
+    color: var(--v-ink-2);
+  }
+  .disclaimer {
+    margin-top: 18px;
+    padding: 12px 14px;
+    border-left: 3px solid var(--v-warn);
+    background: color-mix(in srgb, var(--v-warn) 9%, transparent);
+    border-radius: 0 var(--v-r-sm) var(--v-r-sm) 0;
+    color: var(--v-ink-2);
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+  .disclaimer b { color: var(--v-ink); }
+
+  @media (max-width: 1000px) {
+    .grid { grid-template-columns: 1fr; }
+    .shot { max-width: 560px; }
+    .stage-notes { grid-template-columns: 1fr; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { transition: none !important; animation: none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <p class="eyebrow">Proposal · Stage 4 review · not shipped</p>
+  <h1 class="page-title">Neelima Windows installer — visual direction</h1>
+  <p class="lede">
+    Target look for the fully branded NSIS pages (Stage 5B), using the Dark Verde palette
+    and the in-app emerald “N” mark. Installer behaviour, per-machine install, WebView2
+    download, signing and uninstall data handling stay exactly as configured today.
+  </p>
+  <div class="badges" aria-label="Proposal properties">
+    <span class="badge"><span class="dot"></span><b>Verde Dark</b> tokens</span>
+    <span class="badge"><b>NSIS</b> · native flow</span>
+    <span class="badge"><b>English</b> · per-machine</span>
+    <span class="badge"><b>No</b> telemetry or extra runtime</span>
+  </div>
+
+  <div class="grid">
+    <!-- 1 · Welcome -->
+    <section class="shot" aria-labelledby="s1">
+      <h2 class="shot-label" id="s1">01 · Welcome <span>Stage 5B custom page</span></h2>
+      <div class="win" role="img" aria-label="Welcome screen mockup: Install Neelima">
+        <div class="caption">
+          <span class="caption-title"><span class="cap-ico" aria-hidden="true">N</span>Neelima Setup</span>
+          <span class="caps" aria-hidden="true"><span class="cap">–</span><span class="cap close">×</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="side">
+            <div class="side-mark" aria-hidden="true">N</div>
+            <div class="side-word">Neelima</div>
+            <div class="side-sub">Local-first AI workspace</div>
+            <div class="side-meta"><b>Version 0.8.5</b>Windows x64</div>
+          </aside>
+          <div class="content">
+            <p class="eyebrow" style="margin-bottom:7px">Setup</p>
+            <h2>Install Neelima</h2>
+            <p>A local-first AI workspace for coding and study. Your files stay in your workspace.</p>
+            <ul class="facts">
+              <li><span class="tick" aria-hidden="true">✓</span>Works with your AI provider account or local models</li>
+              <li><span class="tick" aria-hidden="true">✓</span>No telemetry or background network calls</li>
+              <li><span class="tick" aria-hidden="true">✓</span>Installs for all users on this PC</li>
+            </ul>
+            <div class="footer">
+              <span class="hint">Setup · English</span>
+              <span class="btn primary">Continue</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2 · Options -->
+    <section class="shot" aria-labelledby="s2">
+      <h2 class="shot-label" id="s2">02 · Install options <span>Stage 5B custom page</span></h2>
+      <div class="win" role="img" aria-label="Options screen mockup: choose install location">
+        <div class="caption">
+          <span class="caption-title"><span class="cap-ico" aria-hidden="true">N</span>Neelima Setup</span>
+          <span class="caps" aria-hidden="true"><span class="cap">–</span><span class="cap close">×</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="side">
+            <div class="side-mark" aria-hidden="true">N</div>
+            <div class="side-word">Neelima</div>
+            <div class="side-sub">Local-first AI workspace</div>
+            <div class="side-meta"><b>Step 2 of 4</b>Install options</div>
+          </aside>
+          <div class="content">
+            <h2 style="font-size:19px">Where should Neelima be installed?</h2>
+            <label class="form-label" for="mock-path">Install location</label>
+            <div class="path-row">
+              <div class="field" id="mock-path">C:\Program Files\Neelima</div>
+              <span class="btn" style="padding:0 10px">Browse…</span>
+            </div>
+            <span class="link-btn">Restore default location</span>
+            <div class="checks">
+              <label class="check"><input type="checkbox" checked>Create a Desktop shortcut</label>
+              <label class="check"><input type="checkbox" checked>Create a Start Menu shortcut</label>
+            </div>
+            <div class="note">
+              <span class="info" aria-hidden="true">i</span>
+              <span>Neelima installs for all users on this PC. Windows will ask for administrator permission before files are copied.</span>
+            </div>
+            <div class="note">
+              <span class="info" aria-hidden="true">i</span>
+              <span>Microsoft Edge WebView2 is required. Setup downloads it only if it is missing.</span>
+            </div>
+            <div class="footer">
+              <span class="btn ghost">Back</span>
+              <span class="btn primary">Install</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 · Progress -->
+    <section class="shot" aria-labelledby="s3">
+      <h2 class="shot-label" id="s3">03 · Installing <span>Stage 5B custom page</span></h2>
+      <div class="win" role="img" aria-label="Progress screen mockup: installing files at 42 percent">
+        <div class="caption">
+          <span class="caption-title"><span class="cap-ico" aria-hidden="true">N</span>Neelima Setup</span>
+          <span class="caps" aria-hidden="true"><span class="cap">–</span><span class="cap close">×</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="side">
+            <div class="side-mark" aria-hidden="true">N</div>
+            <div class="side-word">Neelima</div>
+            <div class="side-sub">Local-first AI workspace</div>
+            <div class="side-meta"><b>Step 3 of 4</b>Installing</div>
+          </aside>
+          <div class="content">
+            <h2 style="font-size:20px">Installing Neelima</h2>
+            <div class="status-line"><span>Copying application files…</span><b>42% · Files</b></div>
+            <div class="track" role="presentation"><div class="fill"></div></div>
+            <ul class="steps">
+              <li class="done"><span class="step-ico" aria-hidden="true">✓</span>Preparing<span class="step-state">Done</span></li>
+              <li class="active"><span class="step-ico" aria-hidden="true"></span>Installing files<span class="step-state">In progress</span></li>
+              <li><span class="step-ico" aria-hidden="true"></span>WebView2 runtime<span class="step-state">Pending</span></li>
+              <li><span class="step-ico" aria-hidden="true"></span>Shortcuts and uninstall entry<span class="step-state">Pending</span></li>
+              <li><span class="step-ico" aria-hidden="true"></span>Finishing<span class="step-state">Pending</span></li>
+            </ul>
+            <div class="footer">
+              <span class="hint">Progress reflects real install steps</span>
+              <span class="btn ghost" style="color:var(--v-faint)">Cancel</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 · Finish -->
+    <section class="shot" aria-labelledby="s4">
+      <h2 class="shot-label" id="s4">04 · Finish <span>Stage 5B custom page</span></h2>
+      <div class="win" role="img" aria-label="Finish screen mockup: Neelima is installed">
+        <div class="caption">
+          <span class="caption-title"><span class="cap-ico" aria-hidden="true">N</span>Neelima Setup</span>
+          <span class="caps" aria-hidden="true"><span class="cap">–</span><span class="cap close">×</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="side">
+            <div class="side-mark" aria-hidden="true">N</div>
+            <div class="side-word">Neelima</div>
+            <div class="side-sub">Local-first AI workspace</div>
+            <div class="side-meta"><b>Step 4 of 4</b>Complete</div>
+          </aside>
+          <div class="content">
+            <div class="done-emblem" aria-hidden="true">✓</div>
+            <h2 style="font-size:21px">Neelima is installed</h2>
+            <p>Start Neelima from the Start Menu or the desktop shortcut.</p>
+            <p class="muted">Workspaces and settings stay on this PC.</p>
+            <div class="simple-note" style="display:flex;align-items:center;gap:8px;margin-top:12px">
+              <span class="check" style="gap:0"><input type="checkbox" checked></span>
+              Launch Neelima
+            </div>
+            <div class="footer">
+              <span class="btn primary">Finish</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 · Uninstall confirm -->
+    <section class="shot" aria-labelledby="s5">
+      <h2 class="shot-label" id="s5">05 · Uninstall confirmation <span>Stage 5B custom page</span></h2>
+      <div class="win" role="img" aria-label="Uninstaller confirmation screen mockup">
+        <div class="caption">
+          <span class="caption-title"><span class="cap-ico" aria-hidden="true">N</span>Neelima Uninstall</span>
+          <span class="caps" aria-hidden="true"><span class="cap">–</span><span class="cap close">×</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="side">
+            <div class="side-mark" aria-hidden="true">N</div>
+            <div class="side-word">Neelima</div>
+            <div class="side-sub">Local-first AI workspace</div>
+            <div class="side-meta"><b>Uninstall</b>Version 0.8.5</div>
+          </aside>
+          <div class="content">
+            <p class="eyebrow" style="margin-bottom:7px;color:var(--v-danger)">Remove application</p>
+            <h2 style="font-size:20px">Remove Neelima from this PC?</h2>
+            <p>This removes the Neelima application, its shortcuts and the uninstall entry from this PC.</p>
+            <p class="muted">Your workspace files and settings are not deleted by this step. Any data prompt shown by the uninstaller follows the current shipping behaviour.</p>
+            <div class="note" style="margin-top:12px">
+              <span class="info" aria-hidden="true">i</span>
+              <span>You can reinstall Neelima at any time. Workspaces remain on disk unless you remove them yourself.</span>
+            </div>
+            <div class="footer">
+              <span class="btn">Keep Neelima</span>
+              <span class="btn danger">Remove Neelima</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6 · Uninstall complete -->
+    <section class="shot" aria-labelledby="s6">
+      <h2 class="shot-label" id="s6">06 · Uninstall complete <span>Stage 5B custom page</span></h2>
+      <div class="win" role="img" aria-label="Uninstall completion screen mockup">
+        <div class="caption">
+          <span class="caption-title"><span class="cap-ico" aria-hidden="true">N</span>Neelima Uninstall</span>
+          <span class="caps" aria-hidden="true"><span class="cap">–</span><span class="cap close">×</span></span>
+        </div>
+        <div class="win-body">
+          <aside class="side">
+            <div class="side-mark" aria-hidden="true">N</div>
+            <div class="side-word">Neelima</div>
+            <div class="side-sub">Local-first AI workspace</div>
+            <div class="side-meta"><b>Uninstall</b>Complete</div>
+          </aside>
+          <div class="content">
+            <div class="done-emblem" style="border-color:var(--v-line-2);background:var(--v-surface);color:var(--v-muted)" aria-hidden="true">✓</div>
+            <h2 style="font-size:20px">Neelima has been removed</h2>
+            <p>The application, its shortcuts and the uninstall entry have been removed from this PC.</p>
+            <p class="muted">Your workspace files and settings remain on disk.</p>
+            <div class="footer">
+              <span class="btn primary">Close</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <section class="stage-notes" aria-label="Implementation notes">
+    <article>
+      <h3>Stage 5A — safe first step</h3>
+      <p>
+        Keep Tauri’s native MUI2 wizard flow. Add the emerald <code>installer.ico</code>,
+        dark <code>sidebar.bmp</code> (164 × 314), light <code>header.bmp</code> (150 × 57),
+        and copy changes via a pinned template copy. Inner pages keep standard Windows light
+        chrome; Welcome and Finish show the brand sidebar.
+      </p>
+    </article>
+    <article>
+      <h3>Stage 5B — full direction shown here</h3>
+      <p>
+        Custom NSIS <code>nsDialogs</code> pages inside a pinned Tauri template provide the
+        dark canvas, branded progress bar and step checklist across every screen, with the
+        same per-machine flow, WebView2 bootstrap, shortcuts and uninstaller safety.
+      </p>
+    </article>
+    <article>
+      <h3>Deliberately unchanged</h3>
+      <p>
+        Per-machine install and UAC, English only, WebView2 download bootstrapper,
+        <code>licenses/*</code> resources, CSP/ACL, no updater/telemetry, app data untouched,
+        and the existing release-workflow signing and artifact paths.
+      </p>
+    </article>
+  </section>
+
+  <p class="disclaimer">
+    <b>Proposal only.</b> This page is a static illustration of the Stage 4 visual direction,
+    not the built installer. Progress values and step labels are illustrative; the real
+    pages may only show events reported by NSIS and the WebView2 bootstrap. No installer
+    configuration, assets, hooks or template have been changed. Open decisions are listed in
+    <code>docs/design-system/INSTALLER_DESIGN.md</code> §Stage 4.
+  </p>
+</main>
+</body>
+</html>
