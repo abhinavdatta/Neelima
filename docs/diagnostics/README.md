@@ -1,6 +1,6 @@
 # Documentation
 
-This index separates product guidance, technical references, phase records and visual evidence. Phase-specific reports live under [`phases/`](../phases/README.md); their short root-level compatibility files point to the maintained copies.
+This index separates product guidance, technical references, phase records and visual evidence. Phase-specific reports live under [`phases/`](../phases/README.md).
 
 ## Getting started and product use
 

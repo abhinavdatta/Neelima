@@ -4,8 +4,8 @@ This log starts on 2026-12-14. It records delivery facts from that date on. It d
 replace the earlier records and it does not edit them:
 
 - `CHANGELOG.md` — released behaviour, with times.
-- `WORK-LOG-2026-10-19.md` and `docs/history/NEELIMA_PROJECT_LOG_2026-10-20.md` — the long
-  delivery history.
+- `docs/history/WORK-LOG-2026-10-19.md` and `docs/history/NEELIMA_PROJECT_LOG_2026-10-20.md`
+  — the long delivery history.
 - `docs/phases/**` — phase reports and their acceptances.
 
 Rules used in this log: an entry names what was changed, what was checked and what was not
