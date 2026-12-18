@@ -1,10 +1,13 @@
-# Neelima Windows Installer — Design and Technical Proposal
+# Neelima Windows Installer — Design and Technical Record
 
-**Status:** PROPOSAL (Stages 1–4). No installer file, asset, configuration, template, hook or
-build script has been changed. Implementation is Stage 5 and starts only after this proposal
-is reviewed.
-**Scope:** Windows NSIS installer produced by Tauri, currently shipped in v0.8.5.
-**Related:** `installer-mockup.html` (visual proposal), `DESIGN.md` (tokens),
+**Status:** Stage 5A **implemented** on 2026-12-17, including the dark Verde MUI2 palette
+pass (owner-approved asset, copy and template branding). Fully custom progress/step pages
+remain **proposed and not started**. Stages 1–4 below are preserved as the pre-approval
+audit and proposal; see the Stage 5A record for the current configuration and verification
+state.
+**Scope:** Windows NSIS installer produced by Tauri, version 0.8.5.
+**Related:** `INSTALLER_GUIDELINES.md` (normative rules and working map),
+`installer-mockup.html` (visual reference), `DESIGN.md` (tokens),
 `ICONOGRAPHY_AND_ASSETS.md` (brand mark and icon audit).
 
 ---
@@ -64,9 +67,142 @@ is reviewed.
   gradient rounded square with white "N". This is the icon that appears in Explorer,
   taskbar, shortcuts and the installer today. See `ICONOGRAPHY_AND_ASSETS.md` §2.
 
+**Baseline note:** Stage 1 records the state before the owner-approved Stage 5A work on
+2026-12-17. The current configuration is in the Stage 5A record below.
+
 ---
 
-## Stage 2 — Design direction (Proposed)
+## Stage 5A — Implemented record (2026-12-17)
+
+**Authorization:** the owner approved Windows installer Stage 5A on 2026-12-17. The scope was
+installer branding assets, installer copy, legal links to the existing draft documents,
+upgrade/data-safety wording and the dark Verde MUI2 palette pass. Fully custom progress/step
+pages remain a separate proposal. No application UI, CSP, Tauri capability/permission,
+version, or app icon file was changed.
+
+### Current configuration (Verified)
+
+`src-tauri/tauri.conf.json` → `bundle.windows.nsis` now contains:
+
+- `installMode: "perMachine"` and `languages: ["English"]` (unchanged);
+- `template: "installer/installer.nsi"` (custom copy of the Tauri CLI 2.13.1 template);
+- `installerIcon` and `uninstallerIcon`: `icons/installer.ico`;
+- `headerImage` and `uninstallerHeaderImage`: `installer/header.bmp`;
+- `sidebarImage`: `installer/sidebar.bmp`.
+
+Unchanged: `bundle.targets: ["nsis"]`, `webviewInstallMode: downloadBootstrapper`,
+`bundle.icon` (blue app icon set), CSP, capabilities, `productName`, `mainBinaryName`,
+`identifier`, `version`, `resources`, and release artifact paths.
+
+### Files added
+
+| File | Purpose |
+| --- | --- |
+| `src-tauri/icons/installer.ico` | Emerald "N" installer/uninstaller icon, 7 sizes (16–256 px) |
+| `src-tauri/installer/sidebar.bmp` | 164 × 314, 24-bit BMP; dark Verde brand panel on Welcome/Finish |
+| `src-tauri/installer/header.bmp` | 150 × 57, 24-bit BMP; dark Verde header with brand mark for inner pages |
+| `src-tauri/installer/installer.nsi` | Tauri CLI 2.13.1 NSIS template with Stage 5A copy, palette and page changes |
+| `docs/design-system/INSTALLER_GUIDELINES.md` | Normative installer rules, design rules, data safety and working reference |
+| `src-tauri/installer/legal/privacy.html` | Local rendering of `docs/legal/PRIVACY.md` for the installer |
+| `src-tauri/installer/legal/terms.html` | Local rendering of `docs/legal/TERMS.md` for the installer |
+| `scripts/generate-installer-legal.mjs` | Renders the two legal drafts to local HTML; `--check` verifies sync |
+| `package.json` scripts | `installer:legal` and `installer:legal:check` |
+
+### Implemented behaviour (Verified from `installer.nsi`)
+
+- **Welcome page:** title "Install Neelima"; copy describes a local-first AI workspace for
+  coding and study, notes that workspace files stay on the PC, notes provider/local-model
+  use, states "No telemetry or background network calls", states that installation is for all
+  users and needs administrator permission, and discloses that Setup downloads WebView2 from
+  Microsoft only if it is missing. The page states that the legal documents are drafts pending
+  legal review and adds **Privacy Policy** and **Terms and Conditions** links. The native
+  primary button reads **Continue** on this page and is restored to **Next >** on leave;
+  **Cancel** remains native.
+- **Dark Verde palette pass:** `MUI_BGCOLOR "101613"` and `MUI_TEXTCOLOR "E9EFE9"` give the
+  Welcome/Finish pages and inner-page header band a dark Verde surface; the options page is a
+  dark custom `nsDialogs` page with token text colours; `MUI_INSTFILESPAGE_COLORS "E9EFE9
+  101613"` colours the install details area. Welcome legal links use `#35D495` on the dark
+  background. Native Buttons, checkboxes, directory picker, progress and outer dialogs stay
+  native Windows controls. Directory, reinstall and uninstall-confirm body controls remain
+  native MUI2 light surfaces with a dark header band. `INSTALLER_GUIDELINES.md` records the
+  full rule set.
+- **Legal links:** `WelcomeShow` extracts the two local HTML files into
+  `$PLUGINSDIR\neelima-legal\` and opens them in the default browser with `ExecShell "open"`.
+  This needs no network connection and does not change the app's CSP. The generated pages
+  show the draft version/status from `docs/legal/*.md` and add no legal terms. There is **no
+  acceptance checkbox**, because the existing architecture cannot record legal acceptance.
+  The two link labels use the accent colour `#35D495` and sit below the draft notice.
+- **Directory page:** the top note states the per-machine administrator requirement and that
+  an upgrade keeps settings, provider configuration and workspace files.
+- **Installation options page (custom `nsDialogs` page):** checkboxes **Create a Desktop
+  shortcut** and **Create a Start Menu shortcut**, both on by default; requirement notes
+  cover per-machine install, WebView2 download, upgrade data safety, and the uninstall
+  data-handling rule. The page is skipped in passive mode. Silent and passive installs keep
+  the default shortcut behaviour (both on). `/NS` continues to suppress both shortcuts; the
+  shortcut sections also require that `/NS` was not passed.
+- **Finish page:** title "Neelima is installed"; text says Neelima was installed on this PC and
+  that workspaces and settings stay on this PC; **Launch Neelima** remains the native run
+  checkbox and launches the app as the invoking user.
+- **Uninstall confirmation:** the top text states that Neelima, its shortcuts and the
+  uninstall entry are removed; workspace files are not deleted; application data (settings,
+  credentials, transcripts, logs, provider profiles and the app skill library) is kept unless
+  the user selects Tauri's **Delete the application data** checkbox. Tauri's confirm-page
+  checkbox and data deletion logic are unchanged. The primary button text is changed to
+  **Remove Neelima** after `un.ConfirmShow` sets up the native page.
+- **Uninstall completion:** states that Neelima, its shortcuts and the uninstall entry were
+  removed, workspace files were not deleted, and application data was kept unless the
+  checkbox was selected.
+- **Unchanged Tauri behaviour:** per-machine UAC/elevation, upgrade detection and `/UPDATE`,
+  running-app check, WebView2 bootstrap, registry/uninstall entries, Start Menu folder,
+  shortcut cleanup, `/S` and `/P` handling, `/DELETEAPPDATA`, app-data removal only when the
+  checkbox (or flag) is selected and not `/UPDATE`, and the rule that workspace files are
+  never deleted. No installer hooks were added. No new network, telemetry, fake progress or
+  background process was added. The progress page is still the native MUI2 page driven by
+  real NSIS sections.
+
+### Build validation (Verified locally)
+
+- Command: `npx --prefix ui tauri build --bundles nsis` → exit **0**.
+- Output: `target/release/bundle/nsis/Neelima_0.8.5_x64-setup.exe`, 5,390,383 bytes
+  (5.14 MiB), SHA-256
+  `9772cdc2681dd55a71e18a07cc419aec81cf4711daca19f6183f65366d3445b7`.
+- Build log: `.tmp/installer-build/build3.log`; release compile 11m 03s; no NSIS warnings or
+  errors. The only warning is the pre-existing Cargo workspace-profile warning for
+  `native-host/Cargo.toml`.
+- Quick NSIS-only bundle check after the palette pass: `.tmp/installer-build/bundle-check.log`
+  exit 0.
+- Package content inspected with 7-Zip: NSIS-3 Unicode, LZMA solid; x86 NSIS
+  installer/uninstaller stubs (0x14c) and x64 application payload (0x8664), as expected for
+  Tauri NSIS. The embedded `neelima.exe` is 13,066,240 bytes, version 0.8.5, x64; its hash
+  differs from `target/release/neelima.exe` because Tauri patches bundle-type metadata into
+  the bundled copy (expected).
+- Embedded legal HTML files match `src-tauri/installer/legal/privacy.html` and `terms.html`
+  byte for byte (SHA-256 `840de8d4…` and `e0814588…`).
+- Embedded `modern-wizard.bmp` and `modern-header.bmp` match `sidebar.bmp` and dark
+  `header.bmp` (SHA-256 `d5ffe613…` and `2ef52f69…`).
+- Version resource: FileVersion 0.8.5, ProductVersion 0.8.5, ProductName Neelima,
+  FileDescription Neelima.
+- Installer icon extracted from the built `.exe` shows the emerald "N" tile.
+- Signature: **NotSigned** for this local build. The release workflow still signs the app and
+  installer in CI; local signing was not tested.
+
+### Not verified / blockers
+
+- The built installer was **not executed**. Fresh install, upgrade over an existing
+  installation, UAC approve/cancel, WebView2 present/missing, shortcut creation/removal,
+  launch after finish, uninstall with and without **Delete the application data**, silent
+  `/S`, high contrast, screen reader and DPI 100/150/200% remain **Unverified**.
+- The legal documents remain `1.0-draft.2`, "Draft — pending legal review", "Not yet in
+  force". Final publication and any acceptance mechanism are **Blocked** on legal review and a
+  separate design decision.
+- Fully custom progress/step pages and a custom reinstall/confirm body remain **not
+  implemented**; the native MUI2 pages and dark palette are the working implementation.
+- The app icon remains the existing blue icon set; `installer.ico` is used only by the NSIS
+  installer/uninstaller.
+
+---
+
+## Stage 2 — Design direction (Proposed, preserved for Stage 5B)
 
 ### Goal
 
@@ -111,7 +247,9 @@ Aurora principle). No glass, no illustrations, no marketing hero, no carousel.
 - Custom pages (Stage 5B target): **164 px brand sidebar + 336 px content**, footer action
   bar 48–52 px tall, 20–24 px content padding, 1 px hairline dividers.
 - Asset-only pages (Stage 5A): MUI2 native white inner pages with the branded `164 × 314`
-  sidebar on Welcome/Finish and the branded `150 × 57` header on inner pages.
+  sidebar on Welcome/Finish and the branded `150 × 57` header on inner pages. **Historical
+  proposal note:** the implemented installer now uses the dark Verde MUI2 palette and dark
+  header described in the Stage 5A record and `INSTALLER_GUIDELINES.md`.
 
 ### Screen 1 — Welcome
 
@@ -250,7 +388,7 @@ then review and implement **5B** for full dark custom pages if the team accepts 
 maintenance of pinning the NSIS template. `installer-mockup.html` is the visual target for
 5B; 5A is the same palette applied to the assets that native MUI2 allows.
 
-### Proposed configuration shape (not applied)
+### Original proposed configuration shape (partly applied in Stage 5A)
 
 Illustrative only; paths and option names to be confirmed against the installed Tauri v2
 schema. Paths inside `nsis.*` are resolved relative to `src-tauri/` (confirm).
@@ -268,9 +406,9 @@ schema. Paths inside `nsis.*` are resolved relative to `src-tauri/` (confirm).
       "uninstallerIcon": "icons/installer.ico",
       "headerImage": "installer/header.bmp",
       "sidebarImage": "installer/sidebar.bmp",
-      "uninstallerHeaderImage": "installer/header.bmp"
+      "uninstallerHeaderImage": "installer/header.bmp",
+      "template": "installer/installer.nsi"
       // Stage 5B only:
-      // "template": "installer/installer.nsi",
       // "installerHooks": "installer/hooks.nsh"
     }
   }
@@ -281,17 +419,17 @@ schema. Paths inside `nsis.*` are resolved relative to `src-tauri/` (confirm).
 
 | File | Purpose |
 |---|---|
-| `src-tauri/icons/installer.ico` | Emerald "N" installer/uninstaller icon, multi-size (16, 24, 32, 48, 64, 128, 256) |
-| `src-tauri/installer/sidebar.bmp` | 164 × 314, 24-bit BMP; dark brand panel for Welcome/Finish |
-| `src-tauri/installer/header.bmp` | 150 × 57, 24-bit BMP; stage-5A light header with wordmark for inner pages |
-| `src-tauri/installer/installer.nsi` | (5B only) pinned copy of the Tauri v2 NSIS template with branded pages |
-| `src-tauri/installer/hooks.nsh` | (5B only, if needed) real step callbacks; no network, no telemetry, no data deletion |
-| `docs/design-system/INSTALLER_DESIGN.md` | Updated with implemented values/screenshots after Stage 6 |
+| `src-tauri/icons/installer.ico` | **Implemented in Stage 5A.** Emerald "N" installer/uninstaller icon, multi-size (16, 24, 32, 48, 64, 128, 256). |
+| `src-tauri/installer/sidebar.bmp` | **Implemented in Stage 5A.** 164 × 314, 24-bit BMP; dark brand panel for Welcome/Finish. |
+| `src-tauri/installer/header.bmp` | **Implemented in Stage 5A.** 150 × 57, 24-bit BMP; dark Verde header with brand mark for inner pages. |
+| `src-tauri/installer/installer.nsi` | **Implemented in Stage 5A.** Pinned Tauri CLI 2.13.1 template with Welcome legal links, shortcut options page and uninstall wording. Stage 5B would add full custom branded pages. |
+| `src-tauri/installer/hooks.nsh` | (5B only, if needed) real step callbacks; no network, no telemetry, no data deletion. |
+| `docs/design-system/INSTALLER_DESIGN.md` | **Updated in Stage 5A** with the implemented values and verification state; final screenshots wait for native validation. |
 
 Do not modify `src-tauri/icons/icon.ico`/`icon.png`/`icon-source.png` (the blue app icon)
 as part of installer work unless the separate app-icon decision is approved.
 
-### Copy deck (proposed)
+### Copy deck (original proposal; Stage 5A actual text is in `installer.nsi` and above)
 
 | Location | Copy |
 |---|---|
@@ -343,9 +481,12 @@ proposed.
 
 ---
 
-## Stage 4 — Review gate (open decisions for the user)
+## Stage 4 — Review gate (original open decisions; Stage 5A resolved on 2026-12-17)
 
-Please review the following before Stage 5 starts:
+**Outcome:** the owner approved **Stage 5A** on 2026-12-17, including the dark Verde MUI2
+palette pass. Fully custom progress/step pages remain a separate reviewed change. The app
+icon stays unchanged. Legal links point to the current drafts only; no acceptance checkbox
+was added. The original questions are preserved below as proposal history.
 
 1. **Visual direction and scope:** approve **5A first** (native MUI2 pages + branded
    sidebar/header/icon/copy) and **5B later** for the full dark custom-page design in
@@ -372,7 +513,10 @@ No installer implementation starts until these are answered.
 
 ---
 
-## Stage 5–6 — Implementation and validation plan (after approval)
+## Stage 5–6 — Implementation and validation plan (original plan; Stage 5A result above)
+
+**Stage 5A status:** implementation and local build validation are recorded above. The
+native Windows VM checks below remain **Unverified**. **Stage 5B** is not started.
 
 Implementation order (5A): create icon/BMP assets → add `nsis.*` image/icon keys and
 minimal template copy (if used for copy changes) → build on Windows → inspect → update
@@ -400,6 +544,7 @@ Validation (not yet run; no installer changes exist):
    or app data handling.
 6. Record results and final screenshots in this document; state anything unverified.
 
-**Current verification status:** Design-only proposal. No installer build was run, no
-assets were created, and no installer screenshots were captured. The mockup is an HTML
-illustration of the proposed visual direction, not the built installer.
+**Current status:** Stage 5A assets were created and the NSIS installer built successfully
+on 2026-12-17 (see the Stage 5A record). No installer screenshots were captured. The mockup
+is an HTML illustration of the proposed visual direction, not the built installer. Stage 5B
+is not started.

@@ -2,6 +2,14 @@ import { useState } from "preact/hooks";
 import { Icon } from "../components/Icon";
 import type { StudyData } from "./studyData";
 import { documentFormat, formatIcon, formatLabel } from "./studyFormats";
+import { StudyMenuTrigger, useStudyMenu } from "./StudyContextMenu";
+import type { StudyMenuAction } from "./StudyContextMenu";
+import {
+  conversationMenuActions,
+  documentMenuActions,
+  subjectMenuActions,
+} from "./studyMenu";
+import type { StudyMenuDeps } from "./studyMenu";
 
 /** Study sidebar: workspace scope, the four destinations, and the Files/Chats
  *  tree. It reads Study data only and never shows Coding folders or tasks. */
@@ -12,7 +20,6 @@ export function StudySidebar({
   activeDocumentId,
   activeConversationId,
   scopeSubjectId,
-  confirmConversationId,
   onScope,
   onTab,
   onHome,
@@ -21,8 +28,12 @@ export function StudySidebar({
   onNewChat,
   onOpenDocument,
   onOpenConversation,
-  onDeleteConversation,
-  onConfirmConversation,
+  onOpenSubject,
+  onOpenPractice,
+  onChange,
+  onNotice,
+  onConversationRemoved,
+  onSubjectRemoved,
   onOpenSettings,
 }: {
   data: StudyData;
@@ -31,7 +42,6 @@ export function StudySidebar({
   activeDocumentId: string | null;
   activeConversationId: string | null;
   scopeSubjectId: string | null;
-  confirmConversationId: string | null;
   onScope: (subjectId: string | null) => void;
   onTab: (tab: "files" | "chats") => void;
   onHome: () => void;
@@ -40,12 +50,56 @@ export function StudySidebar({
   onNewChat: () => void;
   onOpenDocument: (documentId: string) => void;
   onOpenConversation: (conversationId: string) => void;
-  onDeleteConversation: (conversationId: string) => void;
-  onConfirmConversation: (conversationId: string | null) => void;
+  onOpenSubject: (subjectId: string) => void;
+  onOpenPractice: (subjectId: string, mode: "due" | "all") => void;
+  onChange: (next: StudyData | ((data: StudyData) => StudyData)) => StudyData;
+  onNotice: (text: string, tone?: "ok" | "warn") => void;
+  onConversationRemoved: (conversationId: string) => void;
+  onSubjectRemoved: (subjectId: string) => void;
   onOpenSettings: () => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const menu = useStudyMenu();
   const subjects = scopeSubjectId ? data.subjects.filter((subject) => subject.id === scopeSubjectId) : data.subjects;
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: onOpenSubject,
+    openDocument: onOpenDocument,
+    openConversation: onOpenConversation,
+    openPractice: onOpenPractice,
+    onConversationRemoved,
+    onSubjectRemoved,
+  };
+
+  const openContext = (
+    event: any,
+    key: string,
+    title: string,
+    actions: StudyMenuAction[],
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (
+    event: any,
+    key: string,
+    title: string,
+    actions: StudyMenuAction[],
+  ) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
 
   return (
     <aside class="study-sidebar" aria-label="Study navigation">
@@ -95,38 +149,64 @@ export function StudySidebar({
               {subjects.map((subject) => {
                 const documents = data.documents.filter((document) => document.subjectId === subject.id);
                 const open = !collapsed[subject.id];
+                const subjectActions = subjectMenuActions(deps, subject);
                 return (
                   <li key={subject.id}>
-                    <button
-                      type="button"
-                      class="study-tree-subject"
-                      aria-expanded={open}
-                      onClick={() => setCollapsed((state) => ({ ...state, [subject.id]: open }))}
+                    <div
+                      class="study-tree-row study-menu-row"
+                      onContextMenu={(event: any) => openContext(event, `sidebar:subject:${subject.id}`, subject.name, subjectActions)}
+                      onKeyDown={(event: any) => onRowKey(event, `sidebar:subject:${subject.id}`, subject.name, subjectActions)}
                     >
-                      <Icon name={open ? "chevron" : "chevron-right"} size={12} />
-                      <Icon name="folder" size={15} />
-                      <span>{subject.name}</span>
-                      <small>{documents.length}</small>
-                    </button>
+                      <button
+                        type="button"
+                        class="study-tree-subject"
+                        aria-expanded={open}
+                        onClick={() => setCollapsed((state) => ({ ...state, [subject.id]: open }))}
+                      >
+                        <Icon name={open ? "chevron" : "chevron-right"} size={12} />
+                        <Icon name="folder" size={15} />
+                        <span>{subject.name}</span>
+                        <small>{documents.length}</small>
+                      </button>
+                      <StudyMenuTrigger
+                        menuKey={`sidebar:subject:${subject.id}`}
+                        label={subject.name}
+                        getRequest={() => ({ title: subject.name, actions: subjectActions })}
+                      />
+                    </div>
                     {open ? (
                       documents.length === 0 ? (
                         <p class="study-tree-empty">No files yet</p>
                       ) : (
                         <ul class="study-tree-docs">
-                          {documents.map((document) => (
-                            <li key={document.id}>
-                              <button
-                                type="button"
-                                class={`study-tree-doc${document.id === activeDocumentId && view === "reader" ? " active" : ""}`}
-                                title={`${document.title} · ${formatLabel(documentFormat(document))}`}
-                                data-format={documentFormat(document)}
-                                onClick={() => onOpenDocument(document.id)}
-                              >
-                                <Icon name={formatIcon(documentFormat(document))} size={14} />
-                                <span>{document.title}</span>
-                              </button>
-                            </li>
-                          ))}
+                          {documents.map((document) => {
+                            const actions = documentMenuActions(deps, document);
+                            return (
+                              <li key={document.id}>
+                                <div
+                                  class="study-tree-row study-menu-row"
+                                  onContextMenu={(event: any) => openContext(event, `sidebar:document:${document.id}`, document.title, actions)}
+                                  onKeyDown={(event: any) => onRowKey(event, `sidebar:document:${document.id}`, document.title, actions)}
+                                >
+                                  <button
+                                    type="button"
+                                    class={`study-tree-doc${document.id === activeDocumentId && view === "reader" ? " active" : ""}`}
+                                    title={`${document.title} · ${formatLabel(documentFormat(document))}`}
+                                    data-format={documentFormat(document)}
+                                    onClick={() => onOpenDocument(document.id)}
+                                  >
+                                    <Icon name={formatIcon(documentFormat(document))} size={14} />
+                                    <span>{document.title}</span>
+                                  </button>
+                                  <StudyMenuTrigger
+                                    menuKey={`sidebar:document:${document.id}`}
+                                    label={document.title}
+                                    getRequest={() => ({ title: document.title, actions })}
+                                  />
+                                </div>
+                              </li>
+                            );
+                          })}
                         </ul>
                       )
                     ) : null}
@@ -143,29 +223,24 @@ export function StudySidebar({
           ) : (
             <ul class="study-tree-list">
               {data.conversations.map((conversation) => {
-                const confirming = confirmConversationId === conversation.id;
+                const actions = conversationMenuActions(deps, conversation);
                 return (
-                  <li key={conversation.id} class={`study-chat-row${conversation.id === activeConversationId ? " active" : ""}`}>
-                    <button type="button" class="study-chat-open" title={conversation.title} onClick={() => onOpenConversation(conversation.id)}>
-                      <span>{conversation.title}</span>
-                      <small>{new Date(conversation.updatedAt).toLocaleDateString()}</small>
-                    </button>
-                    <button
-                      type="button"
-                      class={`study-chat-delete${confirming ? " confirming" : ""}`}
-                      aria-label={confirming ? `Confirm delete ${conversation.title}` : `Delete chat ${conversation.title}`}
-                      title={confirming ? "Click again to delete" : "Delete chat"}
-                      onClick={() => {
-                        if (confirming) {
-                          onConfirmConversation(null);
-                          onDeleteConversation(conversation.id);
-                        } else {
-                          onConfirmConversation(conversation.id);
-                        }
-                      }}
+                  <li key={conversation.id} class={`study-chat-row study-menu-row${conversation.id === activeConversationId ? " active" : ""}`}>
+                    <div
+                      class="study-tree-row"
+                      onContextMenu={(event: any) => openContext(event, `sidebar:chat:${conversation.id}`, conversation.title, actions)}
+                      onKeyDown={(event: any) => onRowKey(event, `sidebar:chat:${conversation.id}`, conversation.title, actions)}
                     >
-                      <Icon name={confirming ? "check" : "close"} size={12} />
-                    </button>
+                      <button type="button" class="study-chat-open" title={conversation.title} onClick={() => onOpenConversation(conversation.id)}>
+                        <span>{conversation.title}</span>
+                        <small>{new Date(conversation.updatedAt).toLocaleDateString()}</small>
+                      </button>
+                      <StudyMenuTrigger
+                        menuKey={`sidebar:chat:${conversation.id}`}
+                        label={conversation.title}
+                        getRequest={() => ({ title: conversation.title, actions })}
+                      />
+                    </div>
                   </li>
                 );
               })}

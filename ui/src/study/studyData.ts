@@ -377,8 +377,12 @@ export function addSubject(data: StudyData, name: string, now = Date.now()): Stu
 }
 
 /** Removing a subject removes its material and its sessions, and clears the
- * timer if it pointed at that subject. Nothing is left orphaned. */
+ * timer if it pointed at that subject. Conversations stay, but links to the
+ * removed subject and its material are cleared so nothing is left orphaned. */
 export function removeSubject(data: StudyData, subjectId: string): StudyData {
+  const removedDocuments = new Set(
+    data.documents.filter((document) => document.subjectId === subjectId).map((document) => document.id),
+  );
   const timer: StudyTimer =
     data.timer.subjectId === subjectId ? { ...data.timer, subjectId: null } : data.timer;
   return {
@@ -387,10 +391,45 @@ export function removeSubject(data: StudyData, subjectId: string): StudyData {
     documents: data.documents.filter((document) => document.subjectId !== subjectId),
     cards: data.cards.filter((card) => card.subjectId !== subjectId),
     sessions: data.sessions.filter((session) => session.subjectId !== subjectId),
-    conversations: data.conversations.map((conversation) =>
-      conversation.subjectId === subjectId ? { ...conversation, subjectId: null } : conversation,
-    ),
+    conversations: data.conversations.map((conversation) => {
+      const clearSubject = conversation.subjectId === subjectId;
+      const clearDocument = Boolean(conversation.documentId && removedDocuments.has(conversation.documentId));
+      if (!clearSubject && !clearDocument) return conversation;
+      return {
+        ...conversation,
+        ...(clearSubject ? { subjectId: null } : {}),
+        ...(clearDocument ? { documentId: null } : {}),
+      };
+    }),
     timer,
+  };
+}
+
+export function renameSubject(data: StudyData, subjectId: string, name: string): StudyChange<StudySubject> {
+  const subject = data.subjects.find((item) => item.id === subjectId);
+  if (!subject) return { ok: false, data, error: "This subject no longer exists." };
+  const trimmed = cleanText(name, MAX_SUBJECT_NAME);
+  if (!trimmed) return { ok: false, data, error: "Enter a subject name." };
+  if (data.subjects.some((item) => item.id !== subjectId && item.name.toLowerCase() === trimmed.toLowerCase())) {
+    return { ok: false, data, error: `“${trimmed}” already exists.` };
+  }
+  const updated: StudySubject = { ...subject, name: trimmed };
+  return {
+    ok: true,
+    data: { ...data, subjects: data.subjects.map((item) => (item.id === subjectId ? updated : item)) },
+    value: updated,
+  };
+}
+
+export function setSubjectColor(data: StudyData, subjectId: string, color: string): StudyChange<StudySubject> {
+  const subject = data.subjects.find((item) => item.id === subjectId);
+  if (!subject) return { ok: false, data, error: "This subject no longer exists." };
+  if (!/^#[0-9a-f]{6}$/i.test(color)) return { ok: false, data, error: "Choose a valid subject colour." };
+  const updated: StudySubject = { ...subject, color: color.toLowerCase() };
+  return {
+    ok: true,
+    data: { ...data, subjects: data.subjects.map((item) => (item.id === subjectId ? updated : item)) },
+    value: updated,
   };
 }
 
@@ -442,6 +481,33 @@ export function addDocument(
     ...(sourceSize > 0 ? { sourceSize } : {}),
   };
   return { ok: true, data: { ...data, documents: [...data.documents, document] }, value: document };
+}
+
+export function renameDocument(data: StudyData, documentId: string, title: string): StudyChange<StudyDocument> {
+  const document = data.documents.find((item) => item.id === documentId);
+  if (!document) return { ok: false, data, error: "This material no longer exists." };
+  const trimmed = cleanText(title, MAX_DOCUMENT_TITLE);
+  if (!trimmed) return { ok: false, data, error: "Enter a title for this material." };
+  const updated: StudyDocument = { ...document, title: trimmed };
+  return {
+    ok: true,
+    data: { ...data, documents: data.documents.map((item) => (item.id === documentId ? updated : item)) },
+    value: updated,
+  };
+}
+
+export function moveDocument(data: StudyData, documentId: string, subjectId: string): StudyChange<StudyDocument> {
+  const document = data.documents.find((item) => item.id === documentId);
+  if (!document) return { ok: false, data, error: "This material no longer exists." };
+  const subject = data.subjects.find((item) => item.id === subjectId);
+  if (!subject) return { ok: false, data, error: "Choose a subject first." };
+  if (document.subjectId === subjectId) return { ok: true, data, value: document };
+  const updated: StudyDocument = { ...document, subjectId };
+  return {
+    ok: true,
+    data: { ...data, documents: data.documents.map((item) => (item.id === documentId ? updated : item)) },
+    value: updated,
+  };
 }
 
 export function removeDocument(data: StudyData, documentId: string): StudyData {
@@ -540,6 +606,26 @@ export function renameConversation(data: StudyData, conversationId: string, titl
   return { ok: true, data: { ...data, conversations: [updated, ...data.conversations.filter((item) => item.id !== conversationId)] }, value: updated };
 }
 
+export function moveConversation(
+  data: StudyData,
+  conversationId: string,
+  subjectId: string | null,
+  now = Date.now(),
+): StudyChange<StudyConversation> {
+  const conversation = data.conversations.find((item) => item.id === conversationId);
+  if (!conversation) return { ok: false, data, error: "This conversation no longer exists." };
+  if (subjectId !== null && !data.subjects.some((subject) => subject.id === subjectId)) {
+    return { ok: false, data, error: "That subject no longer exists." };
+  }
+  if (conversation.subjectId === subjectId) return { ok: true, data, value: conversation };
+  const updated: StudyConversation = { ...conversation, subjectId, updatedAt: now };
+  return {
+    ok: true,
+    data: { ...data, conversations: [updated, ...data.conversations.filter((item) => item.id !== conversationId)] },
+    value: updated,
+  };
+}
+
 export function deleteConversation(data: StudyData, conversationId: string): StudyData {
   return { ...data, conversations: data.conversations.filter((item) => item.id !== conversationId) };
 }
@@ -585,8 +671,107 @@ export function addCard(
   return { ok: true, data: { ...data, cards: [...data.cards, card] }, value: card };
 }
 
+export function updateCard(
+  data: StudyData,
+  cardId: string,
+  input: { front?: string; back?: string; kind?: StudyCardKind },
+): StudyChange<StudyCard> {
+  const card = data.cards.find((item) => item.id === cardId);
+  if (!card) return { ok: false, data, error: "This card no longer exists." };
+  const front = cleanText(input.front ?? card.front, MAX_CARD_FRONT);
+  const back = cleanText(input.back ?? card.back, MAX_CARD_BACK);
+  if (!front) return { ok: false, data, error: "Enter the prompt or question." };
+  if (!back) return { ok: false, data, error: "Enter the answer." };
+  if (
+    data.cards.some(
+      (item) =>
+        item.id !== cardId &&
+        item.subjectId === card.subjectId &&
+        item.front.toLowerCase() === front.toLowerCase(),
+    )
+  ) {
+    return { ok: false, data, error: "This subject already has a card with that prompt." };
+  }
+  const updated: StudyCard = {
+    ...card,
+    front,
+    back,
+    kind: cardKindOf(input.kind ?? card.kind),
+  };
+  return {
+    ok: true,
+    data: { ...data, cards: data.cards.map((item) => (item.id === cardId ? updated : item)) },
+    value: updated,
+  };
+}
+
+export function moveCard(data: StudyData, cardId: string, subjectId: string): StudyChange<StudyCard> {
+  const card = data.cards.find((item) => item.id === cardId);
+  if (!card) return { ok: false, data, error: "This card no longer exists." };
+  if (!data.subjects.some((subject) => subject.id === subjectId)) {
+    return { ok: false, data, error: "That subject no longer exists." };
+  }
+  if (card.subjectId === subjectId) return { ok: true, data, value: card };
+  if (
+    data.cards.some(
+      (item) =>
+        item.id !== cardId &&
+        item.subjectId === subjectId &&
+        item.front.toLowerCase() === card.front.toLowerCase(),
+    )
+  ) {
+    return { ok: false, data, error: "The new subject already has a card with that prompt." };
+  }
+  const document = card.documentId ? data.documents.find((item) => item.id === card.documentId) : null;
+  const updated: StudyCard = {
+    ...card,
+    subjectId,
+    documentId: document && document.subjectId === subjectId ? document.id : null,
+  };
+  return {
+    ok: true,
+    data: { ...data, cards: data.cards.map((item) => (item.id === cardId ? updated : item)) },
+    value: updated,
+  };
+}
+
+/** Copies a card without resetting its review schedule. The copy gets a new id
+ * and a prompt suffix that keeps it unique inside its subject. */
+export function duplicateCard(data: StudyData, cardId: string, now = Date.now()): StudyChange<StudyCard> {
+  const card = data.cards.find((item) => item.id === cardId);
+  if (!card) return { ok: false, data, error: "This card no longer exists." };
+  if (data.cards.length >= MAX_CARDS) {
+    return { ok: false, data, error: `You can keep up to ${MAX_CARDS} cards.` };
+  }
+  const used = new Set(
+    data.cards.filter((item) => item.subjectId === card.subjectId).map((item) => item.front.toLowerCase()),
+  );
+  let copyNumber = 1;
+  let front = "";
+  do {
+    const suffix = copyNumber === 1 ? " (copy)" : ` (copy ${copyNumber})`;
+    front = `${card.front.slice(0, MAX_CARD_FRONT - suffix.length).trimEnd()}${suffix}`;
+    copyNumber += 1;
+  } while (used.has(front.toLowerCase()));
+  const copy: StudyCard = {
+    ...card,
+    id: studyId("card"),
+    front,
+    createdAt: now,
+    box: card.box,
+    dueAt: card.dueAt,
+    reviews: card.reviews,
+    lastReviewedAt: card.lastReviewedAt,
+  };
+  return { ok: true, data: { ...data, cards: [...data.cards, copy] }, value: copy };
+}
+
 export function removeCard(data: StudyData, cardId: string): StudyData {
   return { ...data, cards: data.cards.filter((card) => card.id !== cardId) };
+}
+
+export function removeSession(data: StudyData, sessionId: string): StudyData {
+  return { ...data, sessions: data.sessions.filter((session) => session.id !== sessionId) };
 }
 
 export type StudyCardGrade = "again" | "good" | "easy";

@@ -99,6 +99,7 @@ export function formatLabel(format: StudyDocFormat): string {
     case "pptx": return "PowerPoint presentation";
     case "xlsx": return "Excel workbook";
     case "csv": return "CSV table";
+    case "txt": return "Text document";
     case "md": return "Markdown document";
     case "json": return "JSON text";
     case "rtf": return "Rich Text document";
@@ -120,6 +121,7 @@ export function formatBadge(format: StudyDocFormat): string {
     case "pptx": return "PPTX";
     case "xlsx": return "XLSX";
     case "csv": return "CSV";
+    case "txt": return "TXT";
     case "md": return "MD";
     case "json": return "JSON";
     case "rtf": return "RTF";

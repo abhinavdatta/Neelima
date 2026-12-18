@@ -218,6 +218,29 @@ Settings), `.developer-mode` overlay.
   disabled items carry a reason via `aria-description` and are not activatable.
 - Positioning is clamped/flipped to the viewport (`context-menu-bounds.test.js`).
 
+### Study context menus
+- Files: `ui/src/study/StudyContextMenu.tsx` (provider, trigger, prompt/details/card dialogs),
+  `ui/src/study/studyMenu.ts` (shared action registry), `ui/src/study/study.css` and
+  `ui/src/study/mobile/study-mobile.css`.
+- Every Study item uses the shared `ContextMenu` surface. The dedicated ellipsis trigger
+  (`.study-menu-trigger`, 28px desktop, 44px mobile) is hidden until hover/focus on desktop,
+  always visible on touch layouts, and keeps its layout slot so rows do not shift. It opens
+  the menu on left-click; right-click and the Context Menu key / Shift+F10 open the same
+  action list. Normal item clicks keep their existing action.
+- Menu rows follow the shared context-menu geometry with Verde tokens: `--v-surface`,
+  `--v-line`, `--v-ink`, `--v-surface-2` hover, `--v-danger` destructive rows, 14px radius,
+  and a 1px separator before destructive actions. Submenus are inline inside the mobile sheet.
+- Mobile presentation is adaptive: a compact anchored popover when the touch viewport has
+  room on both sides, otherwise a bottom sheet (`.context-menu.is-sheet`) with a scrim, item
+  title, 48px action rows, safe-area bottom padding, and a 78dvh scroll cap. Both
+  presentations reuse the same action definitions and confirmation dialogs.
+- Destructive actions always open the shared `ConfirmDialog`; rename uses the shared `Dialog`
+  with a text field; details and card editing use the same dialog primitive. Menus close on
+  action, outside pointer, Escape, navigation, or when the anchored item leaves the DOM.
+- **Accessibility:** `role="menu"`/`menuitem`, `aria-haspopup`, `aria-expanded`, accessible
+  trigger names (`More actions for …`), disabled reasons, ArrowUp/Down/Home/End/Enter/Space/
+  Escape keyboard support, focus return to the trigger, and status notices for failures.
+
 ### Tooltip
 - `.motion-tooltip`: absolute, padding `5px 8px`, radius 6px, background `#101714`, text
   `#eef5f1` 11px, border `#3c4a44`; fade 100ms / transform 160ms. Tooltips complement, never

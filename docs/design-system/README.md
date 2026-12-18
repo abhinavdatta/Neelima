@@ -2,6 +2,8 @@
 
 **Established:** 2026-12-16, against app version 0.8.5 (uncommitted working tree on branch
 `checkpoint/3s4b-closure`, HEAD `aeae1b7`).
+**Re-baselined:** 2026-12-17 against `main` at `fa679369ba20b3a0c01c38007a427a2ca026576f`
+(version 0.8.5). See `docs/audits/appearance-1/DS-0-APPEARANCE-1-RECONCILIATION-2026-12-17.md`.
 **Basis:** Read-only audit of the live application source, stylesheets, tests, Tauri
 configuration, release workflow and existing screenshots. No visual identity was invented;
 proposed items are labelled as proposals.
@@ -23,8 +25,9 @@ The intended hierarchy for any UI decision is:
 3. **`DESIGN_ENFORCEMENT.md` — mandatory constraints for every change.**
    The checklist and hard "never" rules for human and AI contributors.
 4. **Feature-specific design documentation.**
-   `ICONOGRAPHY_AND_ASSETS.md`, `RESPONSIVE_DESIGN.md`, `INSTALLER_DESIGN.md`, and any future
-   feature spec. These refine the system for one area; they cannot override `DESIGN.md`.
+   `ICONOGRAPHY_AND_ASSETS.md`, `RESPONSIVE_DESIGN.md`, `INSTALLER_DESIGN.md`,
+   `INSTALLER_GUIDELINES.md`, and any future feature spec. These refine the system for one
+   area; they cannot override `DESIGN.md`.
 
 ---
 
@@ -37,7 +40,8 @@ The intended hierarchy for any UI decision is:
 | `ICONOGRAPHY_AND_ASSETS.md` | The inline SVG icon set (`ui/src/components/Icon.tsx`), grid/stroke/alignment rules, brand mark and wordmark usage, logo/icon asset audit, image and asset naming conventions. |
 | `RESPONSIVE_DESIGN.md` | Desktop, narrow desktop, tablet and mobile behaviour; platform gating; Study mobile shell; breakpoints; touch targets; overflow and safe areas. |
 | `DESIGN_ENFORCEMENT.md` | 15 mandatory rules and a pre-change checklist for future development. |
-| `INSTALLER_DESIGN.md` | Audit of the current Windows installer (Tauri NSIS), supported customization capabilities, limitations, a Neelima-style installer visual proposal, asset specification, technical approach, preservation constraints, and validation plan. Implementation is Stage 5 and awaits review. |
+| `INSTALLER_DESIGN.md` | Audit of the Windows installer (Tauri NSIS), supported customization capabilities, limitations, Stage 5A implemented record (assets, dark Verde palette, template, legal links, shortcut options, uninstall wording), Stage 5B visual proposal, preservation constraints, and validation plan. Stage 5A is implemented; custom progress/step pages remain a proposal. |
+| `INSTALLER_GUIDELINES.md` | Normative installer rules: architecture, data safety, dark Verde palette, screen and copy rules, legal/consent handling, accessibility, working reference and change checklist. |
 | `installer-mockup.html` | Self-contained visual proposal for the installer screens (welcome, options, progress, completion, uninstaller) using the documented tokens. Not part of the shipped app. |
 
 ---
@@ -77,8 +81,10 @@ Before changing any visual UI:
 - CSS import order (layer order matters): `ui/src/App.tsx` imports `fonts.css`, `styles.css`,
   `verde.css`, `refreshed.css`, `workspace.css`, `rich/rich.css`, `themeStyles.css`,
   `aurora.css`, `motion/motion.css`, `study/study.css`, `study/mobile/study-mobile.css`.
-- Installer: `src-tauri/tauri.conf.json` (`bundle.windows.nsis`), `src-tauri/icons/`,
-  `.github/workflows/release.yml`.
+- Installer: `docs/design-system/INSTALLER_GUIDELINES.md` (rules and working map),
+  `src-tauri/tauri.conf.json` (`bundle.windows.nsis`), `src-tauri/icons/` (`installer.ico`
+  separate from the app icon), `src-tauri/installer/` (assets, template, generated legal
+  pages), `scripts/generate-installer-legal.mjs`, `.github/workflows/release.yml`.
 - Design guard tests: `ui/tests/aurora-css.test.js`, `interaction-states-css.test.js`,
   `motion-css.test.js`, `motion-system-css.test.js`, `refreshedPalette.test.js`,
   `themeStyle.test.js`, `study-mobile.test.js`, `study-workspace.test.js`,
@@ -125,5 +131,11 @@ Before changing any visual UI:
   packaged app was launched during this documentation pass. Values that depend on runtime
   rendering (font metrics, focus ring visibility on every surface) are documented from CSS,
   not freshly observed.
-- **Installer:** not implemented. `INSTALLER_DESIGN.md` and `installer-mockup.html` are a
-  proposal for Stage 4 review; the shipped installer is unchanged.
+- **Installer:** Stage 5A and the dark Verde MUI2 palette pass are implemented (2026-12-17)
+  and the local NSIS build succeeded (`Neelima_0.8.5_x64-setup.exe`). Native Windows
+  install/upgrade/uninstall checks remain **Unverified**. `INSTALLER_GUIDELINES.md` is the
+  normative rule set; `installer-mockup.html` is the visual reference. Fully custom
+  progress/step pages remain a proposal. The app icon is unchanged.
+- **2026-12-17 reconciliation:** see
+  `docs/audits/appearance-1/DS-0-APPEARANCE-1-RECONCILIATION-2026-12-17.md` for the current
+  baseline, contradictions and Appearance-2 recommendations.

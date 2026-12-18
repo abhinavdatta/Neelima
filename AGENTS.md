@@ -26,11 +26,15 @@
   `docs/design-system/README.md`.
 - Authority order: `DESIGN.md` → `COMPONENT_GUIDELINES.md` →
   `DESIGN_ENFORCEMENT.md` → feature docs (`ICONOGRAPHY_AND_ASSETS.md`,
-  `RESPONSIVE_DESIGN.md`, `INSTALLER_DESIGN.md`).
+  `RESPONSIVE_DESIGN.md`, `INSTALLER_DESIGN.md`, `INSTALLER_GUIDELINES.md`).
 - Before any UI change, read `DESIGN.md` and `DESIGN_ENFORCEMENT.md`. Reuse the
   existing components, `--v-*` tokens, motion tokens and inline `Icon` component.
   Update the matching design document when a component, token, breakpoint or asset
-  changes.
-- `INSTALLER_DESIGN.md` is a proposal only. Do not change NSIS configuration,
-  templates, hooks, installer assets or the app icon without a reviewed design
-  decision.
+  changes. Before any installer change, also read `INSTALLER_GUIDELINES.md` and
+  `INSTALLER_DESIGN.md`.
+- Windows installer Stage 5A (assets, dark Verde palette, template, legal links,
+  shortcut options, uninstall wording) is implemented as of 2026-12-17; see
+  `INSTALLER_DESIGN.md` and `INSTALLER_GUIDELINES.md`. Fully custom progress/step
+  pages and changes to the app icon still need a reviewed design decision. Do not
+  change NSIS configuration, templates, hooks, installer assets or the app icon
+  beyond that approved scope.

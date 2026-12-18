@@ -2,6 +2,10 @@ import { Icon } from "../../components/Icon";
 import { cardStats, elapsedSeconds, formatClock, formatStudyDuration, studyStats } from "../studyData";
 import type { StudyData, StudyDocument } from "../studyData";
 import { useStudyNow } from "./mobileHooks";
+import { StudyMenuTrigger, useStudyMenu } from "../StudyContextMenu";
+import type { StudyMenuAction } from "../StudyContextMenu";
+import { conversationMenuActions, documentMenuActions, subjectMenuActions } from "../studyMenu";
+import type { StudyMenuDeps } from "../studyMenu";
 
 const excerpt = (text: string, max = 110): string => {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -23,6 +27,8 @@ export function StudyMobileHome({
   onOpenPracticeTab,
   onOpenFocus,
   onPractice,
+  onChange,
+  onNotice,
 }: {
   data: StudyData;
   openTabs: string[];
@@ -34,7 +40,36 @@ export function StudyMobileHome({
   onOpenPracticeTab: () => void;
   onOpenFocus: () => void;
   onPractice: (subjectId: string, mode: "due" | "all") => void;
+  onChange: (next: StudyData | ((data: StudyData) => StudyData)) => StudyData;
+  onNotice: (text: string, tone?: "ok" | "warn") => void;
 }) {
+  const menu = useStudyMenu();
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: onOpenSubject,
+    openDocument: onOpenDocument,
+    openConversation: onOpenChat,
+    openPractice: onPractice,
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
   const timerRunning = data.timer.startedAt !== null;
   const now = useStudyNow(timerRunning);
   const stats = studyStats(data, now);
@@ -204,22 +239,35 @@ export function StudyMobileHome({
             {data.subjects.slice(0, 8).map((subject) => {
               const subjectDocs = data.documents.filter((doc) => doc.subjectId === subject.id).length;
               const totals = cards.perSubject[subject.id] ?? { total: 0, due: 0 };
+              const actions = subjectMenuActions(deps, subject);
+              const menuKey = `mhome:subject:${subject.id}`;
               return (
-                <button
+                <div
                   key={subject.id}
-                  type="button"
                   role="listitem"
-                  class="study-m-subject"
-                  style={`--study-subject:${subject.color}`}
-                  onClick={() => onOpenSubject(subject.id)}
+                  class="study-m-row-wrap study-m-subject-wrap"
+                  onContextMenu={(event: any) => openContext(event, menuKey, subject.name, actions)}
+                  onKeyDown={(event: any) => onRowKey(event, menuKey, subject.name, actions)}
                 >
-                  <span class="study-m-subject-dot" aria-hidden="true" />
-                  <b>{subject.name}</b>
-                  <small>
-                    {subjectDocs === 1 ? "1 material" : `${subjectDocs} materials`}
-                    {totals.due > 0 ? ` · ${totals.due} due` : totals.total > 0 ? ` · ${totals.total} cards` : ""}
-                  </small>
-                </button>
+                  <button
+                    type="button"
+                    class="study-m-subject study-m-row"
+                    style={`--study-subject:${subject.color}`}
+                    onClick={() => onOpenSubject(subject.id)}
+                  >
+                    <span class="study-m-subject-dot" aria-hidden="true" />
+                    <b>{subject.name}</b>
+                    <small>
+                      {subjectDocs === 1 ? "1 material" : `${subjectDocs} materials`}
+                      {totals.due > 0 ? ` · ${totals.due} due` : totals.total > 0 ? ` · ${totals.total} cards` : ""}
+                    </small>
+                  </button>
+                  <StudyMenuTrigger
+                    menuKey={menuKey}
+                    label={subject.name}
+                    getRequest={() => ({ title: subject.name, actions })}
+                  />
+                </div>
               );
             })}
           </div>
@@ -241,8 +289,15 @@ export function StudyMobileHome({
           <ul class="study-m-list">
             {chats.slice(0, 3).map((chat) => {
               const last = chat.messages[chat.messages.length - 1];
+              const actions = conversationMenuActions(deps, chat);
+              const menuKey = `mhome:chat:${chat.id}`;
               return (
-                <li key={chat.id}>
+                <li
+                  key={chat.id}
+                  class="study-m-row-wrap"
+                  onContextMenu={(event: any) => openContext(event, menuKey, chat.title, actions)}
+                  onKeyDown={(event: any) => onRowKey(event, menuKey, chat.title, actions)}
+                >
                   <button class="study-m-row" type="button" onClick={() => onOpenChat(chat.id)}>
                     <span class="study-m-row-icon" aria-hidden="true"><Icon name="chat" size={18} /></span>
                     <span class="study-m-row-main">
@@ -256,6 +311,11 @@ export function StudyMobileHome({
                     </span>
                     <Icon name="chevron-right" size={16} />
                   </button>
+                  <StudyMenuTrigger
+                    menuKey={menuKey}
+                    label={chat.title}
+                    getRequest={() => ({ title: chat.title, actions })}
+                  />
                 </li>
               );
             })}
@@ -277,22 +337,36 @@ export function StudyMobileHome({
           </div>
         ) : (
           <ul class="study-m-list">
-            {recentDocs.map((doc) => (
-              <li key={doc.id}>
-                <button class="study-m-row" type="button" onClick={() => onOpenDocument(doc.id)}>
-                  <span class="study-m-row-icon" aria-hidden="true"><Icon name="file" size={18} /></span>
-                  <span class="study-m-row-main">
-                    <b>{doc.title}</b>
-                    <small>
-                      {subjectName(doc.subjectId) || "Study material"} ·{" "}
-                      {doc.kind === "pdf" ? `PDF${doc.pages > 0 ? ` · ${doc.pages} pages` : ""}` : "Text"} ·{" "}
-                      {formatDate(doc.addedAt)}
-                    </small>
-                  </span>
-                  <Icon name="chevron-right" size={16} />
-                </button>
-              </li>
-            ))}
+            {recentDocs.map((doc) => {
+              const actions = documentMenuActions(deps, doc);
+              const menuKey = `mhome:document:${doc.id}`;
+              return (
+                <li
+                  key={doc.id}
+                  class="study-m-row-wrap"
+                  onContextMenu={(event: any) => openContext(event, menuKey, doc.title, actions)}
+                  onKeyDown={(event: any) => onRowKey(event, menuKey, doc.title, actions)}
+                >
+                  <button class="study-m-row" type="button" onClick={() => onOpenDocument(doc.id)}>
+                    <span class="study-m-row-icon" aria-hidden="true"><Icon name="file" size={18} /></span>
+                    <span class="study-m-row-main">
+                      <b>{doc.title}</b>
+                      <small>
+                        {subjectName(doc.subjectId) || "Study material"} ·{" "}
+                        {doc.kind === "pdf" ? `PDF${doc.pages > 0 ? ` · ${doc.pages} pages` : ""}` : "Text"} ·{" "}
+                        {formatDate(doc.addedAt)}
+                      </small>
+                    </span>
+                    <Icon name="chevron-right" size={16} />
+                  </button>
+                  <StudyMenuTrigger
+                    menuKey={menuKey}
+                    label={doc.title}
+                    getRequest={() => ({ title: doc.title, actions })}
+                  />
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>

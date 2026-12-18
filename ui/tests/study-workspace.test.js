@@ -93,6 +93,17 @@ test("editor tab extras and collapsible sidebar styles exist without touching Co
   assert.match(editorTabs, /editor-tab-options/);
 });
 
+test("Study header tabs show a fade cue when they overflow", () => {
+  const css = read("ui/src/study/study.css");
+  assert.match(css, /\.study-header-tabs\.fade-right\s*\{[\s\S]*?mask-image:\s*linear-gradient/, "right overflow fade exists");
+  assert.match(css, /\.study-header-tabs\.fade-left\s*\{[\s\S]*?mask-image:\s*linear-gradient/, "left overflow fade exists");
+  const mode = read("ui/src/components/StudyMode.tsx");
+  assert.match(mode, /tabFade\.left/);
+  assert.match(mode, /tabFade\.right/);
+  assert.match(mode, /scrollWidth/);
+  assert.match(mode, /ResizeObserver/);
+});
+
 test("0.8.5 is the current version and earlier changelog entries stay", () => {
   const pkg = JSON.parse(read("ui/package.json"));
   assert.equal(pkg.version, "0.8.5");

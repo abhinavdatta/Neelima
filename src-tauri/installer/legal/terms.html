@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Neelima — Terms of Service</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --canvas: #101613;
+    --surface: #161d19;
+    --surface-2: #1c2420;
+    --ink: #e9efe9;
+    --ink-2: #d3ded6;
+    --muted: #98a79d;
+    --line: #26312b;
+    --line-2: #33413a;
+    --mint: #172a20;
+    --mint-line: #2b4a39;
+    --accent: #35d495;
+    --accent-deep: #22c07d;
+    --warn: #e5a13d;
+    --ui: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --display: "Space Grotesk", "Inter", "Segoe UI", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink-2);
+    font: 400 15px/1.65 var(--ui);
+  }
+  .page { max-width: 860px; margin: 0 auto; padding: 28px 24px 64px; }
+  .topbar { border-bottom: 1px solid var(--line); padding-bottom: 18px; margin-bottom: 30px; }
+  nav { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font: 600 12px/1.4 var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+  nav a { color: var(--accent-deep); text-decoration: none; border-bottom: 1px solid transparent; }
+  nav a:hover { color: var(--accent); border-bottom-color: var(--accent); }
+  nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
+  nav [aria-current="page"] { color: var(--ink); }
+  nav .sep { color: var(--line-2); }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
+  .chip { display: inline-flex; align-items: center; padding: 3px 9px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font: 500 10.5px/1.4 var(--mono); letter-spacing: .02em; }
+  .chip-draft { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+  .changes { margin: 12px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .changes strong { color: var(--ink-2); font-weight: 600; }
+  h1 { margin: 0 0 18px; color: var(--ink); font: 600 30px/1.2 var(--display); letter-spacing: -.03em; }
+  h2 { margin: 34px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--ink); font: 600 20px/1.3 var(--display); letter-spacing: -.02em; }
+  h3 { margin: 24px 0 8px; color: var(--ink); font: 600 15px/1.4 var(--ui); }
+  p { margin: 0 0 12px; }
+  strong { color: var(--ink); font-weight: 600; }
+  ul, ol { margin: 0 0 14px; padding-left: 22px; }
+  li { margin: 4px 0; }
+  code { padding: 1px 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-2); color: var(--ink); font: 500 .88em/1.4 var(--mono); }
+  blockquote { margin: 16px 0 20px; padding: 12px 14px; border-left: 3px solid var(--mint-line); border-radius: 0 8px 8px 0; background: var(--mint); color: var(--ink-2); }
+  blockquote p { margin: 0; }
+  table { width: 100%; margin: 14px 0 20px; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 8px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { background: var(--surface-2); color: var(--ink); font-weight: 600; }
+  hr { margin: 24px 0; border: 0; border-top: 1px solid var(--line); }
+  a { color: var(--accent-deep); }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font: 500 10.5px/1.6 var(--mono); letter-spacing: .02em; }
+  @media print {
+    :root { color-scheme: light; }
+    body { background: #fff; color: #1b211d; }
+    .page { max-width: none; padding: 0; }
+    h1, h2, h3, strong { color: #101613; }
+    .chip, .changes, footer { color: #47524b; border-color: #cfd8d1; }
+    code, th { background: #f2f5f2; border-color: #cfd8d1; }
+    th, td { border-color: #cfd8d1; }
+    nav { display: none; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+  <header class="topbar">
+    <nav aria-label="Legal documents"><a href="privacy.html">Privacy Policy</a><span class="sep" aria-hidden="true">·</span><span aria-current="page">Terms and Conditions</span></nav>
+    <div class="chips">
+      <span class="chip">Version 1.0-draft.2</span>
+      <span class="chip chip-draft">Draft — pending legal review</span>
+      <span class="chip">Effective: Not yet in force</span>
+      <span class="chip">Updated 2026-12-02</span>
+    </div>
+    <p class="changes"><strong>Change history:</strong> Initial draft (2026-12-02). Draft 2 (2026-12-02) — review revision: resolved the MIT/use-restriction conflict, replaced &quot;we&quot; with &quot;the maintainers&quot;, added the provider-terms risk for embedded web interfaces, and recorded the open liability and acceptance questions.</p>
+  </header>
+  <article>
+<h1 id="section-1">Neelima Terms of Service</h1>
+<blockquote><p><strong>Draft status.</strong> This document describes the intended terms for the Neelima desktop application. It has not been reviewed by a qualified lawyer and is not yet in force. Provisions marked <strong>[lawyer review]</strong> require professional review before publication.</p></blockquote>
+<h2 id="section-2">1. What Neelima is</h2>
+<p>Neelima is a locally installed desktop application that lets you work with project files, run commands and connect AI models. It is not a hosted service: there is no Neelima account, no Neelima-operated model endpoint and no Neelima cloud storage.</p>
+<p>You install and run the application on your own computer, inside a workspace directory you choose.</p>
+<h2 id="section-3">2. Licence to use the software</h2>
+<p>Neelima is distributed under the MIT licence. The full text is in the <code>LICENSE</code> file at the root of the source repository and is reproduced in the installed <code>licenses</code> directory.</p>
+<p>The MIT licence permits use, copying, modification and redistribution of the software, provided the copyright notice and permission notice are retained. The software is provided &quot;as is&quot;, without warranty of any kind.</p>
+<p>These terms do not take away any right the MIT licence gives you for the software itself. They describe how responsibility is shared when you use it, and how Neelima relates to the third-party services it can connect to. <strong>[lawyer review — confirm that section 3 and section 7 are drafted as allocations of responsibility and do not operate as use restrictions that conflict with the MIT licence.]</strong></p>
+<h2 id="section-4">3. Your responsibilities</h2>
+<p>You are responsible for:</p>
+<ul><li>the projects, files and systems you open or modify with Neelima;</li><li>reviewing changes, commands and outputs before applying them;</li><li>keeping your own backups of important work;</li><li>the accounts you connect and how you use them;</li><li>complying with the terms that apply to any third-party service you reach through Neelima.</li></ul>
+<p>Neelima is not intended to be used to access data, systems or accounts you are not authorised to use. You are responsible for having that authorisation.</p>
+<h2 id="section-5">4. AI providers are separate services</h2>
+<p>Neelima can connect to AI providers in three ways, all optional:</p>
+<ol><li><strong>The provider&#39;s own web interface</strong>, opened inside Neelima and used with your own login.</li><li><strong>A local model runtime</strong> such as Ollama or LM Studio, running on your own machine.</li><li><strong>A provider API</strong>, using an API key you supply and store locally.</li></ol>
+<p>Each external provider is a separate service with its own terms, acceptable-use policy, privacy policy, rate limits and pricing. Your relationship with that provider is between you and them. Neelima does not control those services and is not responsible for:</p>
+<ul><li>account suspension, restriction or closure imposed by a provider;</li><li>provider outages, model changes, deprecations or price changes;</li><li>content a provider generates, filters or refuses to generate;</li><li>data a provider stores or retains on its own systems.</li></ul>
+<p><strong>Embedded web interfaces carry the highest risk.</strong> Many providers restrict automated access, unofficial clients, or the use of their consumer web product by other software. Opening a provider&#39;s web interface inside Neelima, or using Neelima to connect that page to your local files or commands, may be treated by the provider as a breach of its terms, and may lead to a warning, rate limiting or loss of your account. Neelima has not asked any provider for permission. You are responsible for reading and following the provider&#39;s terms before using this feature. Using a provider API with your own key, or a local model runtime, avoids this particular risk. <strong>[lawyer review]</strong></p>
+<h2 id="section-6">5. AI output</h2>
+<p>AI output is generated by third-party models. It can be wrong, incomplete, outdated or unsafe, and it can suggest commands or file changes that damage your project or system.</p>
+<p>Neelima&#39;s permission controls, approval prompts and warnings reduce risk; they do not guarantee correctness or safety. You are responsible for reviewing output before relying on it.</p>
+<p>No warranty is made about the accuracy, fitness or reliability of AI-generated content.</p>
+<h2 id="section-7">6. Downloaded skills and third-party content</h2>
+<p>Neelima can download &quot;skills&quot; — instruction files and supporting resources — from public GitHub repositories, and can install skills you create locally.</p>
+<p>Skills are third-party content. Neelima does not author, audit or endorse them.</p>
+<ul><li>A GitHub origin, repository URL, revision or file digest identifies where content came from. It is <strong>not</strong> a security guarantee and does not mean the skill is safe, correct or permitted for your use.</li><li>Skills may include instructions or scripts that cause the agent to act on your workspace. Review a skill before enabling or using it.</li><li>Each skill may carry its own licence. If a skill has no licence, do not assume you may redistribute it.</li><li>You are responsible for complying with the licence of any skill you install.</li></ul>
+<p>Neelima validates downloaded content for path traversal, unsafe filesystem entries and manifest problems, and it does not execute downloaded scripts during preview or installation. These checks are limited to the properties they test; they are not a complete security review. <strong>[verify]</strong></p>
+<h2 id="section-8">7. Local files, commands and permissions</h2>
+<p>Neelima can read and modify files and run commands inside the workspace you open, subject to the permission mode you select.</p>
+<ul><li>&quot;Ask every time&quot; requires approval for actions.</li><li>Auto-approve modes reduce prompts and therefore reduce your opportunity to intervene.</li><li>&quot;Full access inside workspace&quot; removes per-action approval for workspace operations. Destructive commands and built-in safety checks still require approval, but the reduced supervision is a real risk you accept by selecting that mode.</li></ul>
+<p>The workspace boundary is enforced by the application, not by the operating system&#39;s own sandboxing. Neelima is not a container, a virtual machine or a security boundary against malicious code you choose to run. A command that you approve, or that an auto-approve mode runs for you, has the same access to your user account as any program you start yourself, and can reach files outside the workspace.</p>
+<h2 id="section-9">8. Availability and changes</h2>
+<p>Neelima is pre-release software. Features may change, break or be removed. Third-party providers may change their interfaces or stop working with Neelima at any time, and embedded provider pages may stop functioning when those sites change.</p>
+<p>No guarantee of availability, support or continued development is made.</p>
+<h2 id="section-10">9. Disclaimer of warranty</h2>
+<p>To the maximum extent permitted by applicable law, the software and its documentation are provided &quot;as is&quot; and &quot;as available&quot;, without warranty of any kind, express or implied, including implied warranties of merchantability, fitness for a particular purpose, title and non-infringement.</p>
+<p>You use the software at your own risk. <strong>[lawyer review]</strong></p>
+<h2 id="section-11">10. Limitation of liability</h2>
+<p>To the maximum extent permitted by applicable law, the authors and copyright holders of Neelima are not liable for any indirect, incidental, special, consequential or punitive damages, or for any loss of data, profits, revenue, goodwill or business opportunity, arising from or related to your use of the software, even if advised of the possibility of such damages.</p>
+<p>This does not limit liability that cannot be limited by law, including liability for wilful misconduct or, where applicable, for death or personal injury caused by negligence. <strong>[lawyer review — this clause excludes categories of damage but sets no monetary cap on direct damages; see appendix item 7.]</strong></p>
+<h2 id="section-12">11. Termination</h2>
+<p>You may stop using Neelima at any time and uninstall it. Because the software is distributed under the MIT licence, uninstalling does not revoke your rights to use copies you already hold under that licence.</p>
+<p>The maintainers may discontinue development or distribution of the application at any time.</p>
+<h2 id="section-13">12. Changes to these terms</h2>
+<p>These terms may be updated as the software changes. Each version carries a version number and an effective date, and the change history is recorded in the document metadata. Material changes should be presented in the application before they take effect. <strong>[lawyer review — also decide how, and whether, acceptance of these terms is recorded; see appendix item 13.]</strong></p>
+<h2 id="section-14">13. Governing law and contact</h2>
+<p>No legal entity, postal address or governing jurisdiction has been established for this project, so none is asserted here. Until one is, these terms do not specify a governing law or a formal contact channel for legal notices.</p>
+<p><strong>[lawyer review — requires an identified legal person or entity, a governing law, and a contact route before publication.]</strong></p>
+<h2 id="section-15">14. Relationship to the Privacy Policy</h2>
+<p>How the application handles data is described in the Privacy Policy. The Third-Party Services document lists the external services the application can contact and the licences of bundled software.</p>
+  </article>
+  <footer>Local copy of <code>docs/legal/TERMS.md</code> from the Neelima repository. This page renders the existing document; it adds no legal terms.</footer>
+</main>
+</body>
+</html>
