@@ -14,6 +14,114 @@ owner.
 
 ---
 
+## 2026-12-17 — DS-0 / Appearance-1 reconciliation, Windows installer Stage 5A and Study Mode drag fix
+
+**Type:** read-only design-system reconciliation, then owner-approved Windows installer
+Stage 5A implementation, installer guidelines and dark palette pass, plus Study Mode header
+drag-region fix. No commit, push, reset, clean, stash or branch switch. Application titlebar,
+navigation, settings, themes, CSP, Tauri capabilities/permissions, version and app icon are
+unchanged.
+
+**Starting state:** branch `main`, HEAD
+`fa679369ba20b3a0c01c38007a427a2ca026576f`, clean working tree, version 0.8.5 in
+`Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, `ui/package.json` and
+`ui/package-lock.json`.
+
+### What changed
+
+- Added the read-only reconciliation report
+  `docs/audits/appearance-1/DS-0-APPEARANCE-1-RECONCILIATION-2026-12-17.md`. It records the
+  documentation conflicts, repository baseline, token contradictions, theme matrix, platform
+  capability matrix, Liquid Glass feasibility, Appearance-1 audit and Appearance-2
+  recommendations as Verified / Inconsistency / Proposed / Unverified / Blocked. The old
+  `APPEARANCE-1-AUDIT.md` is preserved and superseded as history.
+- Added `scripts/generate-installer-legal.mjs` and root scripts `installer:legal` and
+  `installer:legal:check`. It renders `docs/legal/PRIVACY.md` and `docs/legal/TERMS.md` into
+  local HTML pages without adding legal text; it does not change the draft status.
+- Added `src-tauri/installer/legal/privacy.html` and `terms.html` (generated local copies).
+- Added `src-tauri/icons/installer.ico` (emerald "N" installer/uninstaller icon, 7 sizes),
+  `src-tauri/installer/sidebar.bmp` (164 × 314, 24-bit) and `src-tauri/installer/header.bmp`
+  (150 × 57, 24-bit; regenerated as a dark Verde header in the follow-up, SHA-256
+  `2ef52f69d962475b415fe0c119bed76920d0649dbde6817bfe6dc411e51dc22d`). Existing blue app icon
+  files are untouched.
+- Added `src-tauri/installer/installer.nsi`, based on the Tauri CLI 2.13.1 template. Stage 5A
+  changes: Welcome title/copy with draft legal links that open the local HTML pages; dark
+  Verde MUI2 palette (`MUI_BGCOLOR "101613"`, `MUI_TEXTCOLOR "E9EFE9"`, dark install-details
+  colours), dark custom Installation options page, Welcome primary button **Continue**
+  (restored to **Next >** on leave), accent `#35D495` legal links; per-machine/upgrade note on
+  the directory page; custom Installation options page with Desktop and Start Menu shortcut
+  checkboxes (default on; `/NS` still suppresses both) and requirement notes; Finish copy and
+  Launch Neelima; uninstall confirmation wording, **Remove Neelima** button text, Tauri's
+  existing application-data checkbox and data deletion behaviour preserved; uninstall
+  completion copy. No hooks, no fake progress, no telemetry, no new network calls, no new
+  data deletion.
+- Added `docs/design-system/INSTALLER_GUIDELINES.md`: normative installer architecture, data
+  safety, dark Verde visual rules, screen/copy rules, legal handling, accessibility, working
+  reference and change checklist.
+- Fixed Study Mode window dragging: `.mode-drag-region` now covers the mode header
+  (`inset: 0; cursor: move`), header child rows pass pointer events through to the drag
+  region, and interactive controls re-enable pointer events. Added CSS guard test
+  `ui/tests/mode-header-css.test.js`.
+- Updated `src-tauri/tauri.conf.json` `bundle.windows.nsis` with `template`, `installerIcon`,
+  `uninstallerIcon`, `headerImage`, `uninstallerHeaderImage` and `sidebarImage`. `installMode`
+  (perMachine), English language, WebView2 `downloadBootstrapper`, `bundle.icon`, CSP and
+  version are unchanged.
+- Updated `docs/design-system/INSTALLER_DESIGN.md` (Stage 5A implemented record and dark
+  palette validation), `INSTALLER_GUIDELINES.md`, `ICONOGRAPHY_AND_ASSETS.md`, `README.md`,
+  `DESIGN_ENFORCEMENT.md`, `AGENTS.md`, the DS-0 reconciliation addendum,
+  `NEELIMA_ROADMAP.md` (design-system/installer status only) and this log.
+
+### Checked in this round
+
+- Baseline before Stage 5A edits: `npm --prefix ui run build` exit 0 (13.19 s);
+  `npm run test:ui` 674 tests, 674 pass; `npm run test:adapters` 81 tests, 81 pass;
+  `cargo check --manifest-path src-tauri/Cargo.toml` exit 0 (41.69 s); `npm run legal:check`
+  exit 0 (before the installer legal generator changes).
+- `node scripts/generate-installer-legal.mjs --check` and `npm run installer:legal:check`
+  exit 0; generated HTML matches the authoritative draft Markdown.
+- Quick NSIS-only bundle check after the palette pass: `npx --prefix ui tauri bundle --bundles nsis`
+  exit 0 (`.tmp/installer-build/bundle-check.log`).
+- Final release build: `npx --prefix ui tauri build --bundles nsis` exit 0, release compile
+  11m 03s, UI build 8.04 s. Produced `target/release/bundle/nsis/Neelima_0.8.5_x64-setup.exe`
+  (5,390,383 bytes, SHA-256
+  `9772cdc2681dd55a71e18a07cc419aec81cf4711daca19f6183f65366d3445b7`). No NSIS warnings or
+  errors; only the pre-existing Cargo workspace-profile warning for `native-host/Cargo.toml`.
+- Inspected the final installer with 7-Zip: NSIS-3 Unicode, LZMA solid; x86 NSIS
+  installer/uninstaller stubs and x64 0.8.5 application payload (expected for Tauri NSIS);
+  embedded legal HTML matches the generated files byte for byte; embedded sidebar and dark
+  header BMPs match the source assets (SHA-256 `d5ffe613…` and `2ef52f69…`); local build
+  signature status is NotSigned.
+- `node --test ui/tests/mode-header-css.test.js`: 4 tests, 4 pass, 0 fail.
+  `npm run test:ui`: 675 tests, 675 pass, 0 fail, 52.7 s. `npm run test:adapters`: 81 tests,
+  81 pass, 0 fail, 20.1 s. `npm run legal:check`, `npm run installer:legal:check`, JSON parse
+  of the config/package files and `git diff --check` all exit 0.
+
+### Not checked
+
+- The built installer was not executed. Fresh install, upgrade over an existing install,
+  UAC approve/cancel, WebView2 bootstrap, shortcut creation/removal, launch after finish,
+  uninstall with and without **Delete the application data**, silent `/S`, DPI 100/150/200%,
+  high contrast and screen reader behaviour are **Unverified**.
+- Legal documents remain `1.0-draft.2` ("Draft — pending legal review", "Not yet in force");
+  legal review is still required. No acceptance checkbox or acceptance store was added.
+- The installer was not Authenticode-signed locally; signing remains in the release workflow
+  and was not exercised in this round.
+- The Study Mode drag fix was verified by CSS guard test and the production build, but not
+  by an interactive window drag on screen.
+- No installer screenshots were captured. Fully custom Stage 5B pages and Appearance-2 were
+  not started.
+
+### Next
+
+1. Manual Windows 11 verification of the built Stage 5A installer (install, upgrade,
+   shortcuts, launch, uninstall with and without application-data deletion) and an
+   interactive Study Mode window-drag check.
+2. Legal review of `docs/legal/PRIVACY.md` and `docs/legal/TERMS.md`.
+3. Owner review of the reconciliation report and the open decisions in `NEELIMA_ROADMAP.md`
+   §10 before any fully custom Stage 5B page or Appearance-2 work.
+
+---
+
 ## 2026-12-15 — Study workspace layout and first Study answer path
 
 **Type:** implementation. The owner asked to build the reference layout.

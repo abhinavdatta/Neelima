@@ -6,6 +6,11 @@ import { MAX_DOCUMENT_NOTES } from "./studyData";
 import type { StudyConversation, StudyData, StudyDocument } from "./studyData";
 import { documentFormat, formatLabel } from "./studyFormats";
 import type { StudyProviderOption } from "./studyChat";
+import { StudyMenuTrigger, useStudyMenu } from "./StudyContextMenu";
+import type { StudyMenuAction } from "./StudyContextMenu";
+import { cardMenuActions, messageMenuActions } from "./studyMenu";
+import type { StudyMenuDeps } from "./studyMenu";
+import { CONTEXT_MODE_LABELS, contextSizeLabel, selectionPreview, type StudyContextMode, type StudySelection } from "./studySelection";
 
 export type StudyRightTab = "ask" | "notes" | "details" | "related" | "annotations";
 
@@ -40,13 +45,21 @@ export function StudyAside({
   sending,
   includeDocument,
   onIncludeDocument,
+  selection,
+  contextChars,
+  onClearSelection,
+  onContextMode,
+  seed,
   onAsk,
   onStop,
   onNotes,
   onOpenLibrary,
   onPractice,
+  onOpenSubject,
   onOpenSettings,
   onRefreshProviders,
+  onChange,
+  onNotice,
   webProviderName,
   onOpenWebWindow,
 }: {
@@ -63,21 +76,32 @@ export function StudyAside({
   sending: boolean;
   includeDocument: boolean;
   onIncludeDocument: (value: boolean) => void;
+  selection: StudySelection | null;
+  contextChars: number;
+  onClearSelection: () => void;
+  onContextMode: (mode: StudyContextMode) => void;
+  seed?: { text: string; token: number } | null;
   onAsk: (question: string) => void;
   onStop: () => void;
   onNotes: (notes: string) => void;
   onOpenLibrary: () => void;
   onPractice: (subjectId: string, mode: "due" | "all") => void;
+  onOpenSubject: (subjectId: string) => void;
   onOpenSettings: () => void;
   onRefreshProviders: () => void;
+  onChange: (next: StudyData | ((data: StudyData) => StudyData)) => StudyData;
+  onNotice: (text: string, tone?: "ok" | "warn") => void;
   /** Set when the chosen provider is a browser chat (ChatGPT, Claude…). */
   webProviderName: string;
   onOpenWebWindow?: () => void;
 }) {
   const [question, setQuestion] = useState("");
+  const menu = useStudyMenu();
   const logRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const messages = conversation?.messages ?? [];
   const attached = document !== null && includeDocument;
+  const activeSelection = selection && document && selection.documentId === document.id ? selection : null;
 
   useEffect(() => {
     const log = logRef.current;
@@ -88,6 +112,23 @@ export function StudyAside({
   useEffect(() => {
     setQuestion("");
   }, [conversation?.id]);
+
+  // A context-menu action can seed the composer without sending it.
+  useEffect(() => {
+    if (!seed) return;
+    setQuestion(seed.text);
+    queueMicrotask(() => textareaRef.current?.focus());
+  }, [seed?.token]);
+
+  const addNote = (text: string) => {
+    if (!document) return;
+    const quote = text.trim();
+    if (!quote) return;
+    const next = `${document.notes ? `${document.notes}\n\n` : ""}${quote}`.slice(0, MAX_DOCUMENT_NOTES);
+    onNotes(next);
+    onTab("notes");
+    onNotice("Added to the document notes.");
+  };
 
   const submit = () => {
     const text = question.trim();
@@ -101,6 +142,34 @@ export function StudyAside({
     ? data.cards.filter((card) => card.documentId === document.id || card.subjectId === document.subjectId)
     : [];
   const subjectCards = document ? data.cards.filter((card) => card.subjectId === document.subjectId) : [];
+  const menuDeps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: onOpenSubject,
+    openDocument: () => undefined,
+    openConversation: () => undefined,
+    openPractice: onPractice,
+    onAddNote: addNote,
+    onOpenNotes: () => onTab("notes"),
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
 
   return (
     <aside class="study-aside" aria-label="Study panel">
@@ -150,13 +219,48 @@ export function StudyAside({
                 </ul>
               </div>
             ) : (
-              messages.map((message) =>
-                message.role === "user" ? (
-                  <div class="study-msg study-msg-user" key={message.id}>
+              messages.map((message) => {
+                const actions = messageMenuActions(menuDeps, message, {
+                  onAsk: (prompt) => {
+                    setQuestion(prompt);
+                    queueMicrotask(() => textareaRef.current?.focus());
+                  },
+                  onOpenNotes: () => onTab("notes"),
+                });
+                const openMessageMenu = (event: any) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  menu.openMenu({
+                    key: `message:${message.id}`,
+                    anchor: { x: event.clientX || 0, y: event.clientY || 0 },
+                    title: message.role === "assistant" ? "Assistant response" : "Your message",
+                    actions,
+                    returnFocus: event.currentTarget as HTMLElement,
+                  });
+                };
+                const onMessageKey = (event: any) => {
+                  if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+                    openMessageMenu(event);
+                  }
+                };
+                return message.role === "user" ? (
+                  <div
+                    class="study-msg study-msg-user study-msg-menu"
+                    key={message.id}
+                    tabIndex={0}
+                    onContextMenu={openMessageMenu}
+                    onKeyDown={onMessageKey}
+                  >
                     <div class="bubble-user study-bubble">{message.text}</div>
                   </div>
                 ) : (
-                  <div class={`msg-block study-msg study-msg-assistant${message.failed ? " study-msg-failed" : ""}`} key={message.id}>
+                  <div
+                    class={`msg-block study-msg study-msg-assistant study-msg-menu${message.failed ? " study-msg-failed" : ""}`}
+                    key={message.id}
+                    tabIndex={0}
+                    onContextMenu={openMessageMenu}
+                    onKeyDown={onMessageKey}
+                  >
                     {message.failed ? (
                       <div class="study-msg-error" role="alert">
                         <b>The answer failed.</b>
@@ -166,8 +270,8 @@ export function StudyAside({
                       <ChatMarkdown text={message.text} />
                     )}
                   </div>
-                ),
-              )
+                );
+              })
             )}
             {sending ? (
               <div class="study-msg study-msg-assistant study-msg-pending" role="status">
@@ -184,7 +288,40 @@ export function StudyAside({
               submit();
             }}
           >
-            {attached && document ? (
+            {activeSelection && document ? (
+              <div class="study-context-card" role="group" aria-label="Selected AI context">
+                <div class="study-context-head">
+                  <Icon name="spark" size={13} />
+                  <span class="study-context-label" title={activeSelection.label}>{activeSelection.label}</span>
+                  <button
+                    type="button"
+                    class="study-context-remove"
+                    aria-label="Remove selected context"
+                    title="Remove selected context"
+                    onClick={onClearSelection}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                </div>
+                <p class="study-context-preview">{selectionPreview(activeSelection)}</p>
+                <div class="study-context-meta">
+                  <span title={document.title}>{document.title}</span>
+                  <span>{contextSizeLabel(contextChars)}</span>
+                </div>
+                <label class="study-context-mode">
+                  <span>Context</span>
+                  <select
+                    aria-label="Context mode"
+                    value={activeSelection.contextMode}
+                    onChange={(event: any) => onContextMode(event.currentTarget.value as StudyContextMode)}
+                  >
+                    {(Object.keys(CONTEXT_MODE_LABELS) as StudyContextMode[]).map((mode) => (
+                      <option key={mode} value={mode}>{CONTEXT_MODE_LABELS[mode]}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : attached && document ? (
               <div class="study-composer-chip">
                 <Icon name="file" size={13} />
                 <span title={document.title}>{document.title}</span>
@@ -199,9 +336,10 @@ export function StudyAside({
               </div>
             ) : null}
             <textarea
+              ref={textareaRef}
               rows={2}
               aria-label="Ask a question"
-              placeholder={attached ? "Ask about files in view…" : "Ask anything…"}
+              placeholder={activeSelection ? "Ask about the selected content…" : attached ? "Ask about files in view…" : "Ask anything…"}
               value={question}
               disabled={sending}
               maxLength={8_000}
@@ -351,12 +489,27 @@ export function StudyAside({
               )}
               {relatedCards.length > 0 ? (
                 <ul class="study-related-list">
-                  {relatedCards.slice(0, 12).map((card) => (
-                    <li key={card.id}>
-                      <b>{card.front}</b>
-                      <p>{card.back}</p>
-                    </li>
-                  ))}
+                  {relatedCards.slice(0, 12).map((card) => {
+                    const actions = cardMenuActions(menuDeps, card);
+                    return (
+                      <li
+                        class="study-menu-row"
+                        key={card.id}
+                        onContextMenu={(event: any) => openContext(event, `aside:card:${card.id}`, card.front, actions)}
+                        onKeyDown={(event: any) => onRowKey(event, `aside:card:${card.id}`, card.front, actions)}
+                      >
+                        <div class="study-related-card-main">
+                          <b>{card.front}</b>
+                          <p>{card.back}</p>
+                        </div>
+                        <StudyMenuTrigger
+                          menuKey={`aside:card:${card.id}`}
+                          label={card.front}
+                          getRequest={() => ({ title: card.front, actions })}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </>

@@ -13,6 +13,10 @@ import {
   studyStats,
 } from "./studyData";
 import type { StudyData, StudyKind } from "./studyData";
+import { StudyMenuTrigger, useStudyMenu } from "./StudyContextMenu";
+import type { StudyMenuAction } from "./StudyContextMenu";
+import { sessionMenuActions, subjectMenuActions } from "./studyMenu";
+import type { StudyMenuDeps } from "./studyMenu";
 
 const formatDate = (timestamp: number) => new Date(timestamp).toLocaleDateString();
 
@@ -35,6 +39,33 @@ export function StudyHome({
   const [notes, setNotes] = useState("");
   const [timerSubject, setTimerSubject] = useState(data.timer.subjectId ?? "");
   const [timerKind, setTimerKind] = useState<StudyKind>(data.timer.kind);
+  const menu = useStudyMenu();
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: onOpenSubject,
+    openDocument: () => undefined,
+    openConversation: () => undefined,
+    openPractice: () => undefined,
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
 
   const timer = data.timer;
   const running = timer.startedAt !== null;
@@ -171,11 +202,21 @@ export function StudyHome({
                 const documents = data.documents.filter((document) => document.subjectId === subject.id).length;
                 const subjectCardCount = cards.perSubject[subject.id]?.total ?? 0;
                 const studied = stats.subjectTotals[subject.id] ?? 0;
+                const actions = subjectMenuActions(deps, subject);
                 return (
-                  <article class="study-subject" key={subject.id} style={`--study-subject:${subject.color}`}>
-                    <div class="study-subject-head">
+                  <article class="study-subject study-menu-row" key={subject.id} style={`--study-subject:${subject.color}`}>
+                    <div
+                      class="study-subject-head"
+                      onContextMenu={(event: any) => openContext(event, `home:subject:${subject.id}`, subject.name, actions)}
+                      onKeyDown={(event: any) => onRowKey(event, `home:subject:${subject.id}`, subject.name, actions)}
+                    >
                       <span class="study-subject-dot" aria-hidden="true" />
-                      <h3>{subject.name}</h3>
+                      <h3 class="study-subject-name">{subject.name}</h3>
+                      <StudyMenuTrigger
+                        menuKey={`home:subject:${subject.id}`}
+                        label={subject.name}
+                        getRequest={() => ({ title: subject.name, actions })}
+                      />
                     </div>
                     <p class="study-subject-meta">
                       {documents === 1 ? "1 material" : `${documents} materials`} ·{" "}
@@ -203,8 +244,14 @@ export function StudyHome({
             <ul class="study-sessions">
               {data.sessions.slice(0, 6).map((session) => {
                 const subject = data.subjects.find((item) => item.id === session.subjectId);
+                const actions = sessionMenuActions(deps, session);
                 return (
-                  <li class="study-session" key={session.id}>
+                  <li
+                    class="study-session study-menu-row"
+                    key={session.id}
+                    onContextMenu={(event: any) => openContext(event, `home:session:${session.id}`, "Study session", actions)}
+                    onKeyDown={(event: any) => onRowKey(event, `home:session:${session.id}`, "Study session", actions)}
+                  >
                     <div class="study-session-main">
                       <b>{subject?.name ?? "General study"}</b>
                       <span class="dim">
@@ -213,6 +260,11 @@ export function StudyHome({
                       {session.notes ? <p>{session.notes}</p> : null}
                     </div>
                     <span class="study-session-time">{formatStudyDuration(session.seconds)}</span>
+                    <StudyMenuTrigger
+                      menuKey={`home:session:${session.id}`}
+                      label="Study session"
+                      getRequest={() => ({ title: "Study session", actions })}
+                    />
                   </li>
                 );
               })}

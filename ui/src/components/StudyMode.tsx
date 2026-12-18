@@ -29,16 +29,32 @@ import { defaultStudyProvider, isWebProvider, studyProviderOptions, studyTurns, 
 import type { StudyProviderOption } from "../study/studyChat";
 import { StudyWebWindow } from "../study/StudyWebWindow";
 import {
+  MAX_DOCUMENT_NOTES,
   appendConversationMessage,
   cardStats,
   createConversation,
-  deleteConversation,
   elapsedSeconds,
   startTimer,
   setDocumentNotes,
   setDocumentPages,
 } from "../study/studyData";
 import type { StudyData, StudyDocument } from "../study/studyData";
+import { StudyMenuProvider, StudyMenuTrigger, useStudyMenu } from "../study/StudyContextMenu";
+import type { StudyMenuAction } from "../study/StudyContextMenu";
+import { cardMenuActions, conversationMenuActions, documentMenuActions, documentViewerMenuActions } from "../study/studyMenu";
+import type { StudyMenuDeps } from "../study/studyMenu";
+import {
+  buildStudyContext,
+  formatPageList,
+  selectionFromDocument,
+  selectionFromPages,
+  selectionFromSheet,
+  selectionFromText,
+  splitSheets,
+  type StudyContextMode,
+  type StudySelection,
+} from "../study/studySelection";
+import { extractPdfPageTexts } from "../study/studyPdfText";
 
 /** Study routes that are not the reader. The reader itself is chosen by the
  *  active document. Coding keeps its own route and never shares this state. */
@@ -60,6 +76,9 @@ function SearchResults({
   onOpenDocument,
   onOpenSubject,
   onOpenConversation,
+  onChange,
+  onNotice,
+  onPractice,
   compact,
 }: {
   data: StudyData;
@@ -67,8 +86,38 @@ function SearchResults({
   onOpenDocument: (documentId: string) => void;
   onOpenSubject: (subjectId: string) => void;
   onOpenConversation: (conversationId: string) => void;
+  onChange: (next: StudyData | ((data: StudyData) => StudyData)) => StudyData;
+  onNotice: (text: string, tone?: "ok" | "warn") => void;
+  onPractice: (subjectId: string, mode: "due" | "all") => void;
   compact?: boolean;
 }) {
+  const menu = useStudyMenu();
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: onOpenSubject,
+    openDocument: onOpenDocument,
+    openConversation: onOpenConversation,
+    openPractice: onPractice,
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
   const needle = query.trim().toLowerCase();
   const documents = needle
     ? data.documents.filter((doc) => doc.title.toLowerCase().includes(needle) || doc.text.toLowerCase().includes(needle))
@@ -112,14 +161,27 @@ function SearchResults({
               <section class="study-section">
                 <div class="study-section-head"><h2>Files</h2><span class="dim">{documents.length}</span></div>
                 <ul class="study-docs">
-                  {documents.slice(0, 20).map((doc) => (
-                    <li class="study-doc" key={doc.id}>
-                      <button class="study-doc-open" type="button" onClick={() => onOpenDocument(doc.id)}>
-                        <b>{doc.title}</b>
-                        <span class="dim">{excerpt(doc.text) || `${doc.text.length.toLocaleString()} characters`}</span>
-                      </button>
-                    </li>
-                  ))}
+                  {documents.slice(0, 20).map((doc) => {
+                    const actions = documentMenuActions(deps, doc);
+                    return (
+                      <li
+                        class="study-doc study-menu-row study-search-row"
+                        key={doc.id}
+                        onContextMenu={(event: any) => openContext(event, `search:document:${doc.id}`, doc.title, actions)}
+                        onKeyDown={(event: any) => onRowKey(event, `search:document:${doc.id}`, doc.title, actions)}
+                      >
+                        <button class="study-doc-open" type="button" onClick={() => onOpenDocument(doc.id)}>
+                          <b>{doc.title}</b>
+                          <span class="dim">{excerpt(doc.text) || `${doc.text.length.toLocaleString()} characters`}</span>
+                        </button>
+                        <StudyMenuTrigger
+                          menuKey={`search:document:${doc.id}`}
+                          label={doc.title}
+                          getRequest={() => ({ title: doc.title, actions })}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}
@@ -127,14 +189,27 @@ function SearchResults({
               <section class="study-section">
                 <div class="study-section-head"><h2>Cards</h2><span class="dim">{cards.length}</span></div>
                 <ul class="study-docs">
-                  {cards.slice(0, 20).map((card) => (
-                    <li class="study-doc" key={card.id}>
-                      <button class="study-doc-open" type="button" onClick={() => onOpenSubject(card.subjectId)}>
-                        <b>{card.front}</b>
-                        <span class="dim">{card.back.slice(0, 120)}</span>
-                      </button>
-                    </li>
-                  ))}
+                  {cards.slice(0, 20).map((card) => {
+                    const actions = cardMenuActions(deps, card);
+                    return (
+                      <li
+                        class="study-doc study-menu-row study-search-row"
+                        key={card.id}
+                        onContextMenu={(event: any) => openContext(event, `search:card:${card.id}`, card.front, actions)}
+                        onKeyDown={(event: any) => onRowKey(event, `search:card:${card.id}`, card.front, actions)}
+                      >
+                        <button class="study-doc-open" type="button" onClick={() => onOpenSubject(card.subjectId)}>
+                          <b>{card.front}</b>
+                          <span class="dim">{card.back.slice(0, 120)}</span>
+                        </button>
+                        <StudyMenuTrigger
+                          menuKey={`search:card:${card.id}`}
+                          label={card.front}
+                          getRequest={() => ({ title: card.front, actions })}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}
@@ -142,17 +217,30 @@ function SearchResults({
               <section class="study-section">
                 <div class="study-section-head"><h2>Chats</h2><span class="dim">{chats.length}</span></div>
                 <ul class="study-docs">
-                  {chats.slice(0, 20).map((chat) => (
-                    <li class="study-doc" key={chat.id}>
-                      <button class="study-doc-open" type="button" onClick={() => onOpenConversation(chat.id)}>
-                        <b>{chat.title}</b>
-                        <span class="dim">
-                          {chat.messages.length === 1 ? "1 message" : `${chat.messages.length} messages`} ·{" "}
-                          {excerpt(chat.messages.map((message) => message.text).join(" ")) || new Date(chat.updatedAt).toLocaleDateString()}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
+                  {chats.slice(0, 20).map((chat) => {
+                    const actions = conversationMenuActions(deps, chat);
+                    return (
+                      <li
+                        class="study-doc study-menu-row study-search-row"
+                        key={chat.id}
+                        onContextMenu={(event: any) => openContext(event, `search:chat:${chat.id}`, chat.title, actions)}
+                        onKeyDown={(event: any) => onRowKey(event, `search:chat:${chat.id}`, chat.title, actions)}
+                      >
+                        <button class="study-doc-open" type="button" onClick={() => onOpenConversation(chat.id)}>
+                          <b>{chat.title}</b>
+                          <span class="dim">
+                            {chat.messages.length === 1 ? "1 message" : `${chat.messages.length} messages`} ·{" "}
+                            {excerpt(chat.messages.map((message) => message.text).join(" ")) || new Date(chat.updatedAt).toLocaleDateString()}
+                          </span>
+                        </button>
+                        <StudyMenuTrigger
+                          menuKey={`search:chat:${chat.id}`}
+                          label={chat.title}
+                          getRequest={() => ({ title: chat.title, actions })}
+                        />
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}
@@ -163,17 +251,40 @@ function SearchResults({
   );
 }
 
-export function StudyMode({
+export function StudyMode(props: {
+  onChangeMode: () => void;
+  onReturnToCoding: () => void;
+  codingActivity: "running" | "approval" | null;
+  /** Test/preview hook. Production uses the runtime OS (Android/iOS). */
+  mobile?: boolean;
+}) {
+  const mobile = props.mobile ?? isMobilePlatform();
+  // The provider holds only transient menu state. Study data stays in the
+  // surface, so menu open/close never writes to the Study record.
+  const notice = useRef<((text: string, tone?: "ok" | "warn") => void) | null>(null);
+  return (
+    <StudyMenuProvider
+      mobile={mobile}
+      onNotice={(text, tone) => notice.current?.(text, tone ?? "warn")}
+    >
+      <StudyModeSurface {...props} noticeSink={notice} />
+    </StudyMenuProvider>
+  );
+}
+
+function StudyModeSurface({
   onChangeMode,
   onReturnToCoding,
   codingActivity,
   mobile: mobileOverride,
+  noticeSink,
 }: {
   onChangeMode: () => void;
   onReturnToCoding: () => void;
   codingActivity: "running" | "approval" | null;
   /** Test/preview hook. Production uses the runtime OS (Android/iOS). */
   mobile?: boolean;
+  noticeSink: { current: ((text: string, tone?: "ok" | "warn") => void) | null };
 }) {
   // The Study surface owns its record. Storage is read once on mount and
   // written once per change, so no other component holds a second copy.
@@ -192,8 +303,8 @@ export function StudyMode({
   const [rightOpen, setRightOpen] = useState(true);
   const [scopeSubjectId, setScopeSubjectId] = useState<string | null>(null);
   const [librarySubjectId, setLibrarySubjectId] = useState<string | null>(null);
-  const [confirmConversationId, setConfirmConversationId] = useState<string | null>(null);
   const [practice, setPractice] = useState<{ subjectId: string; all: boolean } | null>(null);
+  const menu = useStudyMenu();
   const [searchQuery, setSearchQuery] = useState("");
   // One view state per open document: switching tabs keeps page, zoom and
   // selected worksheet for each file.
@@ -222,6 +333,12 @@ export function StudyMode({
   const [tabFade, setTabFade] = useState({ left: false, right: false });
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const [includeDocument, setIncludeDocument] = useState(true);
+  const [selection, setSelection] = useState<StudySelection | null>(null);
+  const [pageTexts, setPageTexts] = useState<Record<string, Record<number, string>>>({});
+  const [composerSeed, setComposerSeed] = useState<{ text: string; token: number } | null>(null);
+  const [rangeOpen, setRangeOpen] = useState(false);
+  const [rangeFrom, setRangeFrom] = useState("");
+  const [rangeTo, setRangeTo] = useState("");
   const [providers, setProviders] = useState<StudyProviderOption[]>([]);
   const [providerId, setProviderId] = useState("");
   const [sending, setSending] = useState(false);
@@ -267,6 +384,135 @@ export function StudyMode({
     .filter((document): document is StudyDocument => document !== null);
 
   const say = (text: string, tone: "ok" | "warn" = "ok") => setNotice({ tone, text });
+  noticeSink.current = say;
+
+  const activeSelection = activeDocument && selection && selection.documentId === activeDocument.id ? selection : null;
+  const selectionContext = activeDocument && activeSelection
+    ? buildStudyContext(activeDocument, activeSelection, pageTexts[activeDocument.id] ?? {})
+    : null;
+
+  const clearSelection = () => {
+    setSelection(null);
+    setRangeOpen(false);
+  };
+
+  const setContextMode = (mode: StudyContextMode) => {
+    setSelection((current) => (current ? { ...current, contextMode: mode } : current));
+  };
+
+  const seedComposer = (text: string) => {
+    setRightTab("ask");
+    setRightOpen(true);
+    setComposerSeed({ text, token: Date.now() + Math.random() });
+  };
+
+  const selectPageForContext = (pageNumber: number) => {
+    if (!activeDocument || (activeFormat !== "pdf" && !activeIsDeck)) return;
+    const existing = activeSelection && (activeSelection.kind === "pages" || activeSelection.kind === "slide")
+      ? activeSelection.pages ?? []
+      : [];
+    const next = existing.includes(pageNumber)
+      ? existing.filter((item) => item !== pageNumber)
+      : [...existing, pageNumber].sort((a, b) => a - b);
+    const nextSelection = selectionFromPages(activeDocument, next);
+    if (nextSelection && activeSelection) nextSelection.contextMode = activeSelection.contextMode;
+    setSelection(nextSelection);
+  };
+
+  const addPageRange = () => {
+    if (!activeDocument || (activeFormat !== "pdf" && !activeIsDeck) || activePageCount <= 0) return;
+    const from = Math.max(1, Math.min(activePageCount, Math.round(Number(rangeFrom) || page)));
+    const to = Math.max(1, Math.min(activePageCount, Math.round(Number(rangeTo) || page)));
+    const start = Math.min(from, to);
+    const end = Math.max(from, to);
+    const existing = activeSelection && (activeSelection.kind === "pages" || activeSelection.kind === "slide")
+      ? activeSelection.pages ?? []
+      : [];
+    const next = [...new Set([...existing, ...Array.from({ length: end - start + 1 }, (_, index) => start + index)])].sort((a, b) => a - b);
+    const nextSelection = selectionFromPages(activeDocument, next);
+    if (nextSelection && activeSelection) nextSelection.contextMode = activeSelection.contextMode;
+    setSelection(nextSelection);
+    setRangeOpen(false);
+  };
+
+  const selectAllPages = () => {
+    if (!activeDocument || activePageCount <= 0) return;
+    const nextSelection = selectionFromPages(activeDocument, Array.from({ length: activePageCount }, (_, index) => index + 1));
+    if (nextSelection && activeSelection) nextSelection.contextMode = activeSelection.contextMode;
+    setSelection(nextSelection);
+    setRangeOpen(false);
+  };
+
+  const selectSheetForContext = (sheetName: string) => {
+    if (!activeDocument) return;
+    const sheets = splitSheets(activeDocument.text);
+    const text = sheets[sheetName] ?? "";
+    const next = selectionFromSheet(activeDocument, sheetName, "", text);
+    if (activeSelection) next.contextMode = activeSelection.contextMode;
+    setSelection(next);
+  };
+
+  const addSelectionToNotes = (text: string) => {
+    if (!activeDocument) return;
+    const quote = text.trim();
+    if (!quote) return;
+    update((latest) => {
+      const current = latest.documents.find((document) => document.id === activeDocument.id)?.notes ?? "";
+      const next = `${current ? `${current}\n\n` : ""}${quote}`.slice(0, MAX_DOCUMENT_NOTES);
+      return setDocumentNotes(latest, activeDocument.id, next);
+    });
+    setRightTab("notes");
+    setRightOpen(true);
+    say("Added to the document notes.");
+  };
+
+  const captureTextSelection = () => {
+    if (!activeDocument) return;
+    const selected = globalThis.getSelection?.();
+    const text = selected?.toString().trim() ?? "";
+    if (!text) return;
+    const node: any = selected?.anchorNode;
+    const element: Element | null = node instanceof Element ? node : node?.parentElement ?? null;
+    if (!element?.closest(".study-reader")) return;
+    const next = selectionFromText(activeDocument, text, activeFormat === "pdf" || activeIsDeck ? page : undefined);
+    if (activeSelection) next.contextMode = activeSelection.contextMode;
+    setSelection(next);
+  };
+
+  // A selection belongs to one document. Switching tabs or closing the file
+  // never carries the old selection to another document.
+  useEffect(() => {
+    setSelection(null);
+    setRangeOpen(false);
+  }, [activeDocumentId]);
+
+  useEffect(() => {
+    if (!activeDocument) return;
+    const onSelectionChange = () => captureTextSelection();
+    globalThis.document?.addEventListener("selectionchange", onSelectionChange);
+    return () => globalThis.document?.removeEventListener("selectionchange", onSelectionChange);
+  }, [activeDocument?.id, page, activeFormat]);
+
+  // A page range can include pages the reader has not shown yet. Extract only
+  // those missing pages for the selected PDF context.
+  useEffect(() => {
+    if (!activeDocument || !activeSelection || activeSelection.kind !== "pages") return;
+    if (documentFormat(activeDocument) !== "pdf") return;
+    const known = pageTexts[activeDocument.id] ?? {};
+    const missing = (activeSelection.pages ?? []).filter((pageNumber) => !known[pageNumber]);
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void extractPdfPageTexts(activeDocument.id, missing)
+      .then((extracted) => {
+        if (cancelled || Object.keys(extracted).length === 0) return;
+        setPageTexts((current) => ({
+          ...current,
+          [activeDocument.id]: { ...(current[activeDocument.id] ?? {}), ...extracted },
+        }));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [activeDocument?.id, activeSelection?.id, activeSelection?.pages?.join(",")]);
 
   // Study answers use the configured API providers, browser chats and local
   // models. The list is re-read when Settings closes, so a newly added
@@ -538,11 +784,6 @@ export function StudyMode({
     void cmd.studyStop().catch(() => undefined);
   };
 
-  const removeConversation = (conversationId: string) => {
-    update(deleteConversation(data, conversationId));
-    if (conversationId === activeConversationId) setActiveConversationId(null);
-  };
-
   const addMessage = (
     conversationId: string,
     input: { role: "user" | "assistant"; text: string; failed?: boolean },
@@ -585,18 +826,41 @@ export function StudyMode({
     }
     const conversationId = conversation.id;
     const history = studyTurns(conversation.messages);
-    if (!addMessage(conversationId, { role: "user", text: question })) return;
-    stopRequestedRef.current = false;
-    setSending(true);
-    try {
-      const attachmentDocument = mobile
-        ? mobileDocument
-        : activeDocument && includeDocument
-          ? activeDocument
-          : null;
-      let payload: { title: string; text: string } | null = null;
-      if (attachmentDocument) {
-        const docFormat = documentFormat(attachmentDocument);
+    const attachmentDocument = mobile
+      ? mobileDocument
+      : activeDocument && includeDocument
+        ? activeDocument
+        : null;
+    let payload: { title: string; text: string } | null = null;
+    if (attachmentDocument) {
+      const docFormat = documentFormat(attachmentDocument);
+      const selected = selection && selection.documentId === attachmentDocument.id ? selection : null;
+      if (selected) {
+        let texts = pageTexts[attachmentDocument.id] ?? {};
+        if (docFormat === "pdf" && (selected.kind === "pages" || selected.kind === "slide")) {
+          const missing = (selected.pages ?? []).filter((pageNumber) => !texts[pageNumber]);
+          if (missing.length > 0) {
+            try {
+              const extracted = await extractPdfPageTexts(attachmentDocument.id, missing);
+              texts = { ...texts, ...extracted };
+              if (Object.keys(extracted).length > 0) {
+                setPageTexts((current) => ({
+                  ...current,
+                  [attachmentDocument.id]: { ...(current[attachmentDocument.id] ?? {}), ...extracted },
+                }));
+              }
+            } catch {
+              // The empty-text check below reports the problem without sending.
+            }
+          }
+        }
+        const built = buildStudyContext(attachmentDocument, selected, texts);
+        if (!built.text.trim()) {
+          say("The selected content has no readable text yet. Open the page or choose another selection.", "warn");
+          return;
+        }
+        payload = { title: built.title, text: built.text };
+      } else {
         let text = attachmentDocument.text;
         if (docFormat === "pdf" && attachmentDocument.pages > 0) {
           text = `[Viewer: PDF, page ${page} of ${attachmentDocument.pages}]\n${text}`;
@@ -607,6 +871,11 @@ export function StudyMode({
         if (!text.trim()) text = `[Viewer: ${formatLabel(docFormat)}; no selectable text was extracted from this file.]`;
         payload = { title: attachmentDocument.title, text };
       }
+    }
+    if (!addMessage(conversationId, { role: "user", text: question })) return;
+    stopRequestedRef.current = false;
+    setSending(true);
+    try {
       const answer = await cmd.studyAsk({ providerId, conversationId, question, document: payload, history });
       if (stopRequestedRef.current) {
         say("Answer stopped.");
@@ -682,6 +951,89 @@ export function StudyMode({
     }
   };
 
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
+  const closeOtherTabs = (documentId: string) => {
+    setOpenTabs([documentId]);
+    setActiveDocumentId(documentId);
+    setView("reader");
+  };
+  const clearActiveConversation = (conversationId: string) => {
+    setActiveConversationId((current) => (current === conversationId ? null : current));
+  };
+  const handleSubjectRemoved = (subjectId: string) => {
+    setLibrarySubjectId((current) => (current === subjectId ? null : current));
+    setScopeSubjectId((current) => (current === subjectId ? null : current));
+    setPractice((current) => (current?.subjectId === subjectId ? null : current));
+  };
+  const menuDeps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange: update,
+    onNotice: say,
+    openSubject,
+    openDocument,
+    openConversation: mobile ? openMobileConversation : openConversation,
+    openPractice,
+    onCloseTab: closeTab,
+    onCloseOtherTabs: closeOtherTabs,
+    onSubjectRemoved: handleSubjectRemoved,
+    onDocumentRemoved: closeTab,
+    onConversationRemoved: clearActiveConversation,
+    onSelectPage: selectPageForContext,
+    onSelectSheet: selectSheetForContext,
+    onClearSelection: clearSelection,
+    onAddNote: addSelectionToNotes,
+    onOpenNotes: () => setRightTab("notes"),
+  };
+
+  const openDocumentContext = (event: any) => {
+    if (!activeDocument) return;
+    const target = event.target as Element | null;
+    if (!target?.closest?.(".study-page-scroll, .study-deck, .study-book")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    captureTextSelection();
+    const selectedNow = globalThis.getSelection?.()?.toString().trim() ?? "";
+    const effectiveSelection = selectedNow
+      ? selectionFromText(activeDocument, selectedNow, activeFormat === "pdf" || activeIsDeck ? page : undefined)
+      : activeSelection;
+    if (effectiveSelection && effectiveSelection !== activeSelection) {
+      if (activeSelection) effectiveSelection.contextMode = activeSelection.contextMode;
+      setSelection(effectiveSelection);
+    }
+    const actions = documentViewerMenuActions(menuDeps, activeDocument, {
+      page,
+      selection: effectiveSelection,
+      onAsk: (prompt) => seedComposer(prompt),
+      onSelectPage: selectPageForContext,
+      onSelectSheet: selectSheetForContext,
+      onClearSelection: clearSelection,
+      onOpenNotes: () => setRightTab("notes"),
+    });
+    menu.openMenu({
+      key: `viewer:${activeDocument.id}`,
+      anchor: { x: event.clientX || 0, y: event.clientY || 0 },
+      title: activeDocument.title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+
   const readerBody = () => {
     if (!activeDocument) {
       return (
@@ -704,6 +1056,25 @@ export function StudyMode({
         onPages={handleDocumentPages}
         onSheetIndex={setSheetIndex}
         onZoom={setZoom}
+        onPageText={(pageNumber, text) => {
+          if (!activeDocument) return;
+          setPageTexts((current) => ({
+            ...current,
+            [activeDocument.id]: { ...(current[activeDocument.id] ?? {}), [pageNumber]: text },
+          }));
+        }}
+        onCellSelection={(cell) => {
+          if (!activeDocument) return;
+          if (!cell) {
+            setSelection((current) => current && current.documentId === activeDocument.id && (current.kind === "range" || current.kind === "sheet") ? null : current);
+            return;
+          }
+          const next = selectionFromSheet(activeDocument, cell.sheet, cell.range, cell.text);
+          setSelection((current) => {
+            if (current && current.documentId === activeDocument.id) next.contextMode = current.contextMode;
+            return next;
+          });
+        }}
         onError={(message) => say(message, "warn")}
       />
     );
@@ -740,7 +1111,9 @@ export function StudyMode({
             onOpenConversation={openMobileConversation}
             onNewChat={newChat}
             onOpenLibrary={openMobileLibraryRoot}
-            onDeleteConversation={removeConversation}
+            onChange={update}
+            onNotice={say}
+            onConversationRemoved={clearActiveConversation}
           />
         );
       }
@@ -767,6 +1140,8 @@ export function StudyMode({
             onOpenSubject={openSubject}
             onOpenLibrary={openMobileLibraryRoot}
             onOpenFocus={() => setMobileSub("focus")}
+            onChange={update}
+            onNotice={say}
           />
         );
       }
@@ -782,6 +1157,8 @@ export function StudyMode({
           onOpenPracticeTab={() => selectMobileTab("practice")}
           onOpenFocus={() => setMobileSub("focus")}
           onPractice={openPractice}
+          onChange={update}
+          onNotice={say}
         />
       );
     };
@@ -874,6 +1251,9 @@ export function StudyMode({
                 onOpenDocument={openDocument}
                 onOpenSubject={openSubject}
                 onOpenConversation={openMobileConversation}
+                onChange={update}
+                onNotice={say}
+                onPractice={openPractice}
               />
             </div>
           </section>
@@ -942,28 +1322,46 @@ export function StudyMode({
         >
           {view === "reader" ? (
             <>
-              {openDocuments.map((document) => (
-                <div class={`study-doc-tab${document.id === activeDocumentId ? " active" : ""}`} key={document.id}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={document.id === activeDocumentId}
-                    title={`${document.title} · ${formatLabel(documentFormat(document))}`}
-                    onClick={() => setActiveDocumentId(document.id)}
+              {openDocuments.map((document) => {
+                const actions = documentMenuActions(menuDeps, document, {
+                  inTab: true,
+                  openTabCount: openDocuments.length,
+                });
+                const menuKey = `tab:${document.id}`;
+                return (
+                  <div
+                    class={`study-doc-tab study-menu-row${document.id === activeDocumentId ? " active" : ""}`}
+                    key={document.id}
+                    onContextMenu={(event: any) => openContext(event, menuKey, document.title, actions)}
+                    onKeyDown={(event: any) => onRowKey(event, menuKey, document.title, actions)}
                   >
-                    <Icon name={formatIcon(documentFormat(document))} size={13} />
-                    <span>{document.title}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="study-doc-tab-close"
-                    aria-label={`Close ${document.title}`}
-                    onClick={() => closeTab(document.id)}
-                  >
-                    <Icon name="close" size={11} />
-                  </button>
-                </div>
-              ))}
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={document.id === activeDocumentId}
+                      title={`${document.title} · ${formatLabel(documentFormat(document))}`}
+                      onClick={() => setActiveDocumentId(document.id)}
+                    >
+                      <Icon name={formatIcon(documentFormat(document))} size={13} />
+                      <span>{document.title}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="study-doc-tab-close"
+                      aria-label={`Close ${document.title}`}
+                      onClick={() => closeTab(document.id)}
+                    >
+                      <Icon name="close" size={11} />
+                    </button>
+                    <StudyMenuTrigger
+                      menuKey={menuKey}
+                      label={`${document.title} tab`}
+                      getRequest={() => ({ title: document.title, actions })}
+                      class="study-tab-menu-trigger"
+                    />
+                  </div>
+                );
+              })}
               <button class="study-doc-tab-add" type="button" aria-label="Add a document in Library" title="Add a document in Library" onClick={() => setView("library")}>
                 <Icon name="add" size={15} />
               </button>
@@ -991,7 +1389,6 @@ export function StudyMode({
           activeDocumentId={activeDocumentId}
           activeConversationId={activeConversationId}
           scopeSubjectId={scopeSubjectId}
-          confirmConversationId={confirmConversationId}
           onScope={setScopeSubjectId}
           onTab={setLeftTab}
           onHome={() => setView("home")}
@@ -1000,8 +1397,12 @@ export function StudyMode({
           onNewChat={newChat}
           onOpenDocument={openDocument}
           onOpenConversation={openConversation}
-          onDeleteConversation={removeConversation}
-          onConfirmConversation={setConfirmConversationId}
+          onOpenSubject={openSubject}
+          onOpenPractice={openPractice}
+          onChange={update}
+          onNotice={say}
+          onConversationRemoved={clearActiveConversation}
+          onSubjectRemoved={handleSubjectRemoved}
           onOpenSettings={() => setState({ settingsOpen: true })}
         />
 
@@ -1085,12 +1486,20 @@ export function StudyMode({
                 onOpenDocument={openDocument}
                 onOpenSubject={openSubject}
                 onOpenConversation={openConversation}
+                onChange={update}
+                onNotice={say}
+                onPractice={openPractice}
               />
             </div>
           ) : null}
 
           {view === "reader" ? (
-            <div class="study-reader">
+            <div
+              class="study-reader"
+              onContextMenu={openDocumentContext}
+              onMouseUp={captureTextSelection}
+              onKeyUp={captureTextSelection}
+            >
               {activeDocument ? (
                 <>
                   <div class="study-reader-bar">
@@ -1131,6 +1540,60 @@ export function StudyMode({
                         >
                           <Icon name="chevron-right" size={15} />
                         </button>
+                      </div>
+                    ) : null}
+                    {activeDocument && (activeFormat === "pdf" || activeIsDeck) && activePageCount > 0 ? (
+                      <div class="study-page-select" role="group" aria-label="Select pages for AI context">
+                        <button
+                          type="button"
+                          class={`study-page-select-btn${activeSelection && (activeSelection.kind === "pages" || activeSelection.kind === "slide") ? " active" : ""}`}
+                          aria-label={`Select current ${activeIsDeck ? "slide" : "page"} for AI context`}
+                          aria-pressed={Boolean(activeSelection && (activeSelection.kind === "pages" || activeSelection.kind === "slide") && (activeSelection.pages ?? []).includes(page))}
+                          title={`Add the current ${activeIsDeck ? "slide" : "page"} to the AI context`}
+                          onClick={() => selectPageForContext(page)}
+                        >
+                          <Icon name="check" size={14} />
+                          <span>{activeIsDeck ? "Select slide" : "Select page"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          class="study-page-select-btn"
+                          aria-label={`Select a ${activeIsDeck ? "slide" : "page"} range for AI context`}
+                          aria-expanded={rangeOpen}
+                          onClick={() => setRangeOpen((open) => !open)}
+                        >
+                          <Icon name="layers" size={14} />
+                          <span>Range</span>
+                        </button>
+                        {rangeOpen ? (
+                          <div class="study-page-range" role="group" aria-label={`${activeIsDeck ? "Slide" : "Page"} range`}>
+                            <label>
+                              <span>From</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={activePageCount}
+                                value={rangeFrom}
+                                placeholder={String(page)}
+                                onInput={(event: any) => setRangeFrom(event.currentTarget.value)}
+                              />
+                            </label>
+                            <label>
+                              <span>To</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={activePageCount}
+                                value={rangeTo}
+                                placeholder={String(page)}
+                                onInput={(event: any) => setRangeTo(event.currentTarget.value)}
+                              />
+                            </label>
+                            <button type="button" class="study-primary" onClick={addPageRange}>Add range</button>
+                            <button type="button" class="ghost" onClick={selectAllPages}>All</button>
+                            <button type="button" class="ghost" onClick={clearSelection}>Clear</button>
+                          </div>
+                        ) : null}
                       </div>
                     ) : null}
                     <button
@@ -1187,6 +1650,11 @@ export function StudyMode({
             sending={sending}
             includeDocument={includeDocument}
             onIncludeDocument={setIncludeDocument}
+            selection={activeSelection}
+            contextChars={selectionContext?.chars ?? 0}
+            onClearSelection={clearSelection}
+            onContextMode={setContextMode}
+            seed={composerSeed}
             onAsk={(question) => void ask(question)}
             onStop={stopAnswer}
             onNotes={(notes) => {
@@ -1197,8 +1665,11 @@ export function StudyMode({
               setView("library");
             }}
             onPractice={openPractice}
+            onOpenSubject={openSubject}
             onOpenSettings={() => setState({ settingsOpen: true })}
             onRefreshProviders={() => void refreshProviders()}
+            onChange={update}
+            onNotice={say}
             webProviderName={webProfileId ? webProviderName : ""}
             onOpenWebWindow={webProfileId ? openWebWindow : undefined}
           />

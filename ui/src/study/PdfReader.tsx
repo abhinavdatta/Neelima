@@ -10,12 +10,14 @@ export function PdfReader({
   page,
   zoom,
   onPages,
+  onPageText,
   onError,
 }: {
   documentId: string;
   page: number;
   zoom: number;
   onPages?: (pages: number) => void;
+  onPageText?: (page: number, text: string) => void;
   onError?: (message: string) => void;
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -26,8 +28,10 @@ export function PdfReader({
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [message, setMessage] = useState("");
   const onPagesRef = useRef(onPages);
+  const onPageTextRef = useRef(onPageText);
   const onErrorRef = useRef(onError);
   onPagesRef.current = onPages;
+  onPageTextRef.current = onPageText;
   onErrorRef.current = onError;
 
   useEffect(() => {
@@ -132,6 +136,12 @@ export function PdfReader({
             const pdfjs: any = await import("pdfjs-dist/legacy/build/pdf.mjs");
             const textContent = await pdfPage.getTextContent();
             if (cancelled) return;
+            const pageText = (textContent.items ?? [])
+              .map((item: any) => (typeof item?.str === "string" ? item.str : ""))
+              .join(" ")
+              .replace(/\s+/g, " ")
+              .trim();
+            onPageTextRef.current?.(target, pageText);
             textLayer = new pdfjs.TextLayer({
               textContentSource: textContent,
               container,

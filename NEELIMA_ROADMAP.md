@@ -102,6 +102,23 @@ No unfinished milestone is marked complete. A green build is not acceptance.
    [`docs/study/STUDY-CONVERSATION-ARCHITECTURE-2026-12-14.md`](docs/study/STUDY-CONVERSATION-ARCHITECTURE-2026-12-14.md).
    The proposal is **awaiting review**; no UI change is authorized by it.
 
+### Design system and Windows installer status (recorded 2026-12-17)
+
+- `docs/design-system/` is a design reference set, not a roadmap milestone. No repository
+  record defines "Adaptive Design System 2.0".
+- Read-only DS-0 / Appearance-1 reconciliation was completed against `main` at `fa67936`
+  (v0.8.5). Report:
+  `docs/audits/appearance-1/DS-0-APPEARANCE-1-RECONCILIATION-2026-12-17.md`. It records the
+  baseline, contradictions, platform capability matrix and proposed Appearance-2 steps.
+- Windows installer Stage 5A was approved and implemented on 2026-12-17: installer-only
+  branding assets, dark Verde MUI2 palette and header, a copied Tauri NSIS template, local
+  links to the draft legal documents, optional shortcut controls and explicit uninstall data
+  wording. `INSTALLER_GUIDELINES.md` records the normative rules and working map. Local
+  NSIS build exit 0.
+- **Not accepted yet:** native Windows install/upgrade/uninstall checks are unverified;
+  legal documents remain drafts pending legal review; fully custom progress/step pages remain
+  a proposal; no new theme id or Appearance-2 work is approved.
+
 ### Study-1 sub-checkpoints (proposed, awaiting review)
 
 | ID | Scope | State |
@@ -357,3 +374,5 @@ A successful build, a passing unit test, or a written report alone is not accept
 6. Mobile Study scope for the first release (recommendation: read, highlight, practise;
    tutoring only with an on-device path).
 7. Who owns the PC Coding Mode Remote pairing design, and when it is scheduled.
+8. Whether to accept the 2026-12-17 design-system reconciliation, approve an Appearance-2
+   token-contract plan, and approve the Windows installer Stage 5B custom pages.

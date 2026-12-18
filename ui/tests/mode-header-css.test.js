@@ -67,3 +67,27 @@ test("Study Mode keeps the same band, so chrome does not change shape between mo
   assert.match(band, /display:\s*flex/, "brand left, actions right");
   assert.match(band, /min-height:\s*56px/, "a real band, not a floating logo");
 });
+
+test("empty header space in both mode bands falls through to the drag region", () => {
+  assert.match(studyMode, /class="mode-drag-region" data-tauri-drag-region/, "Study Mode keeps the drag region");
+  const drag = verde.match(/#app \.mode-drag-region\s*\{([^}]*)\}/);
+  assert.ok(drag, "the drag-region rule exists");
+  assert.match(drag[1], /position:\s*absolute/, "the drag region overlays the band");
+  assert.match(drag[1], /inset:\s*0;/, "it covers the whole band, not only the far-left strip");
+
+  const passthrough = verde.match(
+    /#app \.mode-selection-header > :not\(\.mode-drag-region\),\s*#app \.mode-surface-header > :not\(\.mode-drag-region\)\s*\{([^}]*)\}/,
+  );
+  assert.ok(passthrough, "the header children rule exists");
+  assert.match(
+    passthrough[1],
+    /pointer-events:\s*none;/,
+    "the flex header rows and empty tab space must not intercept the drag pointer",
+  );
+
+  const interactive = verde.match(
+    /#app \.mode-selection-header button,\s*#app \.mode-selection-header a,\s*#app \.mode-selection-header \[role="tab"\],\s*#app \.mode-surface-header button,\s*#app \.mode-surface-header a,\s*#app \.mode-surface-header \[role="tab"\]\s*\{([^}]*)\}/,
+  );
+  assert.ok(interactive, "the interactive-child override exists");
+  assert.match(interactive[1], /pointer-events:\s*auto;/, "buttons, links and tabs stay clickable");
+});

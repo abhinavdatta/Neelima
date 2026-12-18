@@ -89,8 +89,11 @@ The product does not ship a standalone logo file; the brand mark is drawn in HTM
 - This is the single largest brand mismatch found in the audit. Updating the app icon is a
   product/brand decision with distribution impact (taskbar, shortcuts, file associations,
   installer, signed binaries); it is **proposed** here, not done in this pass.
-- See `INSTALLER_DESIGN.md` for the installer icon proposal (emerald N tile matching the
-  in-app mark).
+- **Stage 5A (2026-12-17, implemented):** the NSIS installer and uninstaller now use a
+  separate `src-tauri/icons/installer.ico` (emerald "N" tile, 7 sizes from 16 to 256 px)
+  configured by `bundle.windows.nsis.installerIcon` and `uninstallerIcon`. The blue app icon
+  files and `bundle.icon` are unchanged; the brand mismatch above stays an open proposed
+  decision. See `INSTALLER_DESIGN.md` Stage 5A.
 
 ---
 
@@ -136,9 +139,13 @@ The product does not ship a standalone logo file; the brand mark is drawn in HTM
   (`icon.ico`, `icon.png`, `32x32.png`, `Square*Logo.png`).
 - Installer bitmaps must be **BMP**, 24-bit, no alpha: header 150 × 57 px, sidebar
   164 × 314 px (Tauri NSIS defaults documented at v2.tauri.app). Icons are multi-size `.ico`.
-- Installer assets belong under `src-tauri/installer/` (proposed) and must be referenced from
+- Installer assets belong under `src-tauri/installer/` and must be referenced from
   `src-tauri/tauri.conf.json` with paths relative to `src-tauri/`. Do not scatter installer
-  assets into `ui/public/`.
+  assets into `ui/public/`. **Stage 5A (implemented):** `src-tauri/installer/sidebar.bmp`
+  (164 × 314, 24-bit), `src-tauri/installer/header.bmp` (150 × 57, 24-bit),
+  `src-tauri/installer/installer.nsi`, and generated draft legal pages in
+  `src-tauri/installer/legal/` (regenerate with `npm run installer:legal`, check with
+  `npm run installer:legal:check`).
 - Do not replace or delete existing brand assets without a reviewed change. In particular,
   the current blue app icon files are still referenced by the bundle configuration.
 - New SVG assets should be written as clean, hand-authored paths on the 24 grid (UI icons)
@@ -154,6 +161,10 @@ The product does not ship a standalone logo file; the brand mark is drawn in HTM
 - `ui/src/components/TitleBar.tsx` (titlebar mark + wordmark)
 - `ui/src/components/Sidebar.tsx` (rail mark)
 - `ui/splash.html`, `ui/src/splash.css`
-- `src-tauri/icons/` (current blue icon set and `icon-source.png`)
-- `src-tauri/tauri.conf.json` (`bundle.icon`)
+- `src-tauri/icons/` (current blue app icon set, `icon-source.png` and the separate
+  `installer.ico`)
+- `src-tauri/tauri.conf.json` (`bundle.icon` and `bundle.windows.nsis`)
+- `src-tauri/installer/` (`sidebar.bmp`, `header.bmp`, `installer.nsi`, `legal/`)
+- `scripts/generate-installer-legal.mjs` (renders `docs/legal/*.md` for the installer)
+- `ui/src/fonts.css`, `ui/public/fonts/`
 - `ui/src/fonts.css`, `ui/public/fonts/`

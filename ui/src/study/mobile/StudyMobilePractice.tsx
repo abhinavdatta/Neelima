@@ -1,6 +1,10 @@
 import { Icon } from "../../components/Icon";
 import { cardStats, formatStudyDuration, studyStats } from "../studyData";
 import type { StudyData } from "../studyData";
+import { StudyMenuTrigger, useStudyMenu } from "../StudyContextMenu";
+import type { StudyMenuAction } from "../StudyContextMenu";
+import { deckMenuActions, sessionMenuActions } from "../studyMenu";
+import type { StudyMenuDeps } from "../studyMenu";
 
 /** Practice destination: the existing cards, rounds, sessions and focus timer
  *  organized for touch. Quizzes and AI grading are not shown because they do
@@ -11,13 +15,44 @@ export function StudyMobilePractice({
   onOpenSubject,
   onOpenLibrary,
   onOpenFocus,
+  onChange,
+  onNotice,
 }: {
   data: StudyData;
   onPractice: (subjectId: string, mode: "due" | "all") => void;
   onOpenSubject: (subjectId: string) => void;
   onOpenLibrary: () => void;
   onOpenFocus: () => void;
+  onChange: (next: StudyData | ((data: StudyData) => StudyData)) => StudyData;
+  onNotice: (text: string, tone?: "ok" | "warn") => void;
 }) {
+  const menu = useStudyMenu();
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: onOpenSubject,
+    openDocument: () => undefined,
+    openConversation: () => undefined,
+    openPractice: onPractice,
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
   const now = Date.now();
   const stats = studyStats(data, now);
   const cards = cardStats(data, now);
@@ -85,8 +120,16 @@ export function StudyMobilePractice({
             {subjectsWithCards.map((subject) => {
               const totals = cards.perSubject[subject.id] ?? { total: 0, due: 0 };
               const studied = stats.subjectTotals[subject.id] ?? 0;
+              const actions = deckMenuActions(deps, subject);
+              const menuKey = `mpractice:deck:${subject.id}`;
               return (
-                <li class="study-m-card study-m-deck" key={subject.id} style={`--study-subject:${subject.color}`}>
+                <li
+                  class="study-m-card study-m-deck study-menu-row"
+                  key={subject.id}
+                  style={`--study-subject:${subject.color}`}
+                  onContextMenu={(event: any) => openContext(event, menuKey, subject.name, actions)}
+                  onKeyDown={(event: any) => onRowKey(event, menuKey, subject.name, actions)}
+                >
                   <div class="study-m-deck-head">
                     <span class="study-m-subject-dot" aria-hidden="true" />
                     <div>
@@ -97,6 +140,11 @@ export function StudyMobilePractice({
                         {studied > 0 ? ` · ${formatStudyDuration(studied)} studied` : ""}
                       </p>
                     </div>
+                    <StudyMenuTrigger
+                      menuKey={menuKey}
+                      label={`${subject.name} deck`}
+                      getRequest={() => ({ title: subject.name, actions })}
+                    />
                   </div>
                   <div class="study-m-deck-actions">
                     {totals.due > 0 ? (
@@ -142,14 +190,26 @@ export function StudyMobilePractice({
           <ul class="study-m-session-list">
             {recentSessions.map((session) => {
               const subject = data.subjects.find((item) => item.id === session.subjectId);
+              const actions = sessionMenuActions(deps, session);
+              const menuKey = `mpractice:session:${session.id}`;
               return (
-                <li class="study-m-session" key={session.id}>
+                <li
+                  class="study-m-session study-menu-row"
+                  key={session.id}
+                  onContextMenu={(event: any) => openContext(event, menuKey, "Study session", actions)}
+                  onKeyDown={(event: any) => onRowKey(event, menuKey, "Study session", actions)}
+                >
                   <div class="study-m-session-main">
                     <b>{session.kind === "review" ? "Review" : "Focus"} · {subject?.name ?? "General study"}</b>
                     <small>{new Date(session.endedAt).toLocaleDateString()}</small>
                     {session.notes ? <p>{session.notes}</p> : null}
                   </div>
                   <span class="study-m-session-time">{formatStudyDuration(session.seconds)}</span>
+                  <StudyMenuTrigger
+                    menuKey={menuKey}
+                    label="Study session"
+                    getRequest={() => ({ title: "Study session", actions })}
+                  />
                 </li>
               );
             })}

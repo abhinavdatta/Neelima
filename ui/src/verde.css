@@ -1598,9 +1598,21 @@ body,
 #app .mode-header-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 #app .mode-selection-header,
 #app .mode-surface-header { position: relative; }
-#app .mode-drag-region { position: absolute; inset: 0 118px 0 0; z-index: 0; }
+#app .mode-drag-region { position: absolute; inset: 0; z-index: 0; cursor: move; }
 #app .mode-selection-header > :not(.mode-drag-region),
-#app .mode-surface-header > :not(.mode-drag-region) { position: relative; z-index: 1; }
+#app .mode-surface-header > :not(.mode-drag-region) {
+  position: relative;
+  z-index: 1;
+  /* Header rows and empty flex space must fall through to the drag region.
+     Interactive children opt back in below. */
+  pointer-events: none;
+}
+#app .mode-selection-header button,
+#app .mode-selection-header a,
+#app .mode-selection-header [role="tab"],
+#app .mode-surface-header button,
+#app .mode-surface-header a,
+#app .mode-surface-header [role="tab"] { pointer-events: auto; }
 /* Mode surfaces reuse the Coding titlebar's .window-button: same 30 px target,
    15 px icon and tinted close hover. Only the group spacing lives here, and it
    matches .topbar-right, so the chrome does not change shape between modes. */

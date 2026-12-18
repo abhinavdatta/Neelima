@@ -17,6 +17,8 @@ export interface StudyDocumentViewProps {
   onPages?: (pages: number) => void;
   onSheetIndex: (index: number) => void;
   onZoom?: (zoom: number) => void;
+  onPageText?: (page: number, text: string) => void;
+  onCellSelection?: (selection: { sheet: string; range: string; text: string } | null) => void;
   onError?: (message: string) => void;
 }
 
@@ -311,7 +313,7 @@ function columnLetter(index: number): string {
 }
 
 function WorkbookView({
-  documentId, format, document: doc, zoom, sheetIndex, onSheetIndex,
+  documentId, format, document: doc, zoom, sheetIndex, onSheetIndex, onCellSelection,
 }: {
   documentId: string;
   format: StudyDocFormat;
@@ -319,11 +321,13 @@ function WorkbookView({
   zoom: number;
   sheetIndex: number;
   onSheetIndex: (index: number) => void;
+  onCellSelection?: (selection: { sheet: string; range: string; text: string } | null) => void;
 }) {
   const [sheets, setSheets] = useState<SheetModel[] | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [message, setMessage] = useState("");
   const [selected, setSelected] = useState<{ row: number; col: number } | null>(null);
+  const [rangeEnd, setRangeEnd] = useState<{ row: number; col: number } | null>(null);
   const [visibleRows, setVisibleRows] = useState(120);
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -372,11 +376,40 @@ function WorkbookView({
 
   useEffect(() => {
     setSelected(null);
+    setRangeEnd(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [activeIndex, status]);
 
+  useEffect(() => {
+    if (!sheet || !selected) {
+      onCellSelection?.(null);
+      return;
+    }
+    const end = rangeEnd ?? selected;
+    const r1 = Math.min(selected.row, end.row);
+    const r2 = Math.max(selected.row, end.row);
+    const c1 = Math.min(selected.col, end.col);
+    const c2 = Math.max(selected.col, end.col);
+    const startAddress = `${columnLetter(c1)}${r1 + 1}`;
+    const endAddress = `${columnLetter(c2)}${r2 + 1}`;
+    const range = startAddress === endAddress ? startAddress : `${startAddress}:${endAddress}`;
+    const lines: string[] = [];
+    for (let row = r1; row <= r2 && row < sheet.rows.length; row += 1) {
+      for (let col = c1; col <= c2; col += 1) {
+        const cell = sheet.rows[row]?.[col];
+        if (!cell) continue;
+        const address = `${columnLetter(col)}${row + 1}`;
+        const value = cell.text || "";
+        lines.push(cell.formula ? `${address}: ${value} (formula: ${cell.formula})` : `${address}: ${value}`);
+      }
+    }
+    onCellSelection?.({ sheet: sheet.name, range, text: lines.join("\n") });
+  }, [sheet, selected, rangeEnd]);
+
   const rows = sheet?.rows.slice(0, visibleRows) ?? [];
   const colCount = sheet?.columnCount ?? 1;
+  const rangeStart = selected;
+  const rangeFinish = rangeEnd ?? selected;
 
   return (
     <div class="study-book">
@@ -421,13 +454,18 @@ function WorkbookView({
                   <tr key={r}>
                     <th class="study-sheet-rownum" scope="row">{r + 1}</th>
                     {row.map((cell: SheetCell, c) => {
-                      const isSelected = selected?.row === r && selected?.col === c;
+                      const isSelected = Boolean(
+                        rangeStart && rangeFinish &&
+                        r >= Math.min(rangeStart.row, rangeFinish.row) && r <= Math.max(rangeStart.row, rangeFinish.row) &&
+                        c >= Math.min(rangeStart.col, rangeFinish.col) && c <= Math.max(rangeStart.col, rangeFinish.col),
+                      );
                       return (
                         <td
                           key={c}
                           rowSpan={cell.rowSpan}
                           colSpan={cell.colSpan}
                           class={isSelected ? "selected" : ""}
+                          aria-selected={isSelected}
                           style={{
                             fontWeight: cell.bold ? 700 : undefined,
                             fontStyle: cell.italic ? "italic" : undefined,
@@ -435,7 +473,13 @@ function WorkbookView({
                             cursor: "cell",
                           }}
                           title={cell.formula ? `${cell.formula} → ${cell.text}` : undefined}
-                          onClick={() => setSelected({ row: r, col: c })}
+                          onClick={(event: any) => {
+                            if (event.shiftKey && selected) setRangeEnd({ row: r, col: c });
+                            else {
+                              setSelected({ row: r, col: c });
+                              setRangeEnd(null);
+                            }
+                          }}
                         >
                           {cell.text || "\u00a0"}
                           {cell.formula ? <span class="study-sheet-fx" aria-hidden="true">ƒ</span> : null}
@@ -600,6 +644,8 @@ export function StudyDocumentView({
   onPages,
   onSheetIndex,
   onZoom,
+  onPageText,
+  onCellSelection,
   onError,
 }: StudyDocumentViewProps) {
   const format = documentFormat(document);
@@ -616,7 +662,7 @@ export function StudyDocumentView({
     case "pdf":
       return (
         <div class="study-page-scroll">
-          <PdfReader documentId={document.id} page={page} zoom={zoom} onPages={onPages} onError={onError} />
+          <PdfReader documentId={document.id} page={page} zoom={zoom} onPages={onPages} onPageText={onPageText} onError={onError} />
         </div>
       );
     case "docx":
@@ -647,6 +693,7 @@ export function StudyDocumentView({
           zoom={zoom}
           sheetIndex={sheetIndex}
           onSheetIndex={onSheetIndex}
+          onCellSelection={onCellSelection}
         />
       );
     case "md":

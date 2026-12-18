@@ -1,6 +1,10 @@
 import { useState } from "preact/hooks";
 import { Icon } from "../../components/Icon";
 import type { StudyData } from "../studyData";
+import { StudyMenuTrigger, useStudyMenu } from "../StudyContextMenu";
+import type { StudyMenuAction } from "../StudyContextMenu";
+import { conversationMenuActions } from "../studyMenu";
+import type { StudyMenuDeps } from "../studyMenu";
 
 const preview = (text: string, max = 120): string => {
   const clean = text.replace(/\s+/g, " ").trim();
@@ -13,16 +17,47 @@ export function StudyMobileChats({
   onOpenConversation,
   onNewChat,
   onOpenLibrary,
-  onDeleteConversation,
+  onChange,
+  onNotice,
+  onConversationRemoved,
 }: {
   data: StudyData;
   onOpenConversation: (conversationId: string) => void;
   onNewChat: () => void;
   onOpenLibrary: () => void;
-  onDeleteConversation: (conversationId: string) => void;
+  onChange: (next: StudyData | ((data: StudyData) => StudyData)) => StudyData;
+  onNotice: (text: string, tone?: "ok" | "warn") => void;
+  onConversationRemoved: (conversationId: string) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const menu = useStudyMenu();
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: () => undefined,
+    openDocument: () => undefined,
+    openConversation: onOpenConversation,
+    openPractice: () => undefined,
+    onConversationRemoved,
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
+  };
   const needle = query.trim().toLowerCase();
   const chats = [...data.conversations]
     .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -87,9 +122,15 @@ export function StudyMobileChats({
             const last = chat.messages[chat.messages.length - 1];
             const subject = subjectName(chat.subjectId);
             const doc = documentTitle(chat.documentId);
-            const confirming = confirmId === chat.id;
+            const actions = conversationMenuActions(deps, chat);
+            const menuKey = `mchats:chat:${chat.id}`;
             return (
-              <li class="study-m-chat-card" key={chat.id}>
+              <li
+                class="study-m-chat-card study-menu-row"
+                key={chat.id}
+                onContextMenu={(event: any) => openContext(event, menuKey, chat.title, actions)}
+                onKeyDown={(event: any) => onRowKey(event, menuKey, chat.title, actions)}
+              >
                 <button class="study-m-chat-card-open" type="button" onClick={() => onOpenConversation(chat.id)}>
                   <span class="study-m-chat-card-title">
                     <span class="study-m-row-icon" aria-hidden="true"><Icon name="chat" size={17} /></span>
@@ -102,22 +143,11 @@ export function StudyMobileChats({
                   </span>
                   {last ? <span class="study-m-chat-card-preview">{preview(last.text)}</span> : <span class="study-m-chat-card-preview">No messages yet</span>}
                 </button>
-                <button
-                  type="button"
-                  class={`study-m-icon-btn study-m-delete${confirming ? " confirming" : ""}`}
-                  aria-label={confirming ? `Confirm delete ${chat.title}` : `Delete chat ${chat.title}`}
-                  title={confirming ? "Tap again to delete" : "Delete chat"}
-                  onClick={() => {
-                    if (confirming) {
-                      setConfirmId(null);
-                      onDeleteConversation(chat.id);
-                    } else {
-                      setConfirmId(chat.id);
-                    }
-                  }}
-                >
-                  <Icon name={confirming ? "check" : "close"} size={16} />
-                </button>
+                <StudyMenuTrigger
+                  menuKey={menuKey}
+                  label={chat.title}
+                  getRequest={() => ({ title: chat.title, actions })}
+                />
               </li>
             );
           })}

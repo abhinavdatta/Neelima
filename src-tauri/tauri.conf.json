@@ -29,7 +29,16 @@
     "longDescription": "Neelima embeds the AI provider's own web chat (your account, your login) or local models (Ollama, LM Studio) and lets them read and modify files in your workspace. You can optionally connect a cloud AI provider with your own API key, which is stored encrypted for your Windows user. No telemetry.",
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper" },
-      "nsis": { "installMode": "perMachine", "languages": ["English"] }
+      "nsis": {
+        "installMode": "perMachine",
+        "languages": ["English"],
+        "template": "installer/installer.nsi",
+        "installerIcon": "icons/installer.ico",
+        "uninstallerIcon": "icons/installer.ico",
+        "headerImage": "installer/header.bmp",
+        "sidebarImage": "installer/sidebar.bmp",
+        "uninstallerHeaderImage": "installer/header.bmp"
+      }
     },
     "linux": { "deb": { "depends": [] } }
   }

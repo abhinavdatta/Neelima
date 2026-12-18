@@ -10,6 +10,8 @@ export interface ContextMenuItem {
   disabledReason?: string;
   destructive?: boolean;
   section?: string;
+  /** Draws a divider above this item. */
+  separatorBefore?: boolean;
   onSelect?: () => void;
   /** Optional nested submenu (kept shallow by callers). */
   children?: ContextMenuItem[];
@@ -22,9 +24,14 @@ export function ContextMenu(props: {
   label: string;
   items: ContextMenuItem[];
   class?: string;
+  /** Sheet presentation anchors to the bottom edge (used on touch layouts). */
+  presentation?: "popover" | "sheet";
+  /** Heading shown at the top of a sheet. */
+  title?: string;
   returnFocus?: () => HTMLElement | null;
   onClose: () => void;
 }) {
+  const sheet = props.presentation === "sheet";
   const menuRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const openSubmenuRef = useRef<string | null>(null);
@@ -38,13 +45,15 @@ export function ContextMenu(props: {
     const menu = menuRef.current;
     if (!menu) return;
     if (!openerRef.current && document.activeElement instanceof HTMLElement) openerRef.current = document.activeElement;
-    const rect = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(props.x, window.innerWidth - rect.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(props.y, window.innerHeight - rect.height - 8))}px`;
+    if (!sheet) {
+      const rect = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(props.x, window.innerWidth - rect.width - 8))}px`;
+      menu.style.top = `${Math.max(8, Math.min(props.y, window.innerHeight - rect.height - 8))}px`;
+    }
     const firstEnabled = menu.querySelector<HTMLButtonElement>(`[data-menu-index="${active}"]:not(:disabled)`);
     if (firstEnabled) firstEnabled.focus();
     else menu.focus();
-  }, [props.x, props.y]);
+  }, [props.x, props.y, sheet]);
 
   useLayoutEffect(() => {
     const closeSubmenu = () => setOpenSubmenu(null);
@@ -80,7 +89,7 @@ export function ContextMenu(props: {
   }, [props.onClose, props.returnFocus]);
 
   const directButtons = () =>
-    Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(":scope > .context-menu-entry > button[role=menuitem]") ?? []);
+    Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>(".context-menu-list > .context-menu-entry > button[role=menuitem]") ?? []);
 
   const move = (direction: number) => {
     if (!enabled.length) return;
@@ -112,6 +121,7 @@ export function ContextMenu(props: {
     const reason = item.disabled ? item.disabledReason : undefined;
     return <div class={`context-menu-entry${submenuOpen ? " submenu-open" : ""}${submenuOpen && submenuFlip ? " submenu-left" : ""}`} key={`${parentId ?? "root"}-${item.id}`}>
       {item.section ? <div class="context-menu-section">{item.section}</div> : null}
+      {item.separatorBefore ? <div class="context-menu-separator" role="separator" /> : null}
       <button
         type="button"
         role="menuitem"
@@ -170,13 +180,13 @@ export function ContextMenu(props: {
     </div>;
   });
 
-  return <div
+  const surface = <div
     ref={menuRef}
-    class={`context-menu ${props.class ?? ""}`.trim()}
+    class={`context-menu${sheet ? " is-sheet" : ""} ${props.class ?? ""}`.trim()}
     role="menu"
-    aria-label={props.label}
+    aria-label={props.title ?? props.label}
     tabIndex={-1}
-    style={`left:${props.x}px;top:${props.y}px`}
+    style={sheet ? "" : `left:${props.x}px;top:${props.y}px`}
     onKeyDown={(event: KeyboardEvent) => {
       if (event.key === "ArrowDown") { event.preventDefault(); move(1); }
       else if (event.key === "ArrowUp") { event.preventDefault(); move(-1); }
@@ -192,6 +202,22 @@ export function ContextMenu(props: {
       }
     }}
   >
-    {renderItems(props.items, 0)}
+    {sheet ? (
+      <div class="context-menu-sheet-head">
+        <b id="study-context-sheet-title">{props.title ?? props.label}</b>
+        <button type="button" class="context-menu-sheet-close" aria-label="Close menu" onClick={props.onClose}>
+          <span aria-hidden="true">×</span>
+        </button>
+      </div>
+    ) : null}
+    <div class="context-menu-list">
+      {renderItems(props.items, 0)}
+    </div>
   </div>;
+  return sheet ? (
+    <>
+      <div class="context-menu-scrim" aria-hidden="true" onPointerDown={props.onClose} />
+      {surface}
+    </>
+  ) : surface;
 }

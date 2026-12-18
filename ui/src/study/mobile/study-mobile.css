@@ -1731,3 +1731,79 @@
   #app[data-platform="android"] .modal-backdrop,
   #app[data-platform="ios"] .modal-backdrop { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
 }
+
+/* ---------- mobile Study context-menu triggers ---------- */
+
+#app .study-mobile .study-menu-trigger {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border-radius: 14px;
+  opacity: 1;
+  color: var(--v-muted);
+}
+
+#app .study-mobile .study-menu-trigger:hover,
+#app .study-mobile .study-menu-trigger:active,
+#app .study-mobile .study-menu-trigger.is-open {
+  background: var(--v-surface-2);
+  color: var(--v-ink);
+}
+
+#app .study-mobile .study-m-subject-row,
+#app .study-mobile .study-m-doc-row,
+#app .study-mobile .study-m-chat-card,
+#app .study-mobile .study-m-card-row,
+#app .study-mobile .study-m-row-wrap,
+#app .study-mobile .study-m-deck {
+  position: relative;
+}
+
+#app .study-mobile .study-m-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#app .study-mobile .study-m-row-wrap > .study-m-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#app .study-mobile .study-m-subject-open,
+#app .study-mobile .study-m-doc-open,
+#app .study-mobile .study-m-chat-card-open {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#app .study-mobile .study-m-subject-row,
+#app .study-mobile .study-m-doc-row,
+#app .study-mobile .study-m-card-row { align-items: center; }
+
+#app .study-mobile .study-m-doc-row .study-menu-trigger,
+#app .study-mobile .study-m-card-row .study-menu-trigger,
+#app .study-mobile .study-m-chat-card .study-menu-trigger { align-self: center; margin-right: 2px; }
+
+#app .study-mobile .study-m-deck-head { flex: 1 1 auto; min-width: 0; }
+#app .study-mobile .study-m-deck { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0 4px; }
+#app .study-mobile .study-m-deck > .study-m-deck-head { flex: 1 1 180px; }
+#app .study-mobile .study-m-deck > .study-m-deck-actions { flex: 1 1 100%; }
+
+#app .study-mobile .study-m-list > .study-m-row-wrap {
+  border: 1px solid var(--v-line);
+  border-radius: 16px;
+  background: var(--v-surface);
+  box-shadow: var(--v-shadow);
+  overflow: hidden;
+}
+
+#app .study-mobile .study-m-list > .study-m-row-wrap > .study-m-row {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+#app .study-mobile .study-m-subject-wrap { align-items: stretch; }
+#app .study-mobile .study-m-subject-wrap > .study-menu-trigger { align-self: center; }

@@ -8,13 +8,11 @@ import {
   addSubject,
   cardStats,
   formatStudyDuration,
-  removeCard,
-  removeDocument,
   removeSubject,
   startTimer,
   studyStats,
 } from "./studyData";
-import type { StudyData, StudyDocument, StudyKind } from "./studyData";
+import type { StudyData, StudyKind } from "./studyData";
 import { deleteStudyFile, saveStudyFile } from "./studyFiles";
 import { prepareStudyImport } from "./studyImport";
 import {
@@ -27,6 +25,10 @@ import {
   needsStoredBytes,
 } from "./studyFormats";
 import { Icon } from "../components/Icon";
+import { StudyMenuTrigger, useStudyMenu } from "./StudyContextMenu";
+import type { StudyMenuAction } from "./StudyContextMenu";
+import { cardMenuActions, documentMenuActions, sessionMenuActions, subjectMenuActions } from "./studyMenu";
+import type { StudyMenuDeps } from "./studyMenu";
 
 const formatDate = (timestamp: number) => new Date(timestamp).toLocaleDateString();
 
@@ -56,8 +58,8 @@ export function StudyLibrary({
   const [newFront, setNewFront] = useState("");
   const [newBack, setNewBack] = useState("");
   const [newCardKind, setNewCardKind] = useState<"card" | "question">("card");
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [confirmDeleteSubject, setConfirmDeleteSubject] = useState(false);
+  const menu = useStudyMenu();
 
   const now = Date.now();
   const stats = studyStats(data, now);
@@ -155,10 +157,34 @@ export function StudyLibrary({
     onNotice("Card added. It is ready to practice.");
   };
 
-  const removeDoc = (document: StudyDocument) => {
-    onChange(removeDocument(data, document.id));
-    void deleteStudyFile(document.id);
-    onNotice(`Removed “${document.title}”.`);
+  const deps: StudyMenuDeps = {
+    data,
+    menu,
+    onChange,
+    onNotice,
+    openSubject: (id) => onSelectSubject(id),
+    openDocument: onOpenDocument,
+    openConversation: () => undefined,
+    openPractice: onPractice,
+    onSubjectRemoved: (id) => {
+      if (subjectId === id) onSelectSubject(null);
+    },
+  };
+  const openContext = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    event.preventDefault();
+    event.stopPropagation();
+    menu.openMenu({
+      key,
+      anchor: event.currentTarget as HTMLElement,
+      title,
+      actions,
+      returnFocus: globalThis.document?.activeElement as HTMLElement | null,
+    });
+  };
+  const onRowKey = (event: any, key: string, title: string, actions: StudyMenuAction[]) => {
+    if (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey)) {
+      openContext(event, key, title, actions);
+    }
   };
 
   const deleteActiveSubject = () => {
@@ -206,12 +232,21 @@ export function StudyLibrary({
                   const subjectCardCount = cards.perSubject[subject.id]?.total ?? 0;
                   const subjectDueCount = cards.perSubject[subject.id]?.due ?? 0;
                   const studied = stats.subjectTotals[subject.id] ?? 0;
-                  const confirming = confirmDelete === subject.id;
+                  const actions = subjectMenuActions(deps, subject);
                   return (
-                    <article class="study-subject" key={subject.id} style={`--study-subject:${subject.color}`}>
-                      <div class="study-subject-head">
+                    <article class="study-subject study-menu-row" key={subject.id} style={`--study-subject:${subject.color}`}>
+                      <div
+                        class="study-subject-head"
+                        onContextMenu={(event: any) => openContext(event, `library:subject:${subject.id}`, subject.name, actions)}
+                        onKeyDown={(event: any) => onRowKey(event, `library:subject:${subject.id}`, subject.name, actions)}
+                      >
                         <span class="study-subject-dot" aria-hidden="true" />
-                        <h3>{subject.name}</h3>
+                        <h3 class="study-subject-name">{subject.name}</h3>
+                        <StudyMenuTrigger
+                          menuKey={`library:subject:${subject.id}`}
+                          label={subject.name}
+                          getRequest={() => ({ title: subject.name, actions })}
+                        />
                       </div>
                       <p class="study-subject-meta">
                         {documents === 1 ? "1 material" : `${documents} materials`} ·{" "}
@@ -220,27 +255,8 @@ export function StudyLibrary({
                         {formatStudyDuration(studied)} studied
                       </p>
                       <div class="study-subject-actions">
-                        <button class="study-primary" type="button" onClick={() => { setConfirmDelete(null); onSelectSubject(subject.id); }}>
+                        <button class="study-primary" type="button" onClick={() => onSelectSubject(subject.id)}>
                           Open
-                        </button>
-                        <button
-                          class="ghost study-danger"
-                          type="button"
-                          onClick={() => {
-                            if (!confirming) {
-                              setConfirmDelete(subject.id);
-                              return;
-                            }
-                            setConfirmDelete(null);
-                            for (const document of data.documents.filter((item) => item.subjectId === subject.id)) {
-                              void deleteStudyFile(document.id);
-                            }
-                            onChange(removeSubject(data, subject.id));
-                            onSelectSubject(null);
-                            onNotice(`Removed “${subject.name}” and its material.`);
-                          }}
-                        >
-                          {confirming ? "Confirm delete" : "Delete"}
                         </button>
                       </div>
                     </article>
@@ -354,24 +370,34 @@ export function StudyLibrary({
             <p class="study-empty">No material yet. Import a file or paste text above.</p>
           ) : (
             <ul class="study-docs">
-              {subjectDocuments.map((document) => (
-                <li class="study-doc" key={document.id}>
-                  <button class="study-doc-open" type="button" onClick={() => onOpenDocument(document.id)}>
-                    <span class="study-doc-icon" aria-hidden="true">
-                      <Icon name={formatIcon(documentFormat(document))} size={15} />
-                    </span>
-                    <b>{document.title}</b>
-                    <span class="dim">
-                      {formatLabel(documentFormat(document))}{document.kind === "pdf" && document.pages > 0 ? ` · ${document.pages} pages` : ""}{" "}
-                      {document.text ? `· ${document.text.length.toLocaleString()} characters · ` : "· "}added {formatDate(document.addedAt)}
-                    </span>
-                    <span class="study-doc-badge">{formatBadge(documentFormat(document))}</span>
-                  </button>
-                  <button class="ghost study-danger" type="button" onClick={() => removeDoc(document)}>
-                    Delete
-                  </button>
-                </li>
-              ))}
+              {subjectDocuments.map((document) => {
+                const actions = documentMenuActions(deps, document);
+                return (
+                  <li
+                    class="study-doc study-menu-row"
+                    key={document.id}
+                    onContextMenu={(event: any) => openContext(event, `library:document:${document.id}`, document.title, actions)}
+                    onKeyDown={(event: any) => onRowKey(event, `library:document:${document.id}`, document.title, actions)}
+                  >
+                    <button class="study-doc-open" type="button" onClick={() => onOpenDocument(document.id)}>
+                      <span class="study-doc-icon" aria-hidden="true">
+                        <Icon name={formatIcon(documentFormat(document))} size={15} />
+                      </span>
+                      <b>{document.title}</b>
+                      <span class="dim">
+                        {formatLabel(documentFormat(document))}{document.kind === "pdf" && document.pages > 0 ? ` · ${document.pages} pages` : ""}{" "}
+                        {document.text ? `· ${document.text.length.toLocaleString()} characters · ` : "· "}added {formatDate(document.addedAt)}
+                      </span>
+                      <span class="study-doc-badge">{formatBadge(documentFormat(document))}</span>
+                    </button>
+                    <StudyMenuTrigger
+                      menuKey={`library:document:${document.id}`}
+                      label={document.title}
+                      getRequest={() => ({ title: document.title, actions })}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>
@@ -400,28 +426,31 @@ export function StudyLibrary({
                 ) : null}
               </div>
               <ul class="study-cards">
-                {subjectCards.map((card) => (
-                  <li class="study-card-row" key={card.id}>
-                    <div class="study-card-main">
-                      <b>{card.front}</b>
-                      <p>{card.back}</p>
-                      <span class="dim">
-                        {card.kind === "question" ? "Question" : "Flashcard"} · box {card.box + 1} ·{" "}
-                        {card.dueAt <= now ? "Due now" : `Next ${new Date(card.dueAt).toLocaleDateString()}`}
-                      </span>
-                    </div>
-                    <button
-                      class="ghost study-danger"
-                      type="button"
-                      onClick={() => {
-                        onChange(removeCard(data, card.id));
-                        onNotice("Card removed.");
-                      }}
+                {subjectCards.map((card) => {
+                  const actions = cardMenuActions(deps, card);
+                  return (
+                    <li
+                      class="study-card-row study-menu-row"
+                      key={card.id}
+                      onContextMenu={(event: any) => openContext(event, `library:card:${card.id}`, card.front, actions)}
+                      onKeyDown={(event: any) => onRowKey(event, `library:card:${card.id}`, card.front, actions)}
                     >
-                      Delete
-                    </button>
-                  </li>
-                ))}
+                      <div class="study-card-main">
+                        <b>{card.front}</b>
+                        <p>{card.back}</p>
+                        <span class="dim">
+                          {card.kind === "question" ? "Question" : "Flashcard"} · box {card.box + 1} ·{" "}
+                          {card.dueAt <= now ? "Due now" : `Next ${new Date(card.dueAt).toLocaleDateString()}`}
+                        </span>
+                      </div>
+                      <StudyMenuTrigger
+                        menuKey={`library:card:${card.id}`}
+                        label={card.front}
+                        getRequest={() => ({ title: card.front, actions })}
+                      />
+                    </li>
+                  );
+                })}
               </ul>
             </>
           )}
@@ -478,15 +507,28 @@ export function StudyLibrary({
             <p class="study-empty">No sessions recorded for this subject yet.</p>
           ) : (
             <ul class="study-sessions">
-              {subjectSessions.slice(0, 10).map((session) => (
-                <li class="study-session" key={session.id}>
-                  <div class="study-session-main">
-                    <b>{session.kind === "review" ? "Review" : "Focus"} · {formatDate(session.endedAt)}</b>
-                    {session.notes ? <p>{session.notes}</p> : null}
-                  </div>
-                  <span class="study-session-time">{formatStudyDuration(session.seconds)}</span>
-                </li>
-              ))}
+              {subjectSessions.slice(0, 10).map((session) => {
+                const actions = sessionMenuActions(deps, session);
+                return (
+                  <li
+                    class="study-session study-menu-row"
+                    key={session.id}
+                    onContextMenu={(event: any) => openContext(event, `library:session:${session.id}`, "Study session", actions)}
+                    onKeyDown={(event: any) => onRowKey(event, `library:session:${session.id}`, "Study session", actions)}
+                  >
+                    <div class="study-session-main">
+                      <b>{session.kind === "review" ? "Review" : "Focus"} · {formatDate(session.endedAt)}</b>
+                      {session.notes ? <p>{session.notes}</p> : null}
+                    </div>
+                    <span class="study-session-time">{formatStudyDuration(session.seconds)}</span>
+                    <StudyMenuTrigger
+                      menuKey={`library:session:${session.id}`}
+                      label="Study session"
+                      getRequest={() => ({ title: "Study session", actions })}
+                    />
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

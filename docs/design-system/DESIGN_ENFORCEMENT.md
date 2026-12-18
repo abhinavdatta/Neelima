@@ -134,8 +134,11 @@ reset or revert unrelated uncommitted work.
 A change that adds/changes a component, token, breakpoint, icon, brand asset or installer
 screen must update the matching document in `docs/design-system/` in the same change.
 Mark new rules **Verified**, **Inconsistency**, **Proposed** or **Unverified**. Installer
-design/config changes are gated: proposal review (Stage 4) before implementation; do not
-edit NSIS configuration, templates, hooks or installer assets without that review.
+changes must follow `INSTALLER_GUIDELINES.md` and need explicit owner approval. Stage 5A
+(assets, dark Verde palette, template, legal links, shortcut options, uninstall wording) is
+implemented. Fully custom progress/step pages and any app-icon change still need a separate
+reviewed design decision; do not edit NSIS configuration, templates, hooks, installer assets
+or the app icon beyond the approved scope.
 
 ---
 
@@ -180,7 +183,10 @@ inconsistencies. They are not permission to add more of the same.
 | Press conflict: motion layer `scale(0.97)` vs Verde `translateY(1px)` | **Inconsistency**, documented | `motion.css` wins on native buttons; do not introduce a third press style |
 | Focus accent `#14a866` in motion layer vs `--v-accent` in Verde | **Inconsistency**, documented | Rule 4/8; palette-aware focus is the desired direction |
 | Disabled opacity varies .38–.55 | **Inconsistency**, documented | Prefer component-specified value; do not add new opacities |
-| Application icon is blue while in-app brand mark is emerald | **Proposed brand decision**, documented in `ICONOGRAPHY_AND_ASSETS.md` | Rule 10/15; requires review before touching `src-tauri/icons/` |
+| Application icon is blue while in-app brand mark is emerald | **Proposed brand decision**, documented in `ICONOGRAPHY_AND_ASSETS.md` | Rule 10/15; requires review before touching app icon files; Stage 5A changed only `installer.ico` |
+| Installer uses a fixed dark Verde MUI2 palette; directory, reinstall and uninstall-confirm body controls stay native Windows surfaces | Scoped exception (Verified), Stage 5A | Rule 4/8; the installer has no runtime theme switcher and keeps native controls for accessibility; see `INSTALLER_GUIDELINES.md` and `INSTALLER_DESIGN.md` |
+| Installer legal links open draft documents; no acceptance checkbox exists | **Blocked** pending legal review and a separate acceptance design | Rule 12/15; `docs/legal/*` are `1.0-draft.2` |
+| Mobile Study CSS/components exist but no Android/iOS target is initialised | **Unverified** runtime; CSS contract only | Rule 9; desktop-only build today |
 | `Plus Jakarta Sans` files unused | **Inconsistency**, documented | Do not reference without review |
 | Inactive theme packs remain in `themeStyles.css` | **Inconsistency / legacy**; hidden in `themeStyle.ts` | Rule 5/14; do not enable or extend |
 | Rich remote-image card uses 🖼 emoji | **Inconsistency**, documented | Rule 10; replace with an `Icon` when the rich renderer is wired into chat |
@@ -206,6 +212,8 @@ Run the smallest check that covers the change:
   Markdown-only changes.
 - Legal/version inventory changes only: `npm run legal:check` (or
   `npm run legal:generate` when dependency/version metadata changed).
+- Installer legal page sync: `npm run installer:legal:check` (or `npm run installer:legal`
+  after changing `docs/legal/PRIVACY.md` or `docs/legal/TERMS.md`).
 
 A UI change is not "verified visually" because the build passes. If the screen was not
 viewed, say so and name what the reviewer should inspect.
