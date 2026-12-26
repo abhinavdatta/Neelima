@@ -1,0 +1,624 @@
+/* ============================================================
+   Neelima v2.6.0 — Chat remake layer.
+   Imported LAST on purpose: it refines the presentation of the
+   conversational interface without touching any behaviour,
+   contract or token. Everything below is token-driven so the
+   palette and dark themes keep working, and every ambient
+   animation honours the motion contract (data-motion-ambient /
+   data-motion-reduced) plus the OS reduced-motion preference.
+
+   What changed, at a glance:
+   - the transcript reads as one column: user messages are quiet
+     accent bubbles, assistant replies are OPEN typography (no
+     heavy card) with the code/tool cards carrying the structure;
+   - the agent-activity timeline is a slim rail, not nested boxes;
+   - per-chat checkpoints sit at the end of their own transcript
+     as a slim meta strip, with the full workspace history one
+     modal away; the live-coding session card embeds below the
+     transcript of the chat that started it;
+   - the composer is a floating capsule with the mandatory AI
+     accuracy disclaimer directly above it;
+   - the marketplace got a hero, pill tabs, featured source tiles
+     and a card-grid shelf for installed skills.
+   ============================================================ */
+
+/* ---------------------------------------------------------- transcript */
+
+#app .chat { padding: 20px clamp(18px, 4vw, 48px) 12px; }
+#app .chat-column {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* User prompt: a quiet accent bubble, no heavy shadow, no border. */
+#app .chat .bubble-user {
+  border: 1px solid transparent;
+  box-shadow: none;
+  border-radius: 16px 16px 5px 16px;
+  padding: 10px 14px 8px;
+  transition: background-color var(--motion-fast, 160ms) var(--motion-ease, ease);
+}
+
+/* Assistant reply: open typography. The code blocks, tables and cards
+   inside the rich engine carry the visual structure — the message itself
+   stops competing with them. */
+#app .chat .msg-block {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  gap: 8px;
+}
+#app .chat .msg-head { padding-left: 30px; }
+#app .chat .msg-text { padding: 0 0 0 30px; }
+#app .chat .msg-block .inj-warn { margin-left: 30px; }
+#app .chat .msg-block .msg-actions { padding: 0 0 0 30px; }
+#app .msg-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 8px;
+  background: var(--v-accent-fill, #0a8450);
+  border-color: transparent;
+  color: var(--v-accent-ink);
+}
+
+/* Read-only task view keeps a whisper of card structure so imported
+   history still separates visually from the canvas. */
+#app .chat.is-readonly .msg-block {
+  background: var(--v-surface);
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-lg, 14px);
+  box-shadow: var(--v-shadow);
+  padding: 14px 16px 12px;
+}
+#app .chat.is-readonly .msg-head,
+#app .chat.is-readonly .msg-text,
+#app .chat.is-readonly .msg-block .msg-actions,
+#app .chat.is-readonly .msg-block .inj-warn { padding-left: 0; margin-left: 0; }
+
+/* Status rows: slim pills, not full-width bars. */
+#app .chat .done-row,
+#app .chat .err-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#app .chat .done-row { background: color-mix(in srgb, var(--v-accent) 12%, var(--v-surface)); color: var(--v-accent-deep, #0a8450); }
+#app .chat .err-row { background: color-mix(in srgb, var(--v-danger) 10%, var(--v-surface)); color: var(--v-danger); }
+#app .chat .sys-row { font-size: 11.5px; }
+
+/* ------------------------------------------------------ activity timeline */
+
+/* One slim rail per agent batch: header summary, then tool rows along a
+   left rail — no box nested inside box. */
+#app .chat .activity-timeline {
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-lg, 14px);
+  background: var(--v-surface);
+  box-shadow: none;
+  overflow: hidden;
+}
+#app .chat .activity-timeline > summary {
+  padding: 10px 14px;
+  gap: 9px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background-color var(--motion-fast, 160ms) ease;
+}
+#app .chat .activity-timeline > summary::-webkit-details-marker { display: none; }
+#app .chat .activity-timeline > summary:hover { background: color-mix(in srgb, var(--v-accent) 5%, var(--v-surface)); }
+#app .chat .activity-timeline.is-running > summary { background: color-mix(in srgb, var(--v-accent) 7%, var(--v-surface)); }
+#app .chat .activity-title { font-weight: 600; font-size: 12.5px; color: var(--v-ink); }
+#app .chat .activity-meta { color: var(--v-muted); font-size: 11.5px; }
+#app .chat .activity-tools { margin-left: auto; color: var(--v-faint); font-family: var(--v-mono, monospace); font-size: 10px; }
+#app .chat .activity-body {
+  border-top: 1px solid var(--v-line);
+  padding: 8px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#app .chat .activity-item { display: flex; flex-direction: column; }
+
+/* Tool rows along the rail: the row IS the summary; detail opens flat.
+   Owner rule (v2.9.0): no left-only marks anywhere — the state colour
+   outlines the whole card instead of painting one bright left segment. */
+#app .chat .activity-body .tool-card {
+  border: 1px solid var(--v-line);
+  background: transparent;
+  box-shadow: none;
+  border-radius: var(--v-r-sm, 8px);
+  padding: 5px 10px;
+  margin: 0;
+  transition: border-color var(--motion-fast, 160ms) ease;
+}
+#app .chat .activity-body .tool-card.status-running { border-color: var(--v-accent); }
+#app .chat .activity-body .tool-card.status-error,
+#app .chat .activity-body .tool-card.status-timeout,
+#app .chat .activity-body .tool-card.status-cancelled { border-color: var(--v-danger); }
+#app .chat .activity-body .tool-head { padding: 2px 0; }
+#app .chat .activity-body .tool-detail { padding-left: 14px; padding-top: 4px; }
+#app .chat .activity-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--v-accent); flex: none; }
+#app .chat .activity-dot.pulse { animation: remake-pulse 1.6s ease-in-out infinite; }
+@keyframes remake-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: .45; transform: scale(.82); }
+}
+:root[data-motion-ambient="off"] .chat .activity-dot.pulse { animation: none; }
+
+/* ------------------------------------------------ per-chat checkpoints */
+
+/* A meta strip, not a message: dashed hairline, quiet text, at the end of
+   its own transcript. Rows share the timeline rail language. */
+#app .chat-column .chat-checkpoints {
+  border: 1px dashed var(--v-line-2, var(--v-line));
+  border-radius: 12px;
+  background: transparent;
+  box-shadow: none;
+  margin-top: 2px;
+  overflow: hidden;
+}
+#app .chat-column .chat-checkpoints > summary {
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  color: var(--v-muted);
+  font-size: 12px;
+  transition: color var(--motion-fast, 160ms) ease, background-color var(--motion-fast, 160ms) ease;
+}
+#app .chat-column .chat-checkpoints > summary::-webkit-details-marker { display: none; }
+#app .chat-column .chat-checkpoints > summary::after {
+  content: "›";
+  margin-left: auto;
+  transition: transform var(--motion-fast, 160ms) ease;
+  color: var(--v-faint);
+  font-size: 14px;
+  line-height: 1;
+}
+#app .chat-column .chat-checkpoints[open] > summary::after { transform: rotate(90deg); }
+#app .chat-column .chat-checkpoints > summary:hover { color: var(--v-ink); background: color-mix(in srgb, var(--v-accent) 4%, transparent); }
+#app .chat-column .chat-checkpoints > summary .chat-cp-head-title { color: var(--v-ink-2); font-weight: 600; font-size: 12px; }
+#app .chat-cp-summary-actions { margin-left: 6px; }
+#app .chat-cp-summary-actions::after { display: none; }
+#app .chat-column .chat-cp-body { padding: 4px 12px 10px; gap: 5px; }
+/* Owner rule: full border, state colour on the entire outline. */
+#app .chat-cp-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--v-line);
+  transition: background-color var(--motion-fast, 160ms) ease, border-color var(--motion-fast, 160ms) ease;
+}
+#app .chat-cp-row.linked { border-color: var(--v-accent); background: color-mix(in srgb, var(--v-accent) 5%, transparent); }
+#app .chat-cp-row .chat-cp-main { display: flex; align-items: baseline; gap: 7px; min-width: 0; flex: 1; flex-wrap: wrap; }
+#app .chat-cp-row .chat-cp-main strong { font-weight: 600; font-size: 12px; color: var(--v-ink-2); }
+#app .chat-cp-row .btn-quiet { min-height: 22px; padding: 1px 9px; font-size: 11px; }
+
+/* Full-history modal opened from the chat section. Portal-mounted to the
+   document body so no transcript ancestor can clip or stack it; z-index sits
+   above the other fixed layers (background-coding-notice is 90) but below
+   the toasts (200). BUG-0040 follow-up (v2.9.0): the portal target is
+   document.body, which sits OUTSIDE #app — the old `#app .chat-cp-history-*`
+   selectors never matched, so the modal silently fell back to the generic
+   .modal chrome. These rules are now body-scoped to match the portal. */
+.chat-cp-history-backdrop { z-index: 120; }
+.chat-cp-history-modal {
+  width: min(980px, calc(100vw - 48px));
+  height: min(720px, calc(100vh - 96px));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+.chat-cp-history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--v-line);
+  flex: none;
+}
+.chat-cp-history-body { flex: 1; min-height: 0; overflow: auto; }
+.chat-cp-history-body .checkpoints-page { height: auto; border: 0; }
+
+/* ------------------------------------------------ embedded live coding */
+
+#app .chat-column .live-coding.embedded {
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-lg, 14px);
+  background: var(--v-surface);
+  box-shadow: var(--v-shadow);
+  padding: 14px 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: remake-enter var(--motion-normal, 240ms) var(--motion-ease, ease);
+}
+@keyframes remake-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+:root[data-motion-reduced="true"] .chat-column .live-coding.embedded { animation: none; }
+#app .live-coding .live-coding-head { margin: 0; }
+#app .live-coding .live-coding-head p { margin: 4px 0 0; font-size: 11.5px; }
+#app .live-coding-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+#app .live-coding-title h4 { margin: 0; font: 600 13px/1.3 var(--v-display, inherit); color: var(--v-ink); }
+#app .live-coding-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--v-accent) 14%, var(--v-surface));
+  color: var(--v-accent-deep, #0a8450);
+  flex: none;
+}
+#app .live-coding-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--v-muted);
+  padding: 2px 9px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-surface-2);
+}
+#app .live-coding-status.is-running { color: var(--v-accent-deep, #0a8450); border-color: color-mix(in srgb, var(--v-accent) 40%, var(--v-line)); background: color-mix(in srgb, var(--v-accent) 9%, var(--v-surface)); }
+#app .live-coding-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v-accent);
+  animation: remake-pulse 1.4s ease-in-out infinite;
+}
+:root[data-motion-ambient="off"] .live-coding-pulse { animation: none; }
+#app .live-coding-prompt-chip {
+  max-width: 46ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--v-muted);
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--v-surface-2);
+  border: 1px solid var(--v-line);
+}
+#app .live-coding-controls { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+#app .live-coding-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--v-muted); }
+#app .live-coding-field select {
+  min-height: 30px;
+  padding: 3px 9px;
+  border: 1px solid var(--v-line);
+  border-radius: 9px;
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  font-size: 12px;
+  max-width: 220px;
+}
+#app .live-coding-apply-all { margin-left: auto; }
+#app .live-coding-error {
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--v-danger) 35%, var(--v-line));
+  background: color-mix(in srgb, var(--v-danger) 8%, var(--v-surface));
+  color: var(--v-danger);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#app .live-coding-stream {
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-surface-2);
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+}
+#app .live-coding-staged { display: flex; flex-direction: column; gap: 8px; }
+#app .live-coding-staged h5 { margin: 0; font: 600 11.5px/1.3 var(--v-display, inherit); color: var(--v-ink-2); text-transform: uppercase; letter-spacing: .04em; }
+#app .staged-file {
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-surface);
+  overflow: hidden;
+  transition: border-color var(--motion-fast, 160ms) ease;
+}
+#app .staged-file.applied { border-color: color-mix(in srgb, var(--v-accent) 45%, var(--v-line)); }
+#app .staged-file-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  flex-wrap: wrap;
+}
+#app .staged-file-path { font-family: var(--v-mono, monospace); font-size: 11.5px; color: var(--v-ink-2); min-width: 0; overflow-wrap: anywhere; }
+#app .staged-file-counts { font-size: 11px; display: inline-flex; gap: 6px; }
+#app .staged-file-counts .add { color: var(--v-accent-deep, #0a8450); }
+#app .staged-file-counts .del { color: var(--v-danger); }
+#app .staged-file-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 7px; }
+#app .staged-applied { color: var(--v-accent-deep, #0a8450); font-size: 11px; font-weight: 600; }
+#app .staged-diff {
+  margin: 0;
+  border-top: 1px solid var(--v-line);
+  padding: 9px 12px;
+  max-height: 260px;
+  overflow: auto;
+  background: var(--v-surface-2);
+  font-family: var(--v-mono, monospace);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+#app .staged-diff .diff-add { color: var(--v-accent-deep, #0a8450); background: color-mix(in srgb, var(--v-accent) 10%, transparent); display: block; }
+#app .staged-diff .diff-del { color: var(--v-danger); background: color-mix(in srgb, var(--v-danger) 8%, transparent); display: block; }
+#app .staged-diff .diff-ctx { color: var(--v-muted); display: block; }
+
+/* ----------------------------------------------------------- composer */
+
+#app .composer { padding: 2px clamp(18px, 4vw, 48px) 14px; }
+#app .composer .ai-disclaimer {
+  margin: 0 0 6px;
+  text-align: center;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--v-faint);
+  user-select: none;
+  pointer-events: none;
+}
+#app .composer-box {
+  border-radius: 20px;
+  box-shadow:
+    0 12px 34px color-mix(in srgb, var(--v-ink) 9%, transparent),
+    0 2px 8px color-mix(in srgb, var(--v-ink) 5%, transparent);
+  transition: border-color var(--motion-fast, 160ms) ease, box-shadow var(--motion-normal, 240ms) ease;
+}
+#app .composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--v-accent) 45%, var(--v-line));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--v-accent) 14%, transparent),
+    0 12px 34px color-mix(in srgb, var(--v-ink) 9%, transparent);
+}
+#app .capsule-chip { border-radius: 999px; }
+#app .capsule-chip-live { color: var(--v-muted); }
+#app .capsule-chip-live:hover { color: var(--v-ink); }
+#app .capsule-chip-live.on {
+  color: var(--v-accent-deep, #0a8450);
+  background: color-mix(in srgb, var(--v-accent) 13%, var(--v-surface));
+  border-color: color-mix(in srgb, var(--v-accent) 45%, var(--v-line));
+}
+#app .live-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--v-accent);
+  animation: remake-pulse 1.4s ease-in-out infinite;
+  margin-left: 2px;
+}
+:root[data-motion-ambient="off"] .live-chip-dot { animation: none; }
+#app .capsule-chip-stop-live { color: var(--v-danger); border-color: color-mix(in srgb, var(--v-danger) 40%, var(--v-line)); }
+
+/* --------------------------------------------------------- marketplace */
+
+#app .market-hero { align-items: flex-start; }
+#app .market-hero-copy { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#app .market-hero-title { display: flex; align-items: center; gap: 10px; margin: 0; }
+#app .market-hero-mark {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: var(--v-accent-fill, #0a8450);
+  color: var(--v-accent-ink);
+  flex: none;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--v-accent) 35%, transparent);
+}
+#app .market-hero-stats {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+#app .market-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--v-muted);
+  padding: 3px 10px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-surface);
+}
+#app .market-stat b { color: var(--v-ink); font-weight: 650; }
+
+/* Pill tabs. */
+#app .market-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-surface);
+  width: fit-content;
+}
+#app .market-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--v-muted);
+  transition: background-color var(--motion-fast, 160ms) ease, color var(--motion-fast, 160ms) ease;
+}
+#app .market-tabs button:hover { color: var(--v-ink); }
+#app .market-tabs button.active {
+  background: var(--v-accent-fill, #0a8450);
+  color: var(--v-accent-ink);
+}
+
+/* Featured sources: tiles + the review note, one row. */
+#app .market-featured {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(220px, 1.2fr);
+  gap: 12px;
+  align-items: stretch;
+}
+@media (max-width: 900px) { #app .market-featured { grid-template-columns: 1fr; } }
+#app .market-featured-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--v-line);
+  border-radius: 14px;
+  background: var(--v-surface);
+  color: inherit;
+  text-align: left;
+  transition: border-color var(--motion-fast, 160ms) ease, box-shadow var(--motion-fast, 160ms) ease, transform var(--motion-fast, 160ms) var(--motion-ease, ease);
+}
+#app .market-featured-tile:hover {
+  border-color: color-mix(in srgb, var(--v-accent) 45%, var(--v-line));
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--v-accent) 14%, transparent);
+  transform: translateY(-1px);
+}
+#app .market-featured-icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--v-accent) 12%, var(--v-surface));
+  color: var(--v-accent-deep, #0a8450);
+  flex: none;
+}
+#app .market-featured-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#app .market-featured-copy b { font-size: 13px; color: var(--v-ink); }
+#app .market-featured-copy span { font-size: 11.5px; color: var(--v-muted); }
+#app .market-featured-go { margin-left: auto; color: var(--v-faint); }
+#app .market-featured-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--v-warn) 30%, var(--v-line));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--v-warn) 8%, var(--v-surface));
+  color: var(--v-muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+#app .market-featured-note b { color: var(--v-ink); }
+#app .market-featured-note svg { flex: none; margin-top: 1px; color: var(--v-warn); }
+
+/* Add-from-GitHub inline form. */
+#app .market-add { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+#app .market-add-head h3 { display: inline-flex; align-items: center; gap: 8px; margin: 0; color: var(--v-ink); font: 600 14px/1.3 var(--v-display, inherit); }
+#app .market-add-head svg { color: var(--v-accent-deep, #0a8450); }
+#app .market-add-form {
+  display: grid;
+  grid-template-columns: minmax(220px, 2.2fr) minmax(90px, 1fr) minmax(120px, 1.2fr) minmax(160px, 1.3fr) auto;
+  gap: 10px;
+  align-items: end;
+}
+@media (max-width: 900px) { #app .market-add-form { grid-template-columns: 1fr 1fr; } }
+#app .market-footnote { color: var(--v-faint); font-size: 10.5px; }
+
+/* Installed shelf: card grid. */
+#app .market-installed { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+#app .market-installed-head { display: flex; align-items: flex-start; gap: 14px; }
+#app .market-installed-head h3 { margin: 0; color: var(--v-ink); font: 600 14px/1.3 var(--v-display, inherit); }
+#app .market-installed-head .market-refresh { margin-left: auto; flex: none; }
+#app .market-filters { display: flex; gap: 8px; flex-wrap: wrap; }
+#app .market-shelf {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr));
+  gap: 12px;
+}
+#app .market-shelf .installed-skill {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--v-line);
+  border-radius: 13px;
+  background: var(--v-surface);
+  border-top-width: 1px;
+  transition: border-color var(--motion-fast, 160ms) ease, box-shadow var(--motion-fast, 160ms) ease;
+}
+#app .market-shelf .installed-skill:hover {
+  border-color: var(--v-line-2, var(--v-line));
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--v-ink) 7%, transparent);
+}
+#app .market-shelf .installed-skill-info { flex: none; }
+#app .market-shelf .installed-skill-title b { font-size: 13px; color: var(--v-ink); }
+#app .market-shelf .installed-skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  padding-top: 8px;
+  border-top: 1px dashed var(--v-line);
+}
+#app .market-adapter-list { display: flex; flex-direction: column; gap: 8px; }
+#app .market-adapter-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 12px;
+  border: 1px solid var(--v-line);
+  border-radius: 11px;
+  background: var(--v-surface);
+}
+#app .market-adapter-icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--v-accent) 10%, var(--v-surface));
+  color: var(--v-accent-deep, #0a8450);
+  flex: none;
+}
+#app .market-adapter-copy { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+#app .market-adapter-title { display: flex; align-items: center; gap: 7px; }
+#app .market-adapter-url { font-size: 11px; color: var(--v-muted); overflow-wrap: anywhere; }
+
+/* Adapters/inspector cards reuse the installed head. */
+#app .market-adapters,
+#app .market-inspector { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+
+/* ---------------------------------------------------- transcript motion */
+
+/* A soft entrance for transcript children on navigation — short, no
+   horizontal shift, and fully collapsed by the motion contract. */
+#app .chat-column > * { animation: remake-enter var(--motion-fast, 160ms) var(--motion-ease, ease) both; }
+#app .chat-column > *:nth-child(2) { animation-delay: 30ms; }
+#app .chat-column > *:nth-child(3) { animation-delay: 60ms; }
+#app .chat-column > *:nth-child(n+4) { animation-delay: 80ms; }
+:root[data-motion-reduced="true"] #app .chat-column > * { animation: none; }
+
+/* Focus visibility stays the app-wide contract; nothing here overrides it. */

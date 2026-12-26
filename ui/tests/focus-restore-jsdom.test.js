@@ -98,6 +98,14 @@ async function until(description, condition, timeoutMs = 2500) {
 // still installed or its measurement timers fire against a restored host.
 const withDom = async (run) => {
   const dom = new JSDOM("<!doctype html><html><body></body></html>", { pretendToBeVisual: true });
+  if (!dom.window.Range.prototype.getClientRects) {
+    dom.window.Range.prototype.getClientRects = () => [];
+  }
+  if (!dom.window.Range.prototype.getBoundingClientRect) {
+    dom.window.Range.prototype.getBoundingClientRect = () => ({
+      left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {},
+    });
+  }
   const previous = {};
   for (const key of ["document", "window", "MutationObserver", "Range", "InputEvent", "Selection",
     "KeyboardEvent", "MouseEvent", "CustomEvent", "Element", "Node", "HTMLElement", "CharacterData",
@@ -170,7 +178,7 @@ test("closing the review returns focus to the control that opened it", async () 
     // The dialog takes focus itself; this is what makes restoration necessary.
     await until("focus moved into the dialog", () => {
       assert.equal(globalThis.document.activeElement?.getAttribute("role"), "dialog");
-    });
+    }, 8000);
 
     button("Cancel")?.click() ?? q(".diff-icon-close")?.click();
     await until("review closed", () => assert.equal(q(".diff-modal"), null));

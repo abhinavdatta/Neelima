@@ -10,7 +10,7 @@ changes: Initial draft (2026-12-02). Draft 2 (2026-12-02) — the reviewed revis
 # Legal and Open Source
 
 This directory holds the source of the legal and attribution documents shown
-inside Neelima under **Settings → Legal & Open Source**, and packaged with the
+inside Neelima under **Settings › Legal & Open Source**, and packaged with the
 application as offline content.
 
 | Document | File | What it covers |

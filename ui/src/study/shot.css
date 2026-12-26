@@ -1,0 +1,360 @@
+/* Unified screenshot engine: capture dialog, annotation editor and Study AI
+   screenshot preview. Uses Verde design tokens (ui/src/verde.css). */
+
+#app .shot-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  background: rgba(4, 10, 7, 0.62);
+  backdrop-filter: blur(3px);
+}
+#app .shot-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(1160px, 100%);
+  height: min(860px, 100%);
+  max-height: 100%;
+  min-height: 0;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  color: var(--v-ink);
+  box-shadow: var(--v-shadow-lg);
+  overflow: hidden;
+}
+#app .shot-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--v-line);
+  flex: none;
+}
+#app .shot-head-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#app .shot-title { font-size: 13px; font-weight: 700; color: var(--v-ink); }
+#app .shot-sub {
+  overflow: hidden;
+  color: var(--v-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .shot-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v-ink-2);
+  cursor: pointer;
+}
+#app .shot-icon-btn:hover { border-color: var(--v-line); background: var(--v-surface-2); color: var(--v-ink); }
+#app .shot-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--v-line);
+  flex: none;
+}
+#app .shot-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#app .shot-tab:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .shot-tab.active { border-color: var(--v-mint-line); background: var(--v-mint); color: var(--v-accent-deep); }
+#app .shot-tab:disabled { opacity: 0.55; cursor: default; }
+#app .shot-items { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 14px 0; flex: none; }
+#app .shot-item-tab {
+  min-height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-surface-2);
+  color: var(--v-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#app .shot-item-tab.active { border-color: var(--v-mint-line); background: var(--v-mint); color: var(--v-accent-deep); }
+#app .shot-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--v-line);
+  flex: none;
+}
+#app .shot-group { display: inline-flex; align-items: center; gap: 4px; }
+#app .shot-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--v-ink-2);
+  cursor: pointer;
+}
+#app .shot-tool:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .shot-tool.active { border-color: var(--v-mint-line); background: var(--v-mint); color: var(--v-accent-deep); }
+#app .shot-tool:disabled { opacity: 0.4; cursor: default; }
+#app .shot-swatch {
+  width: 20px;
+  height: 20px;
+  border: 1px solid var(--v-line);
+  border-radius: 50%;
+  cursor: pointer;
+  padding: 0;
+}
+#app .shot-swatch.active { outline: 2px solid var(--v-accent); outline-offset: 1px; }
+#app .shot-width {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+#app .shot-width span { display: block; width: 14px; border-radius: 999px; background: var(--v-ink-2); }
+#app .shot-width.active { border-color: var(--v-mint-line); background: var(--v-mint); }
+#app .shot-width.active span { background: var(--v-accent-deep); }
+#app .shot-cropbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--v-line);
+  background: var(--v-surface-2);
+  flex: none;
+}
+#app .shot-crop-size { flex: 1; color: var(--v-ink-2); font-size: 11px; font-variant-numeric: tabular-nums; }
+#app .shot-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  background: var(--v-surface-2);
+}
+#app .shot-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  flex: 0 1 auto;
+}
+#app .shot-canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 60vh;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--v-line);
+  border-radius: 6px;
+  background: #ffffff;
+  box-shadow: var(--v-shadow-lg);
+  touch-action: none;
+  user-select: none;
+}
+#app .shot-text-input {
+  position: absolute;
+  z-index: 2;
+  min-width: 160px;
+  padding: 2px 6px;
+  border: 1px solid var(--v-accent);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.94);
+  font-size: 16px;
+  font-weight: 600;
+  outline: none;
+}
+#app .shot-hint { margin: 0; color: var(--v-muted); font-size: 11px; text-align: center; }
+#app .shot-error {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 420px;
+  margin: auto;
+  padding: 18px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  font-size: 12px;
+  text-align: center;
+}
+#app .shot-error b { color: var(--v-ink); font-size: 13px; }
+#app .shot-pages {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  max-width: 720px;
+}
+#app .shot-page-btn {
+  min-width: 40px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+#app .shot-page-btn:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .shot-page-btn.active { border-color: var(--v-mint-line); background: var(--v-mint); color: var(--v-accent-deep); }
+#app .shot-region-list { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+#app .shot-region-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 9px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+#app .shot-region-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--v-muted);
+  cursor: pointer;
+}
+#app .shot-region-chip button:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .shot-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--v-line);
+  background: var(--v-surface);
+  flex: none;
+}
+#app .shot-status {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--v-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .shot-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#app .shot-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: var(--v-surface);
+  color: var(--v-ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+#app .shot-action:hover { background: var(--v-surface-2); }
+#app .shot-action.primary { border-color: var(--v-mint-line); background: var(--v-mint); color: var(--v-accent-deep); }
+#app .shot-action.primary:hover { filter: brightness(0.97); }
+#app .shot-action:disabled { opacity: 0.5; cursor: default; }
+#app .shot-format {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: var(--v-surface);
+  color: var(--v-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* Screenshot preview strip in the Study composer (before the question is sent). */
+#app .study-shot-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+#app .study-shot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 3px 4px 3px 3px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: var(--v-surface-2);
+  font-size: 11px;
+}
+#app .study-shot-chip img {
+  width: 44px;
+  height: 34px;
+  flex: none;
+  border: 1px solid var(--v-line);
+  border-radius: 5px;
+  background: #ffffff;
+  object-fit: cover;
+}
+#app .study-shot-label {
+  overflow: hidden;
+  max-width: 200px;
+  color: var(--v-ink-2);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#app .study-shot-chip button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--v-muted);
+  cursor: pointer;
+}
+#app .study-shot-chip button:hover { background: var(--v-surface); color: var(--v-ink); }

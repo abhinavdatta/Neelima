@@ -132,6 +132,7 @@
 #app .task-manager-table { width: 100%; border-collapse: collapse; text-align: left; font-size: 11px; }
 #app .task-manager-table th { padding: 8px 10px; color: var(--v-muted); background: var(--v-surface-2); white-space: nowrap; font: 10px/1.2 var(--v-mono); }
 #app .task-manager-table th button { padding: 0; border: 0; color: inherit; background: transparent; font: inherit; cursor: pointer; }
+#app .task-manager-table .task-sort-icon { vertical-align: -2px; margin-left: 2px; }
 #app .task-manager-table td { max-width: 190px; padding: 9px 10px; border-top: 1px solid var(--v-line); color: var(--v-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #app .task-manager-table tbody tr { cursor: pointer; }
 #app .task-manager-table tbody tr:hover { background: var(--v-surface-2); }
@@ -482,17 +483,9 @@
 #app .fw-rail-btn:hover { background: var(--v-surface); color: var(--v-ink); }
 #app .fw-rail-btn:active { background: var(--v-mint); }
 #app .fw-rail-btn:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 2px; }
-#app .fw-rail-btn.active { background: var(--v-mint); color: var(--v-ink); }
-#app .fw-rail-btn.active::before {
-  content: "";
-  position: absolute;
-  left: -7px;
-  top: 7px;
-  bottom: 7px;
-  width: 2px;
-  border-radius: 0 2px 2px 0;
-  background: var(--v-accent);
-}
+#app .fw-rail-btn.active { background: var(--v-mint); color: var(--v-ink); box-shadow: inset 0 0 0 1px var(--v-accent); }
+/* The active accent outlines the button itself — the old left bar outside
+   the row is gone (owner rule: accent on the entire border, everywhere). */
 #app .fw-rail-expand { color: var(--v-faint); }
 #app .fw-rail-spacer { flex: 1 1 auto; min-height: 8px; }
 #app .fw-rail-settings { margin-top: auto; }
@@ -670,7 +663,8 @@
 #app .ft-row-selected,
 #app .ft-row-selected:hover {
   background: color-mix(in srgb, var(--v-accent) 13%, var(--v-surface));
-  box-shadow: inset 2px 0 0 var(--v-accent);
+  /* Full ring carries the accent — no left-only inset mark. */
+  box-shadow: inset 0 0 0 1px var(--v-accent);
 }
 
 #app .ft-row-open .ft-name {
@@ -1186,19 +1180,36 @@
   color: var(--v-muted);
   font: 10px/1.4 var(--v-mono);
 }
-#app .editor-tab-preview-body {
-  margin: 0;
-  max-height: 132px;
-  overflow: hidden;
-  padding: 7px 8px;
+/* Preview card facts: structured English metadata rows (language, lines,
+   size). The card deliberately shows no raw file text — a document written
+   in any language stays readable here (owner request). */
+#app .editor-tab-preview-meta {
+  margin-top: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 9px;
+  border: 1px solid var(--v-line);
   border-radius: var(--v-r-sm);
   background: var(--v-surface-2);
-  color: var(--v-ink-2);
-  font: 10.5px/1.5 var(--v-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
-#app .editor-tab-preview-empty { padding: 4px 0; color: var(--v-muted); font-size: 11.5px; }
+#app .editor-tab-preview-row { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; min-width: 0; }
+#app .editor-tab-preview-k {
+  flex: none;
+  color: var(--v-muted);
+  font: 9.5px/1.4 var(--v-mono);
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+#app .editor-tab-preview-v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+  color: var(--v-ink);
+  font: 10.5px/1.4 var(--v-mono);
+}
 
 #app .editor-tab-options {
   position: fixed;
@@ -1293,7 +1304,7 @@
   border: 0;
   border-radius: var(--v-r-sm);
   background: var(--v-accent);
-  color: #fff;
+  color: var(--v-accent-ink);
   font: 600 11.5px/1.3 var(--v-ui);
   cursor: pointer;
 }
@@ -2441,3 +2452,32 @@
   letter-spacing: .04em;
   text-transform: uppercase;
 }
+
+/* ------------------------- Live coding workspace (v1.3.0) ------------------------- */
+#app .live-coding { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 16px 18px; overflow: auto; }
+#app .live-coding-head h4 { margin: 0; font-size: 14px; font-weight: 650; }
+#app .live-coding-title { display: flex; align-items: center; gap: 8px; }
+#app .live-coding-status { font-size: 11.5px; color: var(--v-muted, var(--theme-text)); opacity: .85; margin-left: auto; }
+#app .live-coding-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+#app .live-coding-field { display: flex; flex-direction: column; gap: 4px; min-width: 220px; font-size: 12px; }
+#app .live-coding-field select { background: var(--v-raised, var(--theme-raised)); border: 1px solid var(--v-border, var(--theme-border)); color: inherit; border-radius: 8px; padding: 7px 9px; font-size: 12.5px; }
+#app .live-coding-prompt { display: flex; flex-direction: column; gap: 8px; }
+#app .live-coding-input { width: 100%; min-height: 64px; resize: vertical; background: var(--v-raised, var(--theme-raised)); border: 1px solid var(--v-border, var(--theme-border)); color: inherit; border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
+#app .live-coding-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+#app .live-coding-error { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--v-warn) 55%, var(--v-line)); border-radius: 8px; color: var(--v-warn); font-size: 12.5px; }
+#app .live-coding-stream { border: 1px solid var(--v-border, var(--theme-border)); border-radius: 10px; padding: 10px 12px; max-height: 40vh; overflow: auto; background: var(--v-raised, var(--theme-raised)); }
+#app .live-coding-staged { display: flex; flex-direction: column; gap: 8px; }
+#app .live-coding-staged h5 { margin: 4px 0 0; font-size: 12.5px; }
+#app .staged-file { border: 1px solid var(--v-border, var(--theme-border)); border-radius: 10px; overflow: hidden; }
+#app .staged-file.applied { opacity: .72; }
+#app .staged-file-head { display: flex; align-items: center; gap: 10px; padding: 8px 10px; flex-wrap: wrap; }
+#app .staged-file-path { font: 12px/1.4 "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
+#app .staged-file-counts { font-size: 12px; }
+#app .staged-file-counts .add { color: var(--theme-accent, #22c07d); }
+#app .staged-file-counts .del { color: var(--v-danger); }
+#app .staged-file-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+#app .staged-applied { font-size: 11.5px; color: var(--theme-accent, #22c07d); }
+#app .staged-diff { margin: 0; padding: 8px 10px; border-top: 1px solid var(--v-border, var(--theme-border)); background: color-mix(in srgb, var(--v-raised, var(--theme-raised)) 70%, transparent); max-height: 280px; overflow: auto; font: 11.5px/1.5 "Cascadia Mono", Consolas, monospace; }
+#app .staged-diff .diff-add { color: var(--theme-accent, #22c07d); }
+#app .staged-diff .diff-del { color: var(--v-danger); }
+#app .staged-diff .diff-same { opacity: .78; }

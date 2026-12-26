@@ -1,9 +1,13 @@
 // Left sidebar: New task / Search / Automations / Plugin Marketplace /
-// Projects (rename, remove, open-in-Explorer) / Tasks / Checkpoints / footer.
+// Projects (rename, remove, open-in-Explorer) / Tasks / footer.
+// v2.6.0: no Live coding or Checkpoints rail entries — live coding is an
+// option in the chatbox and checkpoints live inside each chat.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { t } from "../i18n";
 import { resetTask, setState, toast, useStore } from "../store";
-import type { TaskMeta, WorkspaceEntry } from "../types";
+import type { WorkspaceEntry } from "../types";
 import { cmd } from "../tauri";
+import { groupConversations, openConversation, type ConversationRow } from "../conversations";
 import {
   DOCK_PANEL_WIDTH,
   RAIL_DOCK_WIDTH,
@@ -19,22 +23,24 @@ import { LiquidGlassLayer } from "./LiquidGlassLayer";
 import { usesAutoHideNavigation } from "../platform";
 import { mayAutoHideNav, navHideDelayMs, nextRailRevealed } from "../navAutoHide";
 
-function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
+function TaskItem({ row, onNavigate }: { row: ConversationRow; onNavigate?: () => void }) {
   const s = useStore();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const [draft, setDraft] = useState(t.title);
+  const [draft, setDraft] = useState(row.title);
   const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string; danger?: boolean; confirmLabel?: string } | null>(null);
   const ask = (title: string, message: string, danger?: boolean, confirmLabel?: string): Promise<boolean> =>
     new Promise((resolve) => setConfirm({ resolve, title, message, danger, confirmLabel }));
 
   const open = async () => {
     try {
-      const entries = await cmd.historyOpen(t.id);
+      // One conversation opens as ONE history: the merged transcript of every
+      // record in the group, and the newest record as the continuation point.
+      const { entries, task } = await openConversation(row.id);
       // Live command chunks belong to the previous session and are not part of
       // this persisted task's transcript; never show them as its output.
-      setState({ entries, openTask: t, view: "chat", pendingCalls: [], taskId: null, commandChunks: {} });
+      setState({ entries, openTask: task, view: "chat", pendingCalls: [], taskId: null, commandChunks: {} });
       onNavigate?.();
     } catch (e) { toast("error", String(e)); }
   };
@@ -42,9 +48,13 @@ function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
   const rename = async () => {
     setRenaming(false);
     const title = draft.trim();
-    if (!title || title === t.title) return;
+    if (!title || title === row.title) return;
     try {
-      await cmd.taskRename(t.id, title);
+      // The conversation's records share one title: rename each of them so a
+      // legacy multi-record group cannot surface a stale name again.
+      for (const task of row.tasks) {
+        await cmd.taskRename(task.id, title);
+      }
       const tl = await cmd.historyTasks();
       setState({ tasks: tl });
       toast("success", `Renamed to "${title}"`);
@@ -52,13 +62,15 @@ function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
   };
 
   const remove = async () => {
-    if (!(await ask(`Delete task "${t.title}"?`, "This permanently removes the task and its transcript. This cannot be undone.", true, "Delete task"))) return;
+    if (!(await ask(`Delete conversation "${row.title}"?`, "This permanently removes the conversation and its whole transcript. This cannot be undone.", true, "Delete conversation"))) return;
     try {
-      await cmd.taskDelete(t.id);
+      for (const task of row.tasks) {
+        await cmd.taskDelete(task.id);
+      }
       const tl = await cmd.historyTasks();
       setState({ tasks: tl });
-      if (s.openTask?.id === t.id) setState({ openTask: null, entries: [], view: "chat" });
-      toast("success", `Deleted "${t.title}"`);
+      if (row.tasks.some((task) => s.openTask?.id === task.id)) setState({ openTask: null, entries: [], view: "chat" });
+      toast("success", `Deleted "${row.title}"`);
     } catch (e) { toast("error", String(e)); }
   };
 
@@ -78,11 +90,11 @@ function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
         />
       ) : (
         <>
-          <button class="ti-open" onClick={open} title={t.title}>
-            <span class="task-title">{t.title}</span>
-            <span class="task-time">{relTime(t.started_ms)}</span>
+          <button class="ti-open" onClick={open} title={row.title}>
+            <span class="task-title">{row.title}</span>
+            <span class="task-time">{relTime(row.activity_ms)}</span>
           </button>
-          <button ref={menuTrigger} class="ti-menu icon-button" title="Task options" aria-label={`Options for ${t.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
+          <button ref={menuTrigger} class="ti-menu icon-button" title={t("nav.conversationOptions")} aria-label={`Options for ${row.title}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
             if (menu) { setMenu(null); return; }
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({ x: rect.left, y: rect.bottom });
@@ -90,11 +102,11 @@ function TaskItem({ t, onNavigate }: { t: TaskMeta; onNavigate?: () => void }) {
         </>
       )}
       {menu ? <ContextMenu
-        x={menu.x} y={menu.y} label={`Actions for ${t.title}`} class="task-actions-menu"
+        x={menu.x} y={menu.y} label={`Actions for ${row.title}`} class="task-actions-menu"
         returnFocus={() => menuTrigger.current}
         onClose={() => setMenu(null)}
         items={[
-          { id: "rename", label: "Rename", section: "Task actions", icon: <Icon name="more" size={15} />, onSelect: () => { setMenu(null); setRenaming(true); } },
+          { id: "rename", label: "Rename", section: "Conversation actions", icon: <Icon name="more" size={15} />, onSelect: () => { setMenu(null); setRenaming(true); } },
           { id: "delete", label: "Delete", icon: <Icon name="close" size={15} />, destructive: true, onSelect: () => { setMenu(null); void remove(); } },
         ]}
       /> : null}
@@ -134,23 +146,8 @@ export function Sidebar() {
   // every other rail route. A history preview leaves the transcript readable
   // but is not Home; opening a task sets `openTask`.
   const homeActive = s.view === "chat" && !s.openTask;
-  const collapsed = s.sidebarCollapsed === true;
-  const collapseHydrated = useRef(false);
-
-  // Restore the collapsed preference across restarts and save every change.
-  useEffect(() => {
-    try {
-      if (globalThis.localStorage?.getItem("neelima.ui.sidebarCollapsed.v1") === "true") {
-        setState({ sidebarCollapsed: true });
-      }
-    } catch { /* storage disabled */ }
-  }, []);
-  useEffect(() => {
-    if (!collapseHydrated.current) { collapseHydrated.current = true; return; }
-    try {
-      globalThis.localStorage?.setItem("neelima.ui.sidebarCollapsed.v1", collapsed ? "true" : "false");
-    } catch { /* storage disabled */ }
-  }, [collapsed]);
+  // The Coding rail keeps its full navigation labels and has no collapsed
+  // icon mode. Study Mode keeps its own navigation hide/show control.
 
   // Windows desktop keeps its navigation one pointer gesture from the window's
   // left edge; every other OS keeps the rail where it is. This is decided from
@@ -231,27 +228,12 @@ export function Sidebar() {
     return () => { delete root.dataset.navHidden; };
   }, [autoHide, revealed]);
 
-  // The status bar and other fixed edges follow the rail width, so the
-  // collapsed state is published on #app the same way auto-hide is.
-  useEffect(() => {
-    const root = (asideRef.current?.closest("#app") as HTMLElement | null) ?? asideRef.current?.parentElement;
-    if (!root) return;
-    root.dataset.navCollapsed = collapsed ? "true" : "false";
-    return () => { delete root.dataset.navCollapsed; };
-  }, [collapsed]);
-
-  // Ctrl+Shift+B always toggles the collapsed icon rail. On platforms without
-  // auto-hide, Ctrl+B does the same; on auto-hide platforms Ctrl+B keeps its
-  // existing reveal behaviour and moves focus to the first navigation item.
+  // On auto-hide platforms Ctrl+B reveals or hides the rail and moves focus to
+  // the first navigation item. The Coding rail has no collapsed icon mode.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
-      if (event.key.toLowerCase() !== "b") return;
-      if (event.shiftKey || !autoHide) {
-        event.preventDefault();
-        setState((current) => ({ sidebarCollapsed: !(current.sidebarCollapsed === true) }));
-        return;
-      }
+      if (event.key.toLowerCase() !== "b" || !autoHide) return;
       event.preventDefault();
       setRevealed((current) => {
         const next = nextRailRevealed(current);
@@ -333,12 +315,6 @@ export function Sidebar() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panel]);
 
-  const toggleCollapsed = () => {
-    const next = !collapsed;
-    if (next) closePanel(false);
-    setState({ sidebarCollapsed: next });
-  };
-
   const start = () => {
     closePanel(false);
     // Home always returns to a fresh chat. Project selection belongs only to
@@ -366,9 +342,8 @@ export function Sidebar() {
       /> : null}
       <aside
         ref={asideRef}
-        class={`sidebar${docked && panel ? " rail-docked" : ""}${autoHide ? " rail-autohide" : ""}${autoHide && !revealed ? " rail-hidden" : ""}${collapsed ? " rail-collapsed" : ""}`}
+        class={`sidebar${docked && panel ? " rail-docked" : ""}${autoHide ? " rail-autohide" : ""}${autoHide && !revealed ? " rail-hidden" : ""}`}
         data-autohide={autoHide ? "on" : undefined}
-        data-collapsed={collapsed ? "true" : "false"}
         data-revealed={autoHide ? (revealed ? "true" : "false") : undefined}
         style={docked && panel ? `width:${RAIL_DOCK_WIDTH}px; min-width:${RAIL_DOCK_WIDTH}px` : undefined}
         onPointerEnter={autoHide ? () => { setHovering(true); reveal(); } : undefined}
@@ -376,7 +351,7 @@ export function Sidebar() {
       >
       <LiquidGlassLayer theme={s.settings?.theme} />
       <div class="rail-column">
-        <nav ref={navRef} class="rail-nav" aria-label="Main navigation">
+        <nav ref={navRef} class="rail-nav" aria-label={t("nav.mainLabel")}>
           <SelectionIndicator
             container={navRef}
             selector=".rail-button.active"
@@ -384,77 +359,72 @@ export function Sidebar() {
           />
           <button
             class={`rail-button rail-logo${homeActive ? " active" : ""}`}
-            title="Neelima home"
-            aria-label="Neelima home"
+            title={t("nav.neelimaHome")}
+            aria-label={t("nav.neelimaHome")}
             aria-current={homeActive ? "page" : undefined}
             onClick={start}
           >
             <span class="rail-logo-mark">N</span>
-            <span class="rail-label">Home</span>
+            <span class="rail-label">{t("nav.home")}</span>
           </button>
-          <button class="rail-button rail-new" title={s.activeWorkspacePath ? "Select a new project folder" : "Select a project folder"} aria-label="Select project folder" onClick={() => void addWorkspace()}>
+          <button class="rail-button rail-new" title={s.activeWorkspacePath ? "Select a new project folder" : "Select a project folder"} aria-label={t("nav.selectProjectFolder")} onClick={() => void addWorkspace()}>
             <Icon name="folder" />
-            <span class="rail-label">Project</span>
+            <span class="rail-label">{t("nav.project")}</span>
           </button>
           <button
             class={`rail-button ${s.view === "provider" ? "active" : ""}`}
-            title="Provider sign-in / Browse"
-            aria-label="Provider sign-in"
+            title={t("nav.providerSigninBrowse")}
+            aria-label={t("nav.providerSignin")}
             aria-current={s.view === "provider" ? "page" : undefined}
             onClick={() => { setPanel(null); setState({ view: "provider", providerAuthOpen: false }); }}
           >
             <Icon name="compass" />
-            <span class="rail-label">Browser</span>
+            <span class="rail-label">{t("nav.browser")}</span>
           </button>
           <button
             class={`rail-button ${s.view === "search" ? "active" : ""}`}
-            title="Search"
-            aria-label="Search"
+            title={t("nav.search")}
+            aria-label={t("nav.search")}
             aria-current={s.view === "search" ? "page" : undefined}
             onClick={() => { setPanel(null); setState({ view: "search" }); }}
           >
             <Icon name="search" />
-            <span class="rail-label">Search</span>
+            <span class="rail-label">{t("nav.search")}</span>
           </button>
           <button
             class={`rail-button ${panel === "tools" || s.view === "marketplace" ? "active" : ""}`}
-            title="Tools and files"
-            aria-label="Tools and files"
+            title={t("nav.toolsAndFiles")}
+            aria-label={t("nav.toolsAndFiles")}
             aria-expanded={panel === "tools"}
             aria-controls="rail-panel"
             aria-current={s.view === "marketplace" && panel !== "tools" ? "page" : undefined}
             onClick={(event) => togglePanel("tools", event.currentTarget)}
           >
             <Icon name="grid" />
-            <span class="rail-label">Tools</span>
+            <span class="rail-label">{t("nav.tools")}</span>
           </button>
           <button
             class={`rail-button ${panel === "history" || s.view === "tasks" ? "active" : ""}`}
-            title="Projects and recent tasks"
-            aria-label="Projects and recent tasks"
+            title={t("nav.projectsAndRecent")}
+            aria-label={t("nav.projectsAndRecent")}
             aria-expanded={panel === "history"}
             aria-controls="rail-panel"
             aria-current={s.view === "tasks" && panel !== "history" ? "page" : undefined}
             onClick={(event) => togglePanel("history", event.currentTarget)}
           >
             <Icon name="history" />
-            <span class="rail-label">Tasks</span>
+            <span class="rail-label">{t("nav.tasks")}</span>
           </button>
+          {/* v2.6.0: Live coding and Checkpoints intentionally have NO rail
+              entries. Live coding is requested from the chatbox (its session
+              card renders inside the chat that started it) and checkpoints are
+              embedded in each chat's transcript — both are chat-specific, not
+              navigation destinations. */}
         </nav>
         {/* The footer is its own rail region, visually separated from the
             primary navigation just as the titlebar is separated from content. */}
-        <footer class="rail-footer" aria-label="Footer navigation">
+        <footer class="rail-footer" aria-label={t("nav.footerNav")}>
           <div class="rail-bottom">
-          <button
-            class={`rail-button rail-collapse${collapsed ? " active" : ""}`}
-            title={collapsed ? "Expand sidebar (Ctrl+Shift+B)" : "Collapse sidebar (Ctrl+Shift+B)"}
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            aria-pressed={collapsed}
-            onClick={toggleCollapsed}
-          >
-            <Icon name={collapsed ? "panel-left-open" : "panel-left-close"} size={19} />
-            <span class="rail-label">{collapsed ? "Expand" : "Collapse"}</span>
-          </button>
           {autoHide ? (
             <button
               class={`rail-button rail-pin${pinned ? " active" : ""}`}
@@ -467,9 +437,9 @@ export function Sidebar() {
               <span class="rail-label">{pinned ? "Pinned" : "Pin"}</span>
             </button>
           ) : null}
-          <button class={`rail-button rail-settings ${s.settingsOpen ? "active" : ""}`} title="Settings (application)" aria-label="Open Settings" aria-expanded={s.settingsOpen} onClick={() => { setPanel(null); setState({ settingsOpen: true }); }}>
+          <button class={`rail-button rail-settings ${s.settingsOpen ? "active" : ""}`} title={t("nav.settingsApp")} aria-label={t("nav.openSettings")} aria-expanded={s.settingsOpen} onClick={() => { setPanel(null); setState({ settingsOpen: true }); }}>
             <Icon name="settings" size={19} />
-            <span class="rail-label">Settings</span>
+            <span class="rail-label">{t("nav.settings")}</span>
           </button>
           </div>
         </footer>
@@ -485,26 +455,26 @@ export function Sidebar() {
         >
           <div class="rail-popover-head">
             <strong>{railPanelTitle(panel)}</strong>
-            <button ref={closeRef} class="rail-close icon-button" aria-label="Close panel" onClick={() => closePanel(true)}><Icon name="close" size={16} /></button>
+            <button ref={closeRef} class="rail-close icon-button" aria-label={t("nav.closePanel")} onClick={() => closePanel(true)}><Icon name="close" size={16} /></button>
           </div>
           {panel === "history" ? (
             <>
-              <div class="rail-popover-section">Projects</div>
+              <div class="rail-popover-section">{t("nav.projects")}</div>
               {s.workspaces.map((w) => <ProjectItem key={w.id} w={w} active={s.activeWorkspace === w.id} onNavigate={() => closePanel(false)} />)}
-              <button class="rail-add" onClick={() => void addWorkspace()}><Icon name="add" size={16} /> Add project folder</button>
-              <div class="rail-popover-section">Recent tasks</div>
-              <button class="rail-action rail-view-all" onClick={() => { closePanel(false); setState({ view: "tasks" }); }}>
-                View all tasks <Icon name="arrow-up-right" size={13} />
+              <button class="rail-add" onClick={() => void addWorkspace()}><Icon name="add" size={16} />{t("nav.addProjectFolder")}</button>
+              <div class="rail-popover-section">{t("nav.recentConversations")}</div>
+              <button class="rail-action rail-view-all" onClick={() => { closePanel(false); setState({ view: "tasks" }); }}>{t("nav.viewAllTasks")}<Icon name="arrow-up-right" size={13} />
               </button>
-              {s.tasks.length === 0 ? <div class="side-empty">No tasks yet</div> : null}
-              {s.tasks.slice(0, 20).map((t) => <TaskItem key={t.id} t={t} onNavigate={() => closePanel(false)} />)}
-              {s.activeWorkspacePath ? <Checkpoints /> : null}
+              {s.tasks.length === 0 ? <div class="side-empty">{t("nav.noTasks")}</div> : null}
+              {/* One row per conversation: legacy per-message records collapse
+                  into the chat they belong to (see conversations.ts). */}
+              {groupConversations(s.tasks).slice(0, 20).map((row) => <TaskItem key={row.id} row={row} onNavigate={() => closePanel(false)} />)}
             </>
           ) : (
             <>
-              <button class="rail-action" onClick={() => go("files")}>Browse project files</button>
-              <button class="rail-action" onClick={() => go("automations")}>Automations</button>
-              <button class="rail-action" onClick={() => go("marketplace")}>Plugin marketplace</button>
+              <button class="rail-action" onClick={() => go("files")}>{t("nav.browseProjectFiles")}</button>
+              <button class="rail-action" onClick={() => go("automations")}>{t("nav.automations")}</button>
+              <button class="rail-action" onClick={() => go("marketplace")}>{t("nav.marketplace")}</button>
             </>
           )}
         </div>
@@ -573,7 +543,7 @@ function ProjectItem({ w, active, onNavigate }: { w: WorkspaceEntry; active: boo
             <Icon name="folder" class="ic folder" size={16} />
             <span>{w.name}</span>
           </button>
-          <button ref={menuTrigger} class="pi-menu icon-button" title="Folder options" aria-label={`Options for ${w.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
+          <button ref={menuTrigger} class="pi-menu icon-button" title={t("nav.folderOptions")} aria-label={`Options for ${w.name}`} aria-haspopup="menu" aria-expanded={!!menu} onClick={(event) => {
             if (menu) { setMenu(null); return; }
             const rect = event.currentTarget.getBoundingClientRect();
             setMenu({ x: rect.left, y: rect.bottom });
@@ -605,83 +575,6 @@ export async function addWorkspace() {
     setState({ workspaces: wl.workspaces, activeWorkspace: wl.active, activeWorkspacePath: active?.path ?? null, settings });
     toast("info", `Workspace: ${r.name}`);
   } catch (e) { toast("error", String(e)); }
-}
-
-function Checkpoints() {
-  const [list, setList] = useState<any[]>([]);
-  const [open, setOpen] = useState(false);
-  const [confirm, setConfirm] = useState<{ resolve: (v: boolean) => void; title: string; message: string } | null>(null);
-  const ask = (title: string, message: string): Promise<boolean> =>
-    new Promise((resolve) => setConfirm({ resolve, title, message }));
-
-  const refresh = async () => {
-    try { setList(await cmd.checkpoints()); } catch { /* workspace git missing */ }
-  };
-
-  useEffect(() => { if (open) refresh(); }, [open]);
-
-  return (
-    <>
-      <div class="side-section cp-head">
-        <span>Checkpoints</span>
-        <button class="ghost icon-button" aria-label={open ? "Collapse checkpoints" : "Expand checkpoints"} onClick={() => setOpen(!open)}><Icon name="chevron" size={16} class={open ? "chevron-open" : ""} /></button>
-      </div>
-      {open ? (
-        <div class="side-list checkpoints">
-          {list.length === 0 ? <div class="side-empty">No checkpoints yet</div> : null}
-          {list.slice(0, 12).map((c) => (
-            <div class="cp-item" key={c.id}>
-              <span class="cp-label" title={c.label}>{c.label || c.id}</span>
-              <span class="cp-id">{c.id.slice(0, 7)}</span>
-              <button class="ghost" title="Restore this snapshot" onClick={async () => {
-                try {
-                  const preview = await cmd.checkpointRestorePreview(c.id);
-                  const skipped = preview.excluded?.length
-                    ? `Not captured in this snapshot (generated or ignored): ${preview.excluded.join(", ")}\n\n`
-                    : "";
-                  const confirmed = await ask(
-                    `Restore checkpoint ${c.id.slice(0, 7)}?`,
-                    `Files in snapshot: ${preview.checkpoint_files}\n\n` +
-                    `Currently tracked files to remove: ${preview.tracked_files_to_remove}\n\n` +
-                    skipped +
-                    "A backup checkpoint will be created first. New untracked files will be preserved."
-                  );
-                  if (!confirmed) return;
-                  const result = await cmd.checkpointRestore(c.id);
-                  toast("success", `Restored ${result.restored_files} files; removed ${result.removed_files}. Backup: ${result.backup_checkpoint.slice(0, 7)}.`);
-                  refresh();
-                } catch (e) { toast("error", String(e)); }
-              }}>restore</button>
-            </div>
-          ))}
-          <button class="project-item add" onClick={async () => {
-            try {
-              const created = await cmd.checkpointCreate("manual");
-              await refresh();
-              if (created?.excluded?.length) {
-                toast("success", `Snapshot saved. Not captured: ${created.excluded.join(", ")}`);
-              }
-            } catch (e) { toast("error", String(e)); }
-          }}>+ Snapshot now</button>
-        </div>
-      ) : null}
-      {confirm && (
-        <ConfirmDialog
-          open
-          title={confirm.title}
-          message={confirm.message}
-          onConfirm={() => {
-            confirm.resolve(true);
-            return true;
-          }}
-          onCancel={() => {
-            confirm.resolve(false);
-            setConfirm(null);
-          }}
-        />
-      )}
-    </>
-  );
 }
 
 function relTime(ms: number): string {

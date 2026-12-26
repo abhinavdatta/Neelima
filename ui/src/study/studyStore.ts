@@ -36,3 +36,31 @@ export function writeStudyData(next: StudyData): StudyData {
   }
   return value;
 }
+
+/** Data Controls: merge Study conversations carried by a `.nelarchive`
+ * import into the local store. The payload is validated through the same
+ * normalizer as live data (never executed, only shape-checked). Conversation
+ * ids that already exist locally are re-keyed so an import can never
+ * overwrite or duplicate an existing conversation. Returns how many
+ * conversations landed. */
+export function importStudyData(payload: unknown): { imported: number; study: StudyData } {
+  const incoming = normalizeStudyData(payload);
+  const current = readStudyData();
+  const existingIds = new Set(current.conversations.map((conversation) => conversation.id));
+  const existingSubjects = new Set(current.subjects.map((subject) => subject.id));
+  const subjects = [...current.subjects];
+  let imported = 0;
+  const conversations = [...current.conversations];
+  for (const conversation of incoming.conversations) {
+    let id = conversation.id;
+    if (existingIds.has(id)) id = `imp-${id.slice(0, 12)}-${Date.now().toString(36)}-${imported}`;
+    const subjectId = conversation.subjectId && !existingSubjects.has(conversation.subjectId)
+      ? null
+      : conversation.subjectId;
+    existingIds.add(id);
+    conversations.push({ ...conversation, id, subjectId });
+    imported += 1;
+  }
+  const study = writeStudyData({ ...current, conversations, subjects });
+  return { imported, study };
+}

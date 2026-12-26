@@ -561,8 +561,8 @@ test("A browser chat is offered in Study, opens its window and answers through t
     assert.ok(globalThis.__studyStub.calls.some((call) => call.name === "providersLogin" && call.args[0] === "web-1")));
   click(byText(root, "Back to Study"));
   await until("window closed", () => assert.equal(q(".study-web-window", root), null));
-  await sleep(10);
-  assert.equal(globalThis.__studyStub.calls.some((call) => call.name === "webviewMode" && call.args[0] === "chat"), true, "closing hides the page");
+  await until("closing hides the page", () =>
+    assert.equal(globalThis.__studyStub.calls.some((call) => call.name === "webviewMode" && call.args[0] === "chat"), true));
 
   // A question goes to the web provider.
   await typeInto(q(".study-m-composer textarea", root), "Explain the heart");

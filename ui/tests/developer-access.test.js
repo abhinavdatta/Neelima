@@ -21,7 +21,7 @@ test("the retired Settings click sequence is gone", () => {
   assert.doesNotMatch(settings, /noteMotionLabSecret|resetMotionLabSecret|MOTION_LAB_STEP_MS/);
   assert.doesNotMatch(settings, /motion-lab|MOTION_LAB_UNLOCK_EVENT/);
   // The eyebrow and local-storage note are now plain text, not unlock steps.
-  assert.match(settings, /settings-kicker">PREFERENCES</);
+  assert.match(settings, /settings-kicker">\{t\("settings\.kicker"\)\}</);
   assert.match(settings, /settings-local-note"><span/);
 });
 
@@ -41,7 +41,7 @@ test("Developer Mode requires Ctrl + Shift + Alt + D and ignores held keys", () 
   assert.match(developer, /event\.repeat\) return;/);
   assert.match(developer, /event\.ctrlKey \|\| !event\.shiftKey \|\| !event\.altKey/);
   assert.match(developer, /Ctrl\+Shift\+Alt\+D/);
-  assert.match(settings, /Ctrl \+ Shift \+ Alt \+ D/);
+  assert.match(settings, /about\.shortcuts\.keyCombo|developer\.hiddenToast/);
 });
 
 test("the shortcut is layout-independent and reveals a hidden entry", () => {
@@ -64,7 +64,7 @@ test("hiding Developer Mode removes its entry points without deleting it", () =>
   assert.match(open, /export function revealDeveloper/);
   assert.match(open, /DEVELOPER_VISIBILITY_EVENT/);
 
-  assert.match(settings, /Hide Developer Mode/);
+  assert.match(settings, /\{t\("developer\.hide"\)\}/);
   assert.match(settings, /settingsTabs = allSettingsTabs\.filter/);
   assert.match(settings, /tab\.id === "developer" && devHidden/);
   assert.match(settings, /activeTab === "developer" && !devHidden/);
@@ -75,8 +75,11 @@ test("hiding Developer Mode removes its entry points without deleting it", () =>
 
 test("About states the shortcut at the bottom of the page", () => {
   assert.match(settings, /class="about-shortcut"/);
-  for (const key of ["Ctrl", "Shift", "Alt", "D"]) {
-    assert.match(settings, new RegExp(`<kbd>${key}</kbd>`), `${key} is a keycap`);
-  }
+  // The keycaps are localized through the shortcut key names (the literal D
+  // key stays as-is in every language).
+  assert.match(settings, /<kbd>\{t\("about\.shortcuts\.keyCtrl"\)\}<\/kbd>/);
+  assert.match(settings, /<kbd>\{t\("about\.shortcuts\.keyShift"\)\}<\/kbd>/);
+  assert.match(settings, /<kbd>\{t\("about\.shortcuts\.keyAlt"\)\}<\/kbd>/);
+  assert.match(settings, /<kbd>D<\/kbd>/);
   assert.match(settings, /about-shortcut[\s\S]*about-bottom/, "the hint sits above the About footer");
 });

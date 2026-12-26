@@ -60,3 +60,18 @@ export function sanitizeDocxHtml(html: string): string {
   copy(source.body, target);
   return target.innerHTML;
 }
+
+/** Put every rendered table in a horizontal scroll wrapper so wide Word,
+ *  RTF and ODT tables never widen or clip the document card. */
+export function wrapTables(root: ParentNode): void {
+  const doc = globalThis.document;
+  if (!doc) return;
+  for (const table of Array.from(root.querySelectorAll("table"))) {
+    const parent = table.parentElement;
+    if (parent && parent.classList.contains("study-table-scroll")) continue;
+    const wrapper = doc.createElement("div");
+    wrapper.className = "study-table-scroll";
+    table.replaceWith(wrapper);
+    wrapper.appendChild(table);
+  }
+}

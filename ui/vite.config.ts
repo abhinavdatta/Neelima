@@ -13,8 +13,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 900,
     rollupOptions: {
       input: {
-        main: resolve(__dirname, "index.html"),
-        splash: resolve(__dirname, "splash.html"),
+        main: resolve(import.meta.dirname, "index.html"),
+        splash: resolve(import.meta.dirname, "splash.html"),
       },
     },
   },

@@ -33,6 +33,7 @@ g.__viewStub = g.__viewStub ?? { entriesById: {}, search: [] };
 export const cmd = {
   historyTasks: () => Promise.resolve(g.__viewStub.tasks ?? []),
   historyOpen: (id) => Promise.resolve(g.__viewStub.entriesById?.[id] ?? []),
+  historyConversation: (id) => Promise.resolve(g.__viewStub.conversations?.[id] ?? { tasks: [], entries: [] }),
   searchTasks: (q) => Promise.resolve(g.__viewStub.search ?? []),
 };
 export const listen = () => Promise.resolve(() => {});
@@ -121,7 +122,7 @@ const tasks = [
     id: "a".repeat(32),
     title: "Alpha task",
     started_ms: 1_700_000_000_000,
-    ended_ms: 1_700_000_060_000,
+    ended_ms: 1_700_000_200_000,
     workspace: "C:/work/alpha",
     provider: "manual",
     status: "done",
@@ -155,6 +156,14 @@ const entriesFor = (id) => [{
   }],
 }];
 
+// Conversation reads keyed by conversation id. These records carry no
+// conversation_id, so each record IS its own conversation (conversations.ts
+// falls back to the record id).
+const conversations = {
+  [tasks[0].id]: { tasks: [tasks[0]], entries: entriesFor(tasks[0].id) },
+  [tasks[1].id]: { tasks: [tasks[1]], entries: entriesFor(tasks[1].id) },
+};
+
 function mount(Component, state) {
   const bundle = bundleMod;
   bundle.setState({
@@ -171,19 +180,21 @@ function mount(Component, state) {
   bundle.render(bundle.h(Component, null), root);
 }
 
-test("Tasks page lists runs, selects the first task and renders its execution timeline", async () => {
+test("Tasks page lists conversations, selects the newest and renders its execution timeline", async () => {
   await withDom(async () => {
     const bundle = await loadBundle();
     globalThis.__viewStub = {
       tasks,
-      entriesById: { [tasks[0].id]: entriesFor(tasks[0].id), [tasks[1].id]: entriesFor(tasks[1].id) },
+      conversations,
       search: [],
     };
     mount(bundle.TasksPane);
 
-    await until("both tasks render", () => qa(".task-list-row").length === 2);
+    await until("both conversations render", () => qa(".task-list-row").length === 2);
+    // Rows sort by LAST ACTIVITY: Alpha ended later, so it leads even though
+    // Beta started after it.
     assert.deepEqual(qa(".task-list-row strong").map((el) => el.textContent), ["Alpha task", "Beta task"]);
-    await until("first task becomes current", () => q(".task-list-row.active strong"));
+    await until("newest conversation becomes current", () => q(".task-list-row.active strong"));
     assert.equal(q(".task-list-row.active strong").textContent, "Alpha task");
     await until("timeline renders", () => qa(".timeline-step").length === 1);
     assert.match(text(), /read_file/);
@@ -198,11 +209,11 @@ test("Tasks filtering narrows the list and can be cleared", async () => {
     const bundle = await loadBundle();
     globalThis.__viewStub = {
       tasks,
-      entriesById: { [tasks[0].id]: entriesFor(tasks[0].id), [tasks[1].id]: entriesFor(tasks[1].id) },
+      conversations,
       search: [],
     };
     mount(bundle.TasksPane);
-    await until("tasks render", () => qa(".task-list-row").length === 2);
+    await until("conversations render", () => qa(".task-list-row").length === 2);
 
     const filter = q('[aria-label="Filter task history"]');
     filter.value = "beta";

@@ -1,10 +1,11 @@
 // Shared frontend types mirroring the Rust core.
+import type { ModelMap } from "./modelRef";
 
 export interface WorkspaceEntry { id: string; name: string; path: string }
 export interface WebProfile { id: string; adapter_id: string; name: string; url?: string | null }
-export interface LocalCfg { url: string; model?: string | null; context_chars?: number | null; temperature?: number | null; num_ctx?: number | null; timeout_secs?: number | null }
+export interface LocalCfg { url: string; models?: ModelMap | null; model?: string | null; context_chars?: number | null; temperature?: number | null; num_ctx?: number | null; timeout_secs?: number | null }
 /** Non-secret hosted API provider config. The key lives in Rust's DPAPI store. */
-export interface ApiProviderCfg { id: string; kind: string; name: string; base_url?: string | null; model?: string | null; max_tokens?: number | null; timeout_secs?: number | null }
+export interface ApiProviderCfg { id: string; kind: string; name: string; base_url?: string | null; models?: ModelMap | null; model?: string | null; max_tokens?: number | null; timeout_secs?: number | null }
 export interface ApiProviderView extends ApiProviderCfg { has_key: boolean }
 export interface Adapter {
   id: string; name: string; url: string; built_in: boolean; allowed_domain?: string;
@@ -59,7 +60,7 @@ export interface AppearanceSettings {
   /** Aurora brightness scale. Missing on older profiles loads as "normal". */
   aurora_brightness?: AuroraBrightness;
 }
-export type SoundEventId = "task_complete" | "task_failed" | "task_stopped" | "approval_required";
+export type SoundEventId = "task_complete" | "task_failed" | "task_stopped" | "approval_required" | "timer_alarm";
 /** Chat-event sounds. A choice is "off", "builtin:<tone>" or a plain file
  *  name from the sound-effects folder in app data (never a path). */
 export interface SoundEffectsSettings {
@@ -116,6 +117,59 @@ export interface Settings {
    *  request while it is off. */
   browser_bridge_enabled?: boolean;
   update_check_opt_in: boolean;
+  /** Log retention: diagnostic logs (application log incl. console output,
+   *  rotated archive) and local error reports older than this many days are
+   *  deleted automatically. 0 keeps them until manual deletion in
+   *  Data Controls → Logs. */
+  log_retention_days?: number;
+  /** Optimizations: application motion level — "full" (shipped animations),
+   *  "reduced" (essential transitions only) or "off". Optional for older
+   *  profiles; a missing value loads as "full". Drives the same root
+   *  attribute the OS reduced-motion preference uses. */
+  motion_level?: "full" | "reduced" | "off";
+  /** Optimizations: newest-tail length (characters) of the live streaming
+   *  reply preview. Optional for older profiles; missing loads as 6000. */
+  stream_preview_chars?: number;
+  /** Optimizations: reduce transparency (lower blur/refraction strength and
+   *  ambient glow opacity). Optional for older profiles; missing loads as off. */
+  reduce_transparency?: boolean;
+  /** Study Mode document highlighter. Only active inside document pages; never outside documents. */
+  highlighter: boolean;
+  /** Localization: application language (BCP-47 tag, default "en-US").
+   *  Optional for older profiles; a missing value loads as "en-US". */
+  language?: string;
+  /** Localization: AI response-language and translation preferences. Optional
+   *  for older profiles; Rust fills the documented defaults. */
+  ai_language?: {
+    response_mode: "match_message" | "application_language" | "preferred";
+    preferred_response_language: string;
+    translate_incoming_prompts: boolean;
+    translate_outgoing_responses: boolean;
+    preserve_original_response: boolean;
+    translation_display: "original" | "translated" | "both";
+  };
+  /** LOC-3: translation engine preferences. Missing on older profiles; Rust
+   *  fills the documented defaults (local-only routing, consent off). */
+  translation?: TranslationSettings;
+}
+
+/** LOC-3: translation engine preferences. Matches Rust
+ *  `translation::TranslationSettings`. */
+export interface TranslationSettings {
+  routing: "local_only" | "cloud_only" | "local_first" | "cloud_first" | "manual";
+  /** "ollama" | "lmstudio" | null — which configured local runtime translates. */
+  local_provider: "ollama" | "lmstudio" | null;
+  local_model: string | null;
+  /** Hosted API provider id (`providers.api[*].id`). */
+  cloud_provider_id: string | null;
+  cloud_model: string | null;
+  /** Manual routing selector: "local:ollama" | "local:lmstudio" | "api:<id>". */
+  manual_provider: string | null;
+  /** Sending ANY text to a hosted provider requires this explicit opt-in. */
+  cloud_consent: boolean;
+  cache_enabled: boolean;
+  cache_max_entries: number;
+  timeout_secs: number;
 }
 export interface CallRecord {
   id: string; tool: string; args: any; status: string; output: string;
@@ -125,12 +179,38 @@ export interface CallRecord {
   exit_code?: number | null;
 }
 export interface DiffInfo { path: string; old: string; new: string }
+/** Matches Rust `checkpoints::Checkpoint`. UNIT WARNING: `ts` is unix SECONDS
+ *  from `ui_checkpoint_list` (git committer time) but MILLISECONDS from
+ *  `ui_checkpoint_create`. Normalize with checkpointTimeMs before display. */
+export interface CheckpointRecord { id: string; ts: number; label: string; excluded?: string[] }
+/** Matches Rust `ui.rs` RestorePreview. */
+export interface CheckpointRestorePreview { checkpoint: string; checkpoint_files: number; tracked_files_to_remove: number; excluded?: string[] }
+/** Matches Rust `ui.rs` RestoreResult. */
+export interface CheckpointRestoreResult { checkpoint: string; backup_checkpoint: string; restored_files: number; removed_files: number }
 export interface TranscriptEntry {
   id: number; ts: number; kind: string; text: string;
   calls: CallRecord[]; diff?: DiffInfo | null; injection_warning?: string | null;
+  /** Optimistic-echo marker: set ONLY by the frontend on the not-yet-persisted
+   *  copy of the user's own message. The reconciler in App.handleEvent swaps
+   *  it for the backend entry when the persisted transcript event arrives.
+   *  Never sent to or produced by Rust. */
+  pending?: boolean;
 }
 export interface PendingCall { id: string; tool: string; args: any; risk: string; diff?: { path: string; old: string; new: string } }
-export interface TaskMeta { id: string; title: string; started_ms: number; ended_ms?: number | null; workspace: string; provider: string; status: string; iterations: number }
+/** Data Controls provenance: present only on conversations imported from a
+ *  `.nelarchive` portable archive. Matches Rust `history::ImportInfo`. */
+export interface TaskImportInfo { imported_at: number; archive: string; original_id: string; original_conversation_id: string }
+/** Matches Rust `TaskMeta` (serialization is camelCase-free snake_case). */
+export interface TaskMeta {
+  id: string; title: string; started_ms: number; ended_ms?: number | null; workspace: string; provider: string; status: string; iterations: number;
+  /** Conversation grouping key (absent on very old rows — Rust defaults it). */
+  conversation_id?: string;
+  /** Last activity (ms). Set when a conversation continues in place; history
+   *  lists sort by it so an old chat bubbles back to the top on a new message. */
+  updated_ms?: number | null;
+  /** Present only on conversations reconstructed from a portable archive. */
+  import?: TaskImportInfo | null;
+}
 export type ProviderId = string; // "web:<profile>" | "api:<provider>" | "ollama" | "lmstudio" | "manual"
 
 export type AgentState =

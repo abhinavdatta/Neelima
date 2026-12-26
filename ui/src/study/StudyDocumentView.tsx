@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "preact/hooks";
-import { ChatMarkdown } from "../components/ChatMarkdown";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { RichMessage } from "../rich/RichMessage";
 import { PdfReader } from "./PdfReader";
 import { loadStudyFile } from "./studyFiles";
 import { documentFormat, formatLabel, formatSupportedMessage, isSupportedStudyFormat, parseCsvText, rtfToSafeHtml, type StudyDocFormat } from "./studyFormats";
 import { loadDocxHtml } from "./studyImport";
-import { sanitizeDocxHtml } from "./studyHtml";
+import { sanitizeDocxHtml, wrapTables } from "./studyHtml";
+import { SHEET_ROWS_PER_PAGE, clampPage, defaultReaderMode, paginateHtml, paginateMarkdown, paginatePlainText, type StudyReaderMode } from "./studyReader";
 import { parseOdp, parseOds, parseOdtHtml, parsePptx, parseXlsx, sheetFromRows, type PresentationModel, type SheetCell, type SheetModel, type SlideElement, type SlideModel } from "./officeParsers";
 import type { StudyDocument } from "./studyData";
+import { PLAIN_TEXT_PAGE_CHUNK, PLAIN_TEXT_PAGE_INITIAL, plainTextTruncationNotice, splitPlainText } from "./studyText";
 
 export interface StudyDocumentViewProps {
   document: StudyDocument;
@@ -20,6 +22,8 @@ export interface StudyDocumentViewProps {
   onPageText?: (page: number, text: string) => void;
   onCellSelection?: (selection: { sheet: string; range: string; text: string } | null) => void;
   onError?: (message: string) => void;
+  readerMode?: StudyReaderMode;
+  onReaderMode?: (mode: StudyReaderMode) => void;
 }
 
 function Loading({ text }: { text: string }) {
@@ -46,11 +50,25 @@ function MissingFile({ what }: { what: string }) {
 
 /* ---------- DOCX ---------- */
 
-function DocxView({ documentId, zoom, onError }: { documentId: string; zoom: number; onError?: (message: string) => void }) {
+function DocxView({
+  documentId, zoom, mode = "scroll", page, onPages, onError,
+}: {
+  documentId: string;
+  zoom: number;
+  mode?: StudyReaderMode;
+  page: number;
+  onPages?: (pages: number) => void;
+  onError?: (message: string) => void;
+}) {
   const pageRef = useRef<HTMLDivElement | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [message, setMessage] = useState("");
   const [html, setHtml] = useState("");
+  const pages = useMemo(
+    () => (mode === "pages" && status === "ready" && html ? paginateHtml(html) : null),
+    [mode, status, html],
+  );
+  const safePage = clampPage(page, pages?.length ?? 1);
 
   useEffect(() => {
     let cancelled = false;
@@ -77,8 +95,19 @@ function DocxView({ documentId, zoom, onError }: { documentId: string; zoom: num
   }, [documentId]);
 
   useEffect(() => {
-    if (pageRef.current) pageRef.current.innerHTML = html;
-  }, [html, status]);
+    if (mode === "pages" && pages) onPages?.(pages.length);
+  }, [mode, pages]);
+
+  useEffect(() => {
+    const node = pageRef.current;
+    if (!node) return;
+    if (status !== "ready") {
+      node.innerHTML = "";
+      return;
+    }
+    node.innerHTML = mode === "pages" && pages ? pages[safePage - 1] ?? "" : html;
+    wrapTables(node);
+  }, [html, status, mode, pages, safePage]);
 
   return (
     <div class="study-page-scroll study-doc-scroll">
@@ -88,7 +117,8 @@ function DocxView({ documentId, zoom, onError }: { documentId: string; zoom: num
       {status === "ready" ? (
         <div
           ref={pageRef}
-          class="study-docx-page"
+          class={`study-docx-page${mode === "pages" ? " study-docx-paged" : ""}`}
+          data-study-capture="docx"
           style={`font-size:${Math.round(15 * Math.max(0.5, Math.min(2.5, zoom)))}px`}
           aria-label="Word document"
         />
@@ -200,7 +230,7 @@ function SlideCanvas({ deck, slide, width, title }: { deck: PresentationModel; s
 }
 
 function DeckView({
-  documentId, format, zoom, page, onPage, onPages, onZoom, onError,
+  documentId, format, zoom, page, onPage, onPages, onZoom, onError, readerMode = "pages",
 }: {
   documentId: string;
   format: StudyDocFormat;
@@ -210,6 +240,7 @@ function DeckView({
   onPages?: (pages: number) => void;
   onZoom?: (zoom: number) => void;
   onError?: (message: string) => void;
+  readerMode?: StudyReaderMode;
 }) {
   const [deck, setDeck] = useState<PresentationModel | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
@@ -250,6 +281,30 @@ function DeckView({
     active?.scrollIntoView?.({ block: "nearest" });
   }, [currentIndex, status]);
 
+  if (readerMode === "scroll") {
+    return (
+      <div class="study-page-scroll study-deck-scroll-page">
+        {status === "loading" ? <Loading text="Opening the presentation…" /> : null}
+        {status === "missing" ? <MissingFile what="presentation" /> : null}
+        {status === "error" ? <ErrorState title="The presentation could not be opened." message={message} /> : null}
+        {status === "ready" && deck ? (
+          <div class="study-deck-scroll-list" data-study-capture="deck-scroll">
+            {deck.slides.map((slide) => (
+              <div class="study-slide-frame study-slide-scroll-frame" key={slide.index}>
+                <SlideCanvas
+                  deck={deck}
+                  slide={slide}
+                  title={`Slide ${slide.index}${slide.title ? `: ${slide.title}` : ""}`}
+                />
+              </div>
+            ))}
+            {deck.truncated ? <p class="study-deck-note">This presentation is long. The first {count} slides are shown.</p> : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <div class="study-deck">
       {status === "loading" ? <Loading text="Opening the presentation…" /> : null}
@@ -257,14 +312,13 @@ function DeckView({
       {status === "error" ? <ErrorState title="The presentation could not be opened." message={message} /> : null}
       {status === "ready" && deck && current ? (
         <>
-          <div class="study-slide-thumbs" ref={thumbListRef} role="list" aria-label="Slide thumbnails">
+          <div class="study-slide-thumbs" ref={thumbListRef} aria-label="Slide thumbnails">
             {deck.slides.map((slide) => {
               const selected = slide.index === currentIndex;
               return (
                 <button
                   key={slide.index}
                   type="button"
-                  role="listitem"
                   class={`study-slide-thumb${selected ? " active" : ""}`}
                   aria-label={`Slide ${slide.index}${slide.title ? `: ${slide.title}` : ""}`}
                   aria-current={selected ? "true" : undefined}
@@ -281,15 +335,15 @@ function DeckView({
           </div>
           <div class="study-deck-stage">
             <div class="study-deck-stage-scroll">
-              <div class="study-slide-frame" style={`--deck-zoom:${Math.max(0.5, Math.min(2.5, zoom))}`}>
+              <div class="study-slide-frame" data-study-capture="slide" style={`--deck-zoom:${Math.max(0.5, Math.min(2.5, zoom))}`}>
                 <SlideCanvas deck={deck} slide={current} title={`Slide ${currentIndex} of ${count}${current.title ? `: ${current.title}` : ""}`} />
               </div>
             </div>
             <div class="study-deck-controls" role="group" aria-label="Slide navigation">
-              <button type="button" aria-label="Previous slide" disabled={currentIndex <= 1} onClick={() => onPage(currentIndex - 1)}>Previous</button>
+              <button class="ghost" type="button" aria-label="Previous slide" disabled={currentIndex <= 1} onClick={() => onPage(currentIndex - 1)}>Previous</button>
               <span>Slide {currentIndex} of {count}</span>
-              <button type="button" aria-label="Next slide" disabled={currentIndex >= count} onClick={() => onPage(currentIndex + 1)}>Next</button>
-              {onZoom ? <button type="button" onClick={() => onZoom(1)} title="Fit the slide to the stage">Fit</button> : null}
+              <button class="ghost" type="button" aria-label="Next slide" disabled={currentIndex >= count} onClick={() => onPage(currentIndex + 1)}>Next</button>
+              {onZoom ? <button class="ghost" type="button" onClick={() => onZoom(1)} title="Fit the slide to the stage">Fit</button> : null}
             </div>
             {deck.truncated ? <p class="study-deck-note">This presentation is long. The first {count} slides are shown.</p> : null}
           </div>
@@ -314,6 +368,7 @@ function columnLetter(index: number): string {
 
 function WorkbookView({
   documentId, format, document: doc, zoom, sheetIndex, onSheetIndex, onCellSelection,
+  readerMode = "scroll", page, onPages,
 }: {
   documentId: string;
   format: StudyDocFormat;
@@ -322,6 +377,9 @@ function WorkbookView({
   sheetIndex: number;
   onSheetIndex: (index: number) => void;
   onCellSelection?: (selection: { sheet: string; range: string; text: string } | null) => void;
+  readerMode?: StudyReaderMode;
+  page: number;
+  onPages?: (pages: number) => void;
 }) {
   const [sheets, setSheets] = useState<SheetModel[] | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
@@ -378,7 +436,13 @@ function WorkbookView({
     setSelected(null);
     setRangeEnd(null);
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [activeIndex, status]);
+  }, [activeIndex, status, page, readerMode]);
+
+  const rowPages = sheet ? Math.max(1, Math.ceil(sheet.rows.length / SHEET_ROWS_PER_PAGE)) : 1;
+  const safePage = clampPage(page, rowPages);
+  useEffect(() => {
+    if (readerMode === "pages" && sheet) onPages?.(Math.max(1, Math.ceil(sheet.rows.length / SHEET_ROWS_PER_PAGE)));
+  }, [readerMode, sheet]);
 
   useEffect(() => {
     if (!sheet || !selected) {
@@ -406,7 +470,10 @@ function WorkbookView({
     onCellSelection?.({ sheet: sheet.name, range, text: lines.join("\n") });
   }, [sheet, selected, rangeEnd]);
 
-  const rows = sheet?.rows.slice(0, visibleRows) ?? [];
+  const firstRow = readerMode === "pages" ? (safePage - 1) * SHEET_ROWS_PER_PAGE : 0;
+  const rows = readerMode === "pages"
+    ? sheet?.rows.slice(firstRow, firstRow + SHEET_ROWS_PER_PAGE) ?? []
+    : sheet?.rows.slice(0, visibleRows) ?? [];
   const colCount = sheet?.columnCount ?? 1;
   const rangeStart = selected;
   const rangeFinish = rangeEnd ?? selected;
@@ -436,10 +503,10 @@ function WorkbookView({
           <div class="study-formula-bar" aria-live="polite">
             <span class="study-formula-ref">{selected ? `${columnLetter(selected.col)}${selected.row + 1}` : "Cell"}</span>
             <span class="study-formula-value">
-              {selectedCell?.formula ? `${selectedCell.formula}  →  ${selectedCell.text}` : selectedCell?.text || "Select a cell to see its value or formula."}
+              {selectedCell?.formula ? `${selectedCell.formula}  =  ${selectedCell.text}` : selectedCell?.text || "Select a cell to see its value or formula."}
             </span>
           </div>
-          <div class="study-sheet-scroll" ref={scrollRef}>
+          <div class="study-sheet-scroll" ref={scrollRef} data-study-capture="workbook">
             <table class="study-sheet-table" style={`font-size:${Math.round(13 * Math.max(0.6, Math.min(2, zoom)))}px`}>
               <thead>
                 <tr>
@@ -450,47 +517,50 @@ function WorkbookView({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, r) => (
-                  <tr key={r}>
-                    <th class="study-sheet-rownum" scope="row">{r + 1}</th>
-                    {row.map((cell: SheetCell, c) => {
-                      const isSelected = Boolean(
-                        rangeStart && rangeFinish &&
-                        r >= Math.min(rangeStart.row, rangeFinish.row) && r <= Math.max(rangeStart.row, rangeFinish.row) &&
-                        c >= Math.min(rangeStart.col, rangeFinish.col) && c <= Math.max(rangeStart.col, rangeFinish.col),
-                      );
-                      return (
-                        <td
-                          key={c}
-                          rowSpan={cell.rowSpan}
-                          colSpan={cell.colSpan}
-                          class={isSelected ? "selected" : ""}
-                          aria-selected={isSelected}
-                          style={{
-                            fontWeight: cell.bold ? 700 : undefined,
-                            fontStyle: cell.italic ? "italic" : undefined,
-                            textAlign: cell.align,
-                            cursor: "cell",
-                          }}
-                          title={cell.formula ? `${cell.formula} → ${cell.text}` : undefined}
-                          onClick={(event: any) => {
-                            if (event.shiftKey && selected) setRangeEnd({ row: r, col: c });
-                            else {
-                              setSelected({ row: r, col: c });
-                              setRangeEnd(null);
-                            }
-                          }}
-                        >
-                          {cell.text || "\u00a0"}
-                          {cell.formula ? <span class="study-sheet-fx" aria-hidden="true">ƒ</span> : null}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
+                {rows.map((row, r) => {
+                  const rowIndex = firstRow + r;
+                  return (
+                    <tr key={rowIndex}>
+                      <th class="study-sheet-rownum" scope="row">{rowIndex + 1}</th>
+                      {row.map((cell: SheetCell, c) => {
+                        const isSelected = Boolean(
+                          rangeStart && rangeFinish &&
+                          rowIndex >= Math.min(rangeStart.row, rangeFinish.row) && rowIndex <= Math.max(rangeStart.row, rangeFinish.row) &&
+                          c >= Math.min(rangeStart.col, rangeFinish.col) && c <= Math.max(rangeStart.col, rangeFinish.col),
+                        );
+                        return (
+                          <td
+                            key={c}
+                            rowSpan={cell.rowSpan}
+                            colSpan={cell.colSpan}
+                            class={isSelected ? "selected" : ""}
+                            aria-selected={isSelected}
+                            style={{
+                              fontWeight: cell.bold ? 700 : undefined,
+                              fontStyle: cell.italic ? "italic" : undefined,
+                              textAlign: cell.align,
+                              cursor: "cell",
+                            }}
+                            title={cell.formula ? `${cell.formula} = ${cell.text}` : undefined}
+                            onClick={(event: any) => {
+                              if (event.shiftKey && selected) setRangeEnd({ row: rowIndex, col: c });
+                              else {
+                                setSelected({ row: rowIndex, col: c });
+                                setRangeEnd(null);
+                              }
+                            }}
+                          >
+                            {cell.text || "\u00a0"}
+                            {cell.formula ? <span class="study-sheet-fx" aria-hidden="true">ƒ</span> : null}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-            {sheet.rows.length > visibleRows ? (
+            {readerMode !== "pages" && sheet.rows.length > visibleRows ? (
               <div class="study-sheet-more">
                 <button type="button" class="ghost" onClick={() => setVisibleRows((value) => Math.min(sheet.rows.length, value + 200))}>
                   Show more rows ({Math.min(sheet.rows.length, visibleRows + 200)} of {sheet.rows.length})
@@ -509,33 +579,137 @@ function WorkbookView({
 
 /* ---------- SIMPLE DOCUMENTS ---------- */
 
-function TextPage({ text, zoom, markdown = false }: { text: string; zoom: number; markdown?: boolean }) {
+/** Plain text / JSON body: paragraphs separated by blank lines, single line
+ *  breaks kept (the page uses white-space: pre-wrap), rendered in progressive
+ *  chunks, and a visible notice with the true paragraph count when the display
+ *  cap is reached. */
+export function StudyPlainTextView({
+  text, className, fontSize, mode = "scroll", page = 1, onPages,
+}: {
+  text: string;
+  className: string;
+  fontSize: number;
+  mode?: StudyReaderMode;
+  page?: number;
+  onPages?: (pages: number) => void;
+}) {
+  const { paragraphs, total, truncated } = useMemo(() => splitPlainText(text), [text]);
+  const [visible, setVisible] = useState(() => Math.min(paragraphs.length, PLAIN_TEXT_PAGE_INITIAL));
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const pages = useMemo(
+    () => (mode === "pages" ? paginatePlainText(paragraphs) : null),
+    [mode, paragraphs],
+  );
+  const safePage = clampPage(page, pages?.length ?? 1);
+
+  useEffect(() => {
+    setVisible(Math.min(paragraphs.length, PLAIN_TEXT_PAGE_INITIAL));
+  }, [text, paragraphs.length]);
+
+  useEffect(() => {
+    if (mode === "pages" && pages) onPages?.(pages.length);
+  }, [mode, pages]);
+
+  useEffect(() => {
+    if (mode !== "scroll" || visible >= paragraphs.length) return;
+    const node = sentinelRef.current;
+    if (!node) return;
+    if (typeof IntersectionObserver !== "function") {
+      setVisible(paragraphs.length);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setVisible((current) => Math.min(paragraphs.length, current + PLAIN_TEXT_PAGE_CHUNK));
+      }
+    }, { rootMargin: "600px 0px" });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [mode, visible, paragraphs.length]);
+
+  const shown = mode === "pages" && pages ? pages[safePage - 1] ?? [] : paragraphs.slice(0, visible);
+  const lastPage = mode !== "pages" || !pages || safePage >= pages.length;
+
+  return (
+    <article class={className} data-study-capture="text" style={`font-size:${fontSize}px`}>
+      {shown.map((paragraph, index) => (
+        <p key={index}>{paragraph}</p>
+      ))}
+      {mode !== "pages" && visible < paragraphs.length ? (
+        <div ref={sentinelRef} class="study-text-more">
+          <button
+            type="button"
+            class="ghost"
+            onClick={() => setVisible((current) => Math.min(paragraphs.length, current + PLAIN_TEXT_PAGE_CHUNK))}
+          >
+            Show more paragraphs ({visible} of {paragraphs.length})
+          </button>
+        </div>
+      ) : null}
+      {truncated && lastPage ? (
+        <p class="study-text-truncated" role="status">
+          {plainTextTruncationNotice(paragraphs.length, total)}
+        </p>
+      ) : null}
+    </article>
+  );
+}
+
+function TextPage({
+  text, zoom, markdown = false, mode = "scroll", page, onPages,
+}: {
+  text: string;
+  zoom: number;
+  markdown?: boolean;
+  mode?: StudyReaderMode;
+  page: number;
+  onPages?: (pages: number) => void;
+}) {
   const fontSize = Math.round(15 * Math.max(0.5, Math.min(2.5, zoom)));
+  const pages = useMemo(
+    () => (markdown && mode === "pages" ? paginateMarkdown(text) : null),
+    [markdown, mode, text],
+  );
+  const safePage = clampPage(page, pages?.length ?? 1);
+  useEffect(() => {
+    if (mode === "pages" && pages) onPages?.(pages.length);
+  }, [mode, pages]);
   if (markdown) {
     return (
       <div class="study-page-scroll">
-        <article class="study-text-page study-md-page" style={`font-size:${fontSize}px`}>
-          <ChatMarkdown text={text} />
+        <article class="study-text-page study-md-page" data-study-capture="markdown" style={`font-size:${fontSize}px`}>
+          <RichMessage text={mode === "pages" && pages ? pages[safePage - 1] ?? "" : text} messageId={`study-doc-${safePage}`} source="document" />
         </article>
       </div>
     );
   }
   return (
     <div class="study-page-scroll">
-      <article class="study-text-page" style={`font-size:${fontSize}px`}>
-        {text.split(/\n{2,}/).slice(0, 800).map((paragraph, index) => (
-          <p key={index}>{paragraph}</p>
-        ))}
-      </article>
+      <StudyPlainTextView text={text} className="study-text-page" fontSize={fontSize} mode={mode} page={page} onPages={onPages} />
     </div>
   );
 }
 
-function RtfOrOdtView({ documentId, format, zoom, title }: { documentId: string; format: StudyDocFormat; zoom: number; title: string }) {
+function RtfOrOdtView({
+  documentId, format, zoom, title, mode = "scroll", page, onPages,
+}: {
+  documentId: string;
+  format: StudyDocFormat;
+  zoom: number;
+  title: string;
+  mode?: StudyReaderMode;
+  page: number;
+  onPages?: (pages: number) => void;
+}) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [html, setHtml] = useState("");
   const [status, setStatus] = useState<"loading" | "ready" | "missing" | "error">("loading");
   const [message, setMessage] = useState("");
+  const pages = useMemo(
+    () => (mode === "pages" && status === "ready" && html ? paginateHtml(html) : null),
+    [mode, status, html],
+  );
+  const safePage = clampPage(page, pages?.length ?? 1);
 
   useEffect(() => {
     let cancelled = false;
@@ -563,8 +737,19 @@ function RtfOrOdtView({ documentId, format, zoom, title }: { documentId: string;
   }, [documentId, format]);
 
   useEffect(() => {
-    if (ref.current) ref.current.innerHTML = status === "ready" ? html : "";
-  }, [html, status]);
+    if (mode === "pages" && pages) onPages?.(pages.length);
+  }, [mode, pages]);
+
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    if (status !== "ready") {
+      node.innerHTML = "";
+      return;
+    }
+    node.innerHTML = mode === "pages" && pages ? pages[safePage - 1] ?? "" : html;
+    wrapTables(node);
+  }, [html, status, mode, pages, safePage]);
 
   return (
     <div class="study-page-scroll">
@@ -574,7 +759,8 @@ function RtfOrOdtView({ documentId, format, zoom, title }: { documentId: string;
       {status === "ready" ? (
         <article
           ref={ref}
-          class="study-docx-page"
+          class={`study-docx-page${mode === "pages" ? " study-docx-paged" : ""}`}
+          data-study-capture="rtf-odt"
           style={`font-size:${Math.round(15 * Math.max(0.5, Math.min(2.5, zoom)))}px`}
           aria-label={title}
         />
@@ -623,7 +809,7 @@ function ImageView({ documentId, zoom, title }: { documentId: string; zoom: numb
       {status === "missing" ? <MissingFile what="image" /> : null}
       {status === "error" ? <ErrorState title="The image could not be opened." message={message} /> : null}
       {status === "ready" ? (
-        <figure class="study-image-figure" style={`width:${width}%`}>
+        <figure class="study-image-figure" data-study-capture="image" style={`width:${width}%`}>
           <img src={url} alt={title} />
         </figure>
       ) : null}
@@ -647,8 +833,11 @@ export function StudyDocumentView({
   onPageText,
   onCellSelection,
   onError,
+  readerMode,
+  onReaderMode,
 }: StudyDocumentViewProps) {
   const format = documentFormat(document);
+  const mode = readerMode ?? defaultReaderMode(format);
 
   if (!isSupportedStudyFormat(format)) {
     return (
@@ -661,12 +850,21 @@ export function StudyDocumentView({
   switch (format) {
     case "pdf":
       return (
-        <div class="study-page-scroll">
-          <PdfReader documentId={document.id} page={page} zoom={zoom} onPages={onPages} onPageText={onPageText} onError={onError} />
+        <div class={`study-page-scroll${mode === "scroll" ? " study-pdf-scroll-page" : ""}`}>
+          <PdfReader
+            documentId={document.id}
+            page={page}
+            zoom={zoom}
+            mode={mode}
+            onPages={onPages}
+            onPageText={onPageText}
+            onError={onError}
+            onVisiblePage={onPage}
+          />
         </div>
       );
     case "docx":
-      return <DocxView documentId={document.id} zoom={zoom} onError={onError} />;
+      return <DocxView documentId={document.id} zoom={zoom} mode={mode} page={page} onPages={onPages} onError={onError} />;
     case "pptx":
     case "odp":
       return (
@@ -679,6 +877,7 @@ export function StudyDocumentView({
           onPages={onPages}
           onZoom={onZoom}
           onError={onError}
+          readerMode={mode}
         />
       );
     case "xlsx":
@@ -694,19 +893,22 @@ export function StudyDocumentView({
           sheetIndex={sheetIndex}
           onSheetIndex={onSheetIndex}
           onCellSelection={onCellSelection}
+          readerMode={mode}
+          page={page}
+          onPages={onPages}
         />
       );
     case "md":
-      return <TextPage text={document.text} zoom={zoom} markdown />;
+      return <TextPage text={document.text} zoom={zoom} markdown mode={mode} page={page} onPages={onPages} />;
     case "rtf":
     case "odt":
-      return <RtfOrOdtView documentId={document.id} format={format} zoom={zoom} title={document.title} />;
+      return <RtfOrOdtView documentId={document.id} format={format} zoom={zoom} title={document.title} mode={mode} page={page} onPages={onPages} />;
     case "image":
       return <ImageView documentId={document.id} zoom={zoom} title={document.title} />;
     case "txt":
     case "json":
     default:
-      return <TextPage text={document.text} zoom={zoom} />;
+      return <TextPage text={document.text} zoom={zoom} mode={mode} page={page} onPages={onPages} />;
   }
 }
 

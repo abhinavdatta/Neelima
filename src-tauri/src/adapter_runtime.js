@@ -48,6 +48,108 @@
     post({ t: "rpc_result", id: id, nonce: currentNonce(), v: v });
   }
   function parseArg(a) { return typeof a === "string" ? JSON.parse(a) : (a || {}); }
+
+  // ---------------- v1.5.0 / v1.6.0: attachments + human verification ----------------
+
+  // v1.6.0 — cookie-consent walls and human-verification challenges must hand
+  // control to the user: automation never clicks through them. Returns
+  // {kind, hint} when a blocker is present, null when the page is clear.
+  function detectVerificationBlockers() {
+    var consentSelectors = [
+      "#onetrust-accept-btn-handler",
+      "#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll",
+      "[id*='cookie-action-button' i]",
+      "[aria-label*='consent' i]",
+    ];
+    var consentText = /^(accept all|accept all cookies|accept cookies|agree|i agree|allow all|allow all cookies|got it|ok, got it)$/i;
+    var explicitConsent = consentSelectors.some(function (sel) {
+      var el = q(sel);
+      return el && visible(el);
+    });
+    var textConsent = Array.prototype.some.call(document.querySelectorAll("button, [role='button'], a"), function (el) {
+      if (!visible(el)) return false;
+      var text = (el.innerText || el.textContent || "").trim();
+      return text.length > 0 && text.length < 40 && consentText.test(text);
+    });
+    var captcha = document.querySelector(
+      "iframe[src*='recaptcha'], iframe[src*='hcaptcha'], iframe[src*='challenges.cloudflare.com'], .g-recaptcha, .h-captcha, [data-sitekey]"
+    );
+    if (captcha && visible(captcha)) {
+      return { kind: "captcha", hint: "a human-verification challenge is on the page" };
+    }
+    if (explicitConsent || textConsent) {
+      return { kind: "consent", hint: "a cookie-consent wall is on the page" };
+    }
+    return null;
+  }
+
+  // v1.5.0 — carry images through the provider's own upload interface. The
+  // honest-failure contract: a failed attachment aborts the send BEFORE the
+  // click (nothing is submitted), because a partially-attached prompt would
+  // reach the model without its images. Returns null on success, or an error
+  // object the send chain returns verbatim.
+  function uploadAttachments(cfg, budgetMs) {
+    var images = cfg && cfg.images ? cfg.images : [];
+    sendPhase("attachments requested=" + images.length);
+    if (!images.length) return Promise.resolve(null);
+    var deadline = Date.now() + Math.max(0, Math.min(Number(budgetMs) || 15000, 15000));
+    var selectors = (A.attachment_input && A.attachment_input.selectors) || ["input[type=file]"];
+    function findInput() {
+      for (var i = 0; i < selectors.length; i++) {
+        var el = q(selectors[i]);
+        if (el) return el;
+      }
+      return null;
+    }
+    function waitFor(condition) {
+      return new Promise(function (resolve) {
+        var timer = setInterval(function () {
+          if (Date.now() > deadline) { clearInterval(timer); resolve(false); return; }
+          if (condition()) { clearInterval(timer); resolve(true); }
+        }, 120);
+      });
+    }
+    var chain = Promise.resolve(null);
+    images.forEach(function (dataUrl, index) {
+      chain = chain.then(function (previous) {
+        if (previous) return previous; // an earlier file already failed
+        var input = findInput();
+        if (!input) {
+          return { error_type: "attachment_upload_failed", error: "the provider page exposes no file upload control (adapter selectors: " + selectors.join(", ") + "); the prompt was not sent" };
+        }
+        var comma = dataUrl.indexOf(",");
+        if (comma === -1) return { error_type: "attachment_upload_failed", error: "attachment " + (index + 1) + " is not a data URL; the prompt was not sent" };
+        var meta = dataUrl.slice(0, comma);
+        var mimeMatch = /^data:([^;]+)/.exec(meta);
+        var mime = mimeMatch ? mimeMatch[1] : "image/png";
+        try {
+          var binary = atob(dataUrl.slice(comma + 1));
+          var bytes = new Uint8Array(binary.length);
+          for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+          var file = new File([bytes], "image-" + (index + 1) + "." + String(mime.split("/")[1] || "png"), { type: mime });
+          var dt = new DataTransfer();
+          dt.items.add(file);
+          input.files = dt.files;
+        } catch (error) {
+          return { error_type: "attachment_upload_failed", error: "the webview could not stage attachment " + (index + 1) + ": " + error + "; the prompt was not sent" };
+        }
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        post({ t: "attachment_progress", index: index + 1, total: images.length, nonce: currentNonce() }).catch(function () {});
+        return waitFor(function () {
+          if (input.files && input.files.length > index) return true;
+          if (A.attachment_confirm && q(A.attachment_confirm)) return true;
+          return false;
+        }).then(function (registered) {
+          if (!registered) {
+            return { error_type: "attachment_upload_failed", error: "attachment " + (index + 1) + " did not register on the provider page within the deadline; the prompt was not sent" };
+          }
+          return null; // the progress push already fired after staging
+        });
+      });
+    });
+    return chain;
+  }
+
   // Mutation callbacks can outlive the document during navigation/unload.
   function q(sel) {
     try { return document && document.querySelector ? document.querySelector(sel) : null; }
@@ -374,6 +476,11 @@
   // One submission at a time: two overlapping send_message calls could type
   // into the same composer and click twice.
   var SEND_IN_FLIGHT = false;
+  // v1.6.0 session recovery: the most recent send_message arguments, parked
+  // so `resume_after_verification` can re-run the send after the user clears
+  // a consent wall / CAPTCHA or re-authenticates an expired session. Nothing
+  // here holds page or prompt text beyond what the runtime already holds.
+  var PENDING_SEND = null;
   // The prompt this page last received (normalized). Used ONLY to refuse a
   // content block that is the user's own message: on a page whose prompts are
   // rendered by the same markdown pipeline as answers, the newest block may be
@@ -1613,11 +1720,21 @@
   function pageSettle(timeoutMs) {
     return new Promise(function (resolve) {
       var done = false, timer = null;
+      // readyState can flip from "interactive" to "complete" AFTER this call
+      // (jsdom regresses the send chain this way: its `load` event targets the
+      // Window and never reaches a document-scoped listener, so the fallback
+      // below waited out the whole cap). readystatechange re-checks it.
+      function onReadyState() {
+        if (document.readyState === "complete") finish();
+      }
       function finish() {
         if (done) return;
         done = true;
         if (timer) clearTimeout(timer);
-        if (typeof document.removeEventListener === "function") document.removeEventListener("load", finish);
+        if (typeof document.removeEventListener === "function") {
+          document.removeEventListener("load", finish);
+          document.removeEventListener("readystatechange", onReadyState);
+        }
         resolve(true);
       }
       // The fallback timer is armed FIRST and in every branch. The rAF path
@@ -1632,7 +1749,10 @@
         requestAnimationFrame(function () { finish(); });
         return;
       }
-      if (typeof document.addEventListener === "function") document.addEventListener("load", finish);
+      if (typeof document.addEventListener === "function") {
+        document.addEventListener("load", finish);
+        document.addEventListener("readystatechange", onReadyState);
+      }
     });
   }
 
@@ -1834,11 +1954,25 @@
         return { error_type: "busy", error: "a prompt is already being submitted; wait for that submission to resolve" };
       }
       SEND_IN_FLIGHT = true;
-      var done = function (value) { SEND_IN_FLIGHT = false; return value; };
+      var done = function (value) { SEND_IN_FLIGHT = false; PENDING_SEND = null; return value; };
       var failed = function (error) { SEND_IN_FLIGHT = false; throw error; };
       try {
       var cfg = parseArg(a);
       var sendT0 = Date.now();
+      // v1.6.0 human-verification gate: a consent wall or CAPTCHA parks the
+      // send (nothing typed, nothing clicked) and hands control to the user.
+      // `resume_after_verification` re-checks and re-runs the SAME prompt once
+      // the page is clear — the task never loses its prompt.
+      var blockers = detectVerificationBlockers();
+      if (blockers) {
+        PENDING_SEND = { args: a };
+        SEND_IN_FLIGHT = false;
+        post({ t: "human_verification_required", kind: blockers.kind, hint: blockers.hint, nonce: currentNonce() }).catch(function () {});
+        return { verification_required: true, kind: blockers.kind, hint: blockers.hint };
+      }
+      // Parked for session recovery: if the page loses its login mid-send,
+      // `resume_after_verification` re-runs this exact prompt.
+      PENDING_SEND = { args: a };
       // Deadline contract (Phase 3O checkpoint 3): the backend passes its own
       // RPC budget minus a safety margin. Every pre-click stage shares that
       // deadline instead of stacking full worst cases (~50s), which used to
@@ -1920,10 +2054,18 @@
         if (!input) {
           return { error_type: "page_changed", error: "the provider message composer disappeared before the prompt could be composed; refresh the provider window or choose a configured API/local model" };
         }
-        setEditorText(input, wanted, A.input && A.input.kind);
-        sendPhase("text set " + (Date.now() - sendT0) + "ms");
-        return waitForSendButton(stageBudget(8000));
+        // v1.5.0 attachments ride the provider's own upload UI BEFORE the
+        // prompt is composed; a failed upload aborts before anything is sent.
+        return uploadAttachments(cfg, stageBudget(15000)).then(function (upload) {
+          if (upload && upload.error_type) return upload;
+          setEditorText(input, wanted, A.input && A.input.kind);
+          sendPhase("text set " + (Date.now() - sendT0) + "ms");
+          return waitForSendButton(stageBudget(8000));
+        });
       }).then(function (send) {
+        // v1.5.0: an upload failure is a TERMINAL error object, not a send
+        // button — it must not fall through into the click path.
+        if (send && send.error_type) return send;
         if (!send) {
           // The SPA can re-render the composer and drop the inserted text; a
           // second, still-unclicked attempt is safe (nothing was submitted).
@@ -1933,6 +2075,9 @@
         }
         return send;
       }).then(function (send) {
+        // v1.5.0: the upload-failure terminal error also passes through THIS
+        // hop; it must never be mistaken for a send button.
+        if (send && send.error_type) return send;
         if (!send) {
           sendPhase("send button NOT ready after " + (Date.now() - sendT0) + "ms");
           // Nothing was clicked: the prompt was definitely NOT submitted.
@@ -1974,11 +2119,47 @@
         // The watch observes document.body, so an SPA container swap after
         // this point cannot deafen it.
         return fire(send, input);
-      }).then(done, failed);
+      }).then(done, function (error) {
+        // v1.6.0 session recovery: a send that died while the provider no
+        // longer reports a logged-in session is RECOVERABLE. Park the prompt
+        // (PENDING_SEND survives) and tell the backend so the UI can offer
+        // re-login + resume instead of a dead end.
+        var loginState = (evalLogin() || {}).state;
+        if (loginState !== "logged_in" && PENDING_SEND) {
+          SEND_IN_FLIGHT = false;
+          post({ t: "session_expired", nonce: currentNonce() }).catch(function () {});
+          return { error_type: "session_expired", error: "the provider session ended during the request; sign in again and resume — the prompt is preserved" };
+        }
+        return failed(error);
+      });
       } catch (e) {
         SEND_IN_FLIGHT = false;
         throw e;
       }
+    },
+
+    // v1.6.0 — re-check the verification blockers and re-run the parked send.
+    // Serves BOTH recovery paths: after the user clears a consent wall or
+    // CAPTCHA, and after they re-authenticate an expired session.
+    resume_after_verification: function () {
+      var blockers = detectVerificationBlockers();
+      if (blockers) {
+        post({ t: "human_verification_required", kind: blockers.kind, hint: blockers.hint, nonce: currentNonce() }).catch(function () {});
+        return { verification_required: true, kind: blockers.kind };
+      }
+      var pending = PENDING_SEND;
+      if (!pending || !pending.args) {
+        return { resumed: false, reason: "no parked prompt to resume" };
+      }
+      if (SEND_IN_FLIGHT) {
+        return { error_type: "busy", error: "a prompt is already being submitted; wait for that submission to resolve" };
+      }
+      try {
+        IMPL.send_message.call(this, pending.args);
+      } catch (error) {
+        return { error_type: "resume_failed", error: String((error && error.message) || error) };
+      }
+      return { resumed: true };
     },
 
     wait_response: function (a) { return waitResponse(a); },

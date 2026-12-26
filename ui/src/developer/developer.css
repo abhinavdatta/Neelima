@@ -351,7 +351,8 @@
 .dev-checks { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .dev-checks li { display: flex; gap: 9px; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--v-line) 50%, transparent); }
 .dev-checks li:last-child { border-bottom: 0; }
-.dev-check-mark { width: 15px; flex: none; text-align: center; font-weight: 700; }
+.dev-check-mark { width: 15px; flex: none; text-align: center; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
+.dev-check-mark svg { display: block; }
 .dev-checks .status-pass .dev-check-mark { color: var(--v-accent); }
 .dev-checks .status-fail .dev-check-mark { color: #e0705f; }
 .dev-checks .status-skipped .dev-check-mark { color: var(--v-faint); }
@@ -456,3 +457,32 @@ body.dev-picking .dev-highlight { z-index: 95; }
 @media (prefers-reduced-motion: reduce) {
   .developer-backdrop, .developer-mode, .dev-live i { animation: none !important; }
 }
+
+/* Test phases (v2.7.0): each phase renders as a dev-card with a head row
+ * (title left, per-phase counts + run button right) and a one-line blurb. */
+.dev-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dev-card-head h4 { flex: 1 1 auto; min-width: 0; }
+.dev-card-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+.dev-phase-counts {
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 10px;
+  letter-spacing: .02em;
+  white-space: nowrap;
+}
+.dev-phase-blurb {
+  margin: 0;
+  color: var(--v-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.dev-card-head + .dev-phase-blurb { margin-top: -3px; }

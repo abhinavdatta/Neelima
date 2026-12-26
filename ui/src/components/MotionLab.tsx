@@ -287,7 +287,7 @@ function OverlaysLab() {
           <h3>Anchored surfaces</h3>
           <p>Popovers reposition against their anchor, flip at viewport edges, close on outside pointer or Escape, and restore focus.</p>
         </div>
-        <code>data-state: open → closing</code>
+        <code>{"data-state: open -> closing"}</code>
       </header>
 
       <div class="lab-grid two">
@@ -586,11 +586,11 @@ function AuditLab() {
           <button
             type="button"
             class="btn-no"
-            onPointerDown={() => setEvents((current) => ["pointerdown → pressed", ...current].slice(0, 6))}
-            onPointerUp={() => setEvents((current) => ["pointerup → released", ...current].slice(0, 6))}
-            onPointerCancel={() => setEvents((current) => ["pointercancel → reset", ...current].slice(0, 6))}
-            onPointerLeave={() => setEvents((current) => ["pointerleave → reset", ...current].slice(0, 6))}
-            onClick={() => setEvents((current) => ["click → activation", ...current].slice(0, 6))}
+            onPointerDown={() => setEvents((current) => ["pointerdown -> pressed", ...current].slice(0, 6))}
+            onPointerUp={() => setEvents((current) => ["pointerup -> released", ...current].slice(0, 6))}
+            onPointerCancel={() => setEvents((current) => ["pointercancel -> reset", ...current].slice(0, 6))}
+            onPointerLeave={() => setEvents((current) => ["pointerleave -> reset", ...current].slice(0, 6))}
+            onClick={() => setEvents((current) => ["click -> activation", ...current].slice(0, 6))}
           >
             Probe this button
           </button>

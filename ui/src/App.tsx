@@ -6,6 +6,7 @@ import { cmd } from "./tauri";
 import type { BootState } from "./tauri";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getState, setState, toast, useStore, resetTask } from "./store";
+import { modelSlug } from "./modelRef";
 import { createBootController } from "./boot";
 import type { BootController } from "./boot";
 import { clearedTaskView, workspaceSwitchClearsTask } from "./workspaceSwitch";
@@ -22,7 +23,10 @@ import MarketplacePane from "./components/MarketplacePane";
 import SearchPane from "./components/SearchPane";
 import TasksPane from "./components/TasksPane";
 import TaskManagerPane from "./components/TaskManagerPane";
-import { isDesktopPlatform } from "./platform";
+import { isDesktopPlatform, isTauriHost } from "./platform";
+import { syncLocaleFromSettings, isRtl, t } from "./i18n";
+import { installWindowDragFix } from "./windowDrag";
+import { useLocale } from "./i18n/react";
 import ConsoleLogsPane from "./components/ConsoleLogsPane";
 import SettingsModal from "./components/SettingsModal";
 import TerminalPanel from "./components/TerminalPanel";
@@ -56,11 +60,13 @@ import { shouldAcceptApprovalEvent } from "./approvalLifecycle";
 import { appendAgentChange, parseFileChanged } from "./agentChanges";
 import { noteSecretClick } from "./easterEggs";
 import { toastIconName, toastToneClass } from "./uiPrimitives";
+import { CriticalErrorDialog } from "./components/CriticalErrorDialog";
 import { codingBackgroundActivity, commitModeSession, createModeSession, enterMode, normalizeLastMode, returnToModeSelection, taskEventDisposition } from "./modeState";
 import { isSilentAuthoringNotification } from "./authoring";
 import { initSoundEffects, playSoundEvent, playTaskStateSound } from "./soundEffects";
 import { startAuroraSpots } from "./aurora";
 import { AuroraFlower } from "./components/AuroraFlower";
+import { applyOptimizations } from "./optimizations";
 import type { AppMode, CodingRoute } from "./modeState";
 import ModeSelection from "./components/ModeSelection";
 import StudyMode from "./components/StudyMode";
@@ -71,16 +77,36 @@ import "./verde.css";
 import "./refreshed.css";
 import "./workspace.css";
 import "./rich/rich.css";
+import "./rich.css";
 import "./themeStyles.css";
 import "./aurora.css";
 import "./motion/motion.css";
 import "./study/study.css";
+import "./study/shot.css";
 import "./study/mobile/study-mobile.css";
+import "./chat-remake.css";
 
 let earlyTaskEvents: any[] = [];
 
 export function App() {
   const s = useStore();
+  // Localization Phase 5: the shell subscribes to locale switches so every
+  // migrated surface re-renders with the active language, and the document
+  // direction follows RTL locales (Arabic). Code editors and the terminal
+  // keep their own LTR direction at their surfaces.
+  const localeTag = useLocale();
+  useEffect(() => {
+    const dir = isRtl() ? "rtl" : "ltr";
+    document.documentElement.dir = dir;
+    return () => {
+      document.documentElement.dir = "ltr";
+    };
+  }, [localeTag]);
+  // BUG-0036 fix: guard the frameless-window drag chain. While the window is
+  // maximized, Tauri's own drag script would poison tao's `dragging` flag and
+  // make the window permanently unmovable; this installs the drag-to-restore
+  // behaviour instead (and is a no-op when not maximized).
+  useEffect(() => installWindowDragFix(), []);
   const editorContextWorkspace = useRef<string | null>(null);
   const bootRef = useRef<BootController<BootState> | null>(null);
   const handoffSent = useRef(false);
@@ -94,6 +120,8 @@ export function App() {
   // One transition at a time: a second click must not race a contradictory
   // session mode while Rust is processing the first command.
   const modeTransition = useRef(false);
+  // Debug Mode's Features tab requests a mode switch through this event.
+  const chooseModeRef = useRef<(mode: "coding" | "study") => void>(() => {});
 
   // Read the current wallpaper seed for Mocked Material You. On supported
   // desktops this follows OS wallpaper changes while the app remains open;
@@ -141,6 +169,15 @@ export function App() {
     editorContextWorkspace.current = s.activeWorkspacePath;
     setState({ editorContexts: [], ...clearedTaskView() });
   }, [s.activeWorkspacePath]);
+
+  useEffect(() => {
+    const onModeRequest = (event: Event) => {
+      const mode = (event as CustomEvent<{ mode?: string }>).detail?.mode;
+      if (mode === "coding" || mode === "study") chooseModeRef.current(mode);
+    };
+    window.addEventListener("neelima:mode-request", onModeRequest);
+    return () => window.removeEventListener("neelima:mode-request", onModeRequest);
+  }, []);
 
   useEffect(() => {
     const requested = s.settings?.theme;
@@ -233,6 +270,14 @@ export function App() {
     return () => media.removeEventListener("change", apply);
   }, [s.settings?.theme, s.settings?.theme_style, s.settings?.custom_theme, s.settings?.appearance]);
 
+  // Optimizations (Settings → Optimizations): the motion level and the
+  // transparency reduction land on the document root as attributes the
+  // existing motion contract and stylesheet already understand. Runs whenever
+  // either saved value changes; a missing value loads as the shipped default.
+  useEffect(() => {
+    applyOptimizations(document.documentElement, s.settings ? { motion_level: s.settings.motion_level, reduce_transparency: s.settings.reduce_transparency } : undefined);
+  }, [s.settings?.motion_level, s.settings?.reduce_transparency, s.settings]);
+
   // Wallpaper polling updates only wallpaper-adaptive theme color tokens. It must not
   // re-apply the saved design style here, because a theme preview may be active.
   useEffect(() => {
@@ -288,6 +333,9 @@ export function App() {
           tasks: boot.tasks,
           providerSelected: inferPreferredProvider(boot.settings, boot.providers),
         });
+        // Localization Phase 1: once settings hydrate, the persisted
+        // application language wins over the localStorage boot cache.
+        syncLocaleFromSettings(boot.settings.language ?? "en-US");
         for (const warning of boot.warnings) toast("warn", warning);
       },
       onSubscribed: (off) => {
@@ -314,9 +362,14 @@ export function App() {
     // webview, but a missed window-resize event leaves the webview stale and
     // oversized, which pushed centered modals past the visible window edge.
     // The webview's own window-resize event is a second, independent trigger.
-    const unResize = getCurrentWindow().onResized(() => {
-      cmd.syncViewport().catch(() => {});
-    });
+    // Outside the Tauri host (plain-browser preview/testing) getCurrentWindow
+    // would throw reading __TAURI_INTERNALS__, so there is nothing to listen
+    // to and nothing to clean up.
+    const unResize = isTauriHost()
+      ? getCurrentWindow().onResized(() => {
+        cmd.syncViewport().catch(() => {});
+      })
+      : Promise.resolve(() => {});
     cmd.syncViewport().catch(() => {});
     return () => {
       disposed = true;
@@ -384,6 +437,10 @@ export function App() {
     }
   };
 
+  chooseModeRef.current = (mode) => {
+    void chooseMode(mode);
+  };
+
   const returnToSelection = async () => {
     if (!beginModeTransition()) return;
     try {
@@ -393,7 +450,7 @@ export function App() {
         // If a provider child WebView was covering part of Coding, hide it while
         // selection/Study is displayed without closing the provider session.
         cmd.webviewMode("chat").catch(() => {});
-        if (codingActivity) toast("info", "Coding work is continuing in the background. Return to Coding to see progress or handle an approval.");
+        if (codingActivity) toast("info", t("home.backgroundCoding"));
       });
       if (!result.ok) toast("error", `Could not change mode: ${String(result.error)}`);
     } finally {
@@ -462,15 +519,25 @@ export function App() {
       {s.view === "provider" && s.providerAuthOpen ? null : (
         <div class="toasts" role="status" aria-live="polite">
           {s.toasts.map((t) => (
-            <div class={toastToneClass(t.level)} key={t.id} title={t.text}>
+            <div class={toastToneClass(t.level, t.help ? "toast-with-help" : undefined)} key={t.id} title={t.text}>
               <span class="toast-icon" aria-hidden="true">
                 <Icon name={toastIconName(t.level)} size={12} />
               </span>
-              <span class="toast-text">{t.text}</span>
+              <span class="toast-text">
+                <span class="toast-text-main">{t.text}</span>
+                {/* Error toasts explain themselves: what happened in plain
+                    language, then the fix steps when the classifier knows a
+                    common one. Both come from errorHelp.ts, not the call site. */}
+                {t.help ? <span class="toast-help-friendly">{t.help.friendly}</span> : null}
+                {t.help?.fix?.length ? <span class="toast-help-fix">Try: {t.help.fix.join(" ")}</span> : null}
+              </span>
             </div>
           ))}
         </div>
       )}
+      {/* Critical errors bypass the toast stack entirely (see store.toast) and
+          are reported here, where they can be copied and escalated. */}
+      <CriticalErrorDialog />
     </GlobalContextMenu>
   );
 }
@@ -485,7 +552,11 @@ function CodingExperience({
   onReturnToSelection?: () => void;
 }) {
   const s = useStore();
-  const showWelcome = !bootError && s.view === "chat" && s.entries.length === 0;
+  // The Welcome hero must also yield as soon as a send is in flight: the first
+  // persisted transcript entry only arrives after the backend's baseline
+  // checkpoint snapshot (seconds on a warm workspace, minutes cold), and the
+  // composer's optimistic echo takes over the empty screen immediately.
+  const showWelcome = !bootError && s.view === "chat" && s.entries.length === 0 && !s.taskStartPending;
   // The Coding store and component tree remain alive across mode switches.
   const showComposer = !bootError && (s.view === "chat" || s.view === "task") && !s.settingsOpen;
   return (
@@ -529,6 +600,9 @@ function CodingExperience({
             {bootError ? <BootFailure message={bootError} onRetry={onRetry ?? (() => {})} /> : <>
               {s.view === "chat" || s.view === "task" ? <Chat /> : null}
               {s.view === "files" ? <FileTree /> : null}
+              {/* v2.6.0: live coding and checkpoints have no navigation views.
+                  Live coding is requested from the chatbox and renders inside
+                  its chat; checkpoints are embedded per chat (Chat.tsx). */}
               {s.view === "provider" ? <ProviderPane /> : null}
               {s.view === "automations" ? <AutomationsPane /> : null}
               {s.view === "marketplace" ? <MarketplacePane /> : null}
@@ -554,18 +628,18 @@ function Welcome() {
     <section class="welcome">
       <div class="welcome-hero">
         <div class="welcome-mark" aria-hidden="true">N</div>
-        {/* 🥚 seven quick clicks tell you a secret (easterEggs.ts) */}
-        <h1 onClick={noteSecretClick}>How can I help you today?</h1>
-        <p>Start a task, explore your workspace, or ask Neelima anything.</p>
+        {/* seven quick clicks tell you a secret (easterEggs.ts) */}
+        <h1 onClick={noteSecretClick}>{t("home.greeting")}</h1>
+        <p>{t("home.subtitle")}</p>
         <p class="welcome-context" title={s.activeWorkspacePath ?? undefined}>
           {project
-            ? <>Working in <b>{project}</b> · private workspace</>
+            ? <>{t("home.workingIn")}<b>{project}</b> · private workspace</>
             : "Choose a project folder to give your assistant a place to work."}
         </p>
-        <div class="welcome-actions" aria-label="Quick actions">
-          <button type="button" class="welcome-action" onClick={() => resetTask()}><Icon name="add" size={16} /> New task</button>
-          <button type="button" class="welcome-action" onClick={() => setState({ view: "files" })}><Icon name="folder" size={16} /> Explore files</button>
-          <button type="button" class="welcome-action" onClick={() => setState({ view: "tasks" })}><Icon name="history" size={16} /> Recent tasks</button>
+        <div class="welcome-actions" aria-label={t("home.quickActions")}>
+          <button type="button" class="welcome-action" onClick={() => resetTask()}><Icon name="add" size={16} />{t("home.newTask")}</button>
+          <button type="button" class="welcome-action" onClick={() => setState({ view: "files" })}><Icon name="folder" size={16} />{t("home.exploreFiles")}</button>
+          <button type="button" class="welcome-action" onClick={() => setState({ view: "tasks" })}><Icon name="history" size={16} />{t("home.recentTasks")}</button>
         </div>
       </div>
     </section>
@@ -583,13 +657,15 @@ function inferPreferredProvider(settings: any, providers: any): string {
     if (!view || view.has_key) return `api:${apiDefault}`;
   }
   if (providers?.web?.length) return `web:${providers.web[0].id}`;
-  if (settings?.providers?.ollama?.model) return "ollama";
-  if (settings?.providers?.lmstudio?.model) return "lmstudio";
+  if (settings?.providers?.ollama && modelSlug(settings?.providers?.ollama)) return "ollama";
+  if (settings?.providers?.lmstudio && modelSlug(settings?.providers?.lmstudio)) return "lmstudio";
   // Manual copy/paste relay is an explicit fallback, never the default path.
   return "ollama";
 }
 
-function handleEvent(p: any) {
+// Exported for the mounted tests: the optimistic-echo reconciler is the
+// contract that keeps the echo from duplicating the persisted entry.
+export function handleEvent(p: any) {
   if (!p || !p.kind) return;
   // 3S-4b-3: a silent authoring run still uses the shared provider bus, so its
   // login/bridge/page notices must not reopen the provider overlay or toast in
@@ -679,6 +755,39 @@ function handleEvent(p: any) {
       }
       break;
     }
+    // v1.6.0 human verification & session recovery + v1.5.0 attachment
+    // progress: the automation PAUSED and is waiting for the user. The card
+    // in Chat offers resume; nothing is clicked through automatically.
+    case "human-verification-required":
+    case "session-expired": {
+      if (st.taskId || st.openTask || st.providerRequest) {
+        return {
+          ...st,
+          runtimeNotice: {
+            kind: p.kind,
+            noticeKind: p.notice_kind,
+            noticeDetail: p.notice_detail,
+            provider: p.provider,
+            at: Date.now(),
+          },
+        };
+      }
+      return st;
+    }
+    case "attachment-progress": {
+      if (st.taskId || st.openTask) {
+        return {
+          ...st,
+          runtimeNotice: {
+            kind: p.kind,
+            noticeDetail: p.notice_detail,
+            provider: p.provider,
+            at: Date.now(),
+          },
+        };
+      }
+      return st;
+    }
     case "assistant-partial": {
       // Web provider preview: the page sends the accumulated tail, not a chunk.
       const partial = reduceStreamEvent(st.providerRequest, p, "assistant-partial");
@@ -688,8 +797,28 @@ function handleEvent(p: any) {
       break;
     }
     case "transcript":
-      if (p.entry) setState((s2) => s2.entries.some((entry) => entry.id === p.entry.id && entry.ts === p.entry.ts)
-        ? {} : { entries: [...s2.entries, p.entry], ...(p.entry.kind === "assistant" ? { streamText: "" } : {}) });
+      if (p.entry) setState((s2) => {
+        const incoming = p.entry;
+        // Optimistic-echo reconciliation: when the persisted copy of the
+        // user's own message arrives, drop the pending echo (same kind, same
+        // text) and append the persisted entry, keeping today's transcript
+        // order. A duplicate id+ts is still skipped like any other replay.
+        if (incoming.kind === "user_prompt" && s2.entries.some((e) => e.pending && e.kind === "user_prompt" && e.text === incoming.text)) {
+          let removed = false;
+          const entries = s2.entries.filter((e) => {
+            if (!removed && e.pending && e.kind === "user_prompt" && e.text === incoming.text) {
+              removed = true;
+              return false;
+            }
+            return true;
+          });
+          if (entries.some((entry) => entry.id === incoming.id && entry.ts === incoming.ts)) return {};
+          return { entries: [...entries, incoming] };
+        }
+        return s2.entries.some((entry) => entry.id === incoming.id && entry.ts === incoming.ts)
+          ? {}
+          : { entries: [...s2.entries, incoming], ...(incoming.kind === "assistant" ? { streamText: "" } : {}) };
+      });
       break;
     case "approval-request": {
       // Late-response guard (Checkpoint 5): Rust bundles agent-state
@@ -788,7 +917,7 @@ function handleEvent(p: any) {
         providerLoginReason: p.state === "logged_in" ? null : (p.reason ?? null),
         ...(returnedToChat ? { view: "chat" as const, providerAuthOpen: false } : {}),
       });
-      if (returnedToChat) toast("success", "Provider session ready. Continue in Neelima chat.");
+      if (returnedToChat) toast("success", t("home.backgroundNotice"));
       break;
     }
     case "provider-bridge-unreachable":

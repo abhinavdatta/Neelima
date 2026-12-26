@@ -83,6 +83,17 @@ export function startAuroraSpots(): () => void {
     for (const spot of spots) spot.style.transition = "";
   });
 
+  // Decorative motion must not run for an off-screen window: while hidden or
+  // minimized the compositor is told to pause every aurora animation (see the
+  // data-aurora-paused rule in aurora.css). This is a pure CPU/GPU saving with
+  // zero visual effect — nothing is visible while the flag is set.
+  const onVisibility = () => {
+    if (document.hidden) root.dataset.auroraPaused = "1";
+    else delete root.dataset.auroraPaused;
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  if (document.hidden) root.dataset.auroraPaused = "1";
+
   let timer = 0;
   let swaps: number[] = [];
 
@@ -125,6 +136,8 @@ export function startAuroraSpots(): () => void {
     for (const swap of swaps) window.clearTimeout(swap);
     swaps = [];
     cancelAnimationFrame(frame);
+    document.removeEventListener("visibilitychange", onVisibility);
+    delete root.dataset.auroraPaused;
     for (const spot of spots) {
       spot.classList.remove("aurora-dip");
       spot.style.removeProperty("left");

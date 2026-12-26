@@ -6,17 +6,39 @@ import type { AgentChange } from "./agentChanges";
 import type { EditorContextItem } from "./editorContext";
 import type { SessionMode } from "./modeState";
 import { cmd } from "./tauri";
+import { clearUserImages } from "./userImageEcho";
+import { classifyError, type ErrorHelp } from "./errorHelp";
 
+// v2.6.0: "live-coding" and "checkpoints" are no longer navigation views —
+// live coding is requested from the chatbox and lives inside its chat, and
+// checkpoints live inside each chat (with the full workspace history one
+// click away from that same section).
 export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "tasks" | "task-manager" | "console-logs" | "files";
 
 export type ToastLevel = "success" | "info" | "warn" | "error";
 
 /** `success` is a completed action; `info` is a state note or guidance. The two
- *  are deliberately separate so a confirmation never shares the neutral tone. */
-export interface Toast { id: number; level: ToastLevel; text: string }
+ *  are deliberately separate so a confirmation never shares the neutral tone.
+ *  Error toasts additionally carry `help`: the plain-language explanation and
+ *  (when the problem is common) the fix steps produced by classifyError. */
+export interface Toast { id: number; level: ToastLevel; text: string; help?: ErrorHelp }
+
+/** A critical error (unknown or bug-shaped) surfaces as a dismissible dialog
+ *  with "Copy error log" / "Report on GitHub" actions instead of a toast that
+ *  vanishes after six seconds. One at a time; the newest replaces the last. */
+export interface CriticalError { text: string; help: ErrorHelp; at: number }
+
+export interface RuntimeNotice {
+  kind: "human-verification-required" | "session-expired" | "attachment-progress";
+  noticeKind?: string;
+  noticeDetail?: string;
+  provider?: string;
+  at: number;
+}
 
 export interface State {
   view: View;
+  runtimeNotice: RuntimeNotice | null;
   entries: TranscriptEntry[];
   agentState: AgentState;
   agentText: string | null;
@@ -26,6 +48,11 @@ export interface State {
   taskId: string | null;
   taskStartPending: boolean;
   taskStartRequestId: string | null;
+  /// Live coding is requested from the chat itself (v2.6.0): the composer's
+  /// chip activates it for the CURRENT chat, sends route into the live-coding
+  /// engine, and the transcript embeds the session card. Cleared with the
+  /// conversation (resetTask) — never carried into another chat.
+  liveCodingActive: boolean;
   activeTaskSkills: string[];
   pendingCalls: PendingCall[];
   relayOutbound: string | null;
@@ -39,6 +66,7 @@ export interface State {
   tasks: TaskMeta[];
   openTask: TaskMeta | null;
   toasts: Toast[];
+  criticalError: CriticalError | null;
   terminalOpen: boolean;
   diffEntry: {
     taskId: string;
@@ -108,6 +136,7 @@ export interface State {
 
 const initial: State = {
   view: "chat",
+  runtimeNotice: null,
   entries: [],
   agentState: "idle",
   agentText: null,
@@ -115,6 +144,7 @@ const initial: State = {
   taskId: null,
   taskStartPending: false,
   taskStartRequestId: null,
+  liveCodingActive: false,
   activeTaskSkills: [],
   pendingCalls: [],
   relayOutbound: null,
@@ -128,6 +158,7 @@ const initial: State = {
   tasks: [],
   openTask: null,
   toasts: [],
+  criticalError: null,
   terminalOpen: false,
   diffEntry: null,
   providerSelected: "ollama",
@@ -204,13 +235,36 @@ export function useStore(): State {
 let toastId = 0;
 export function toast(level: Toast["level"], text: string) {
   const id = ++toastId;
+  if (level === "error") {
+    // Every error toast now gets an explanation. Recognised common errors stay
+    // as toasts (with the fix steps appended); everything else — bug-shaped or
+    // unknown — is escalated to the critical-error dialog, which does not
+    // self-dismiss and carries the copy-log / report-on-GitHub actions.
+    const help = classifyError(text);
+    if (help.severity === "critical") {
+      setState((s) => ({ criticalError: { text, help, at: Date.now() } }));
+      return;
+    }
+    setState((s) => ({ toasts: [...s.toasts, { id, level, text, help }] }));
+    // Errors need longer than confirmations: the reader has to parse the fix.
+    setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 10000);
+    return;
+  }
   setState((s) => ({ toasts: [...s.toasts, { id, level, text }] }));
   setTimeout(() => setState((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), 6000);
 }
 
+export function dismissCriticalError() {
+  setState({ criticalError: null });
+}
+
 export function resetTask() {
+  clearUserImages(); // echoed paste previews die with the conversation view
   setState({
     entries: [], taskId: null, taskStartPending: false, taskStartRequestId: null, activeTaskSkills: [], agentState: "idle", agentText: null, streamText: "", pendingCalls: [],
+    // Live coding belongs to the chat that started it: a conversation switch
+    // (resetTask) always ends the session and the embedded card unmounts.
+    liveCodingActive: false,
     relayOutbound: null, commandChunks: {}, openTask: null, taskStartedAt: null, view: "chat", composerText: "", editorContexts: [],
     providerRequest: null, providerEventNote: null, providerEvents: [],
   });

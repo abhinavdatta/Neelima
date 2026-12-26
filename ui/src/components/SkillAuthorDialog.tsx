@@ -662,7 +662,7 @@ export function SkillAuthorDialog(props: SkillAuthorDialogProps) {
               {policy.allowed ? (
                 availableWeb.length === 0 ? (
                   <p class="dim skill-editor-note">
-                    No web provider is configured. Add one in Settings → Providers to author with a
+                    No web provider is configured. Add one in Settings, Providers, to author with a
                     web chat.
                   </p>
                 ) : (

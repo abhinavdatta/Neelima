@@ -35,6 +35,7 @@ export function StudySidebar({
   onConversationRemoved,
   onSubjectRemoved,
   onOpenSettings,
+  onHide,
 }: {
   data: StudyData;
   view: "home" | "library" | "search" | "reader";
@@ -57,10 +58,12 @@ export function StudySidebar({
   onConversationRemoved: (conversationId: string) => void;
   onSubjectRemoved: (subjectId: string) => void;
   onOpenSettings: () => void;
+  onHide: () => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const menu = useStudyMenu();
   const subjects = scopeSubjectId ? data.subjects.filter((subject) => subject.id === scopeSubjectId) : data.subjects;
+  const scopeName = scopeSubjectId ? data.subjects.find((subject) => subject.id === scopeSubjectId)?.name ?? "All subjects" : "All subjects";
   const deps: StudyMenuDeps = {
     data,
     menu,
@@ -73,6 +76,31 @@ export function StudySidebar({
     onConversationRemoved,
     onSubjectRemoved,
   };
+
+  const navigationActions: StudyMenuAction[] = [
+    { id: "new-chat", label: "New chat", icon: "edit", onSelect: onNewChat },
+    { id: "home", label: "Home", icon: "compass", onSelect: onHome },
+    { id: "library", label: "Library", icon: "folder", onSelect: onLibrary },
+    { id: "search", label: "Search", icon: "search", onSelect: onSearch },
+    {
+      id: "collapse-all",
+      label: "Collapse all subjects",
+      icon: "chevron",
+      disabled: data.subjects.length === 0,
+      disabledReason: data.subjects.length === 0 ? "No subjects yet." : undefined,
+      onSelect: () => setCollapsed(Object.fromEntries(data.subjects.map((subject) => [subject.id, true]))),
+    },
+    {
+      id: "expand-all",
+      label: "Expand all subjects",
+      icon: "chevron-right",
+      disabled: data.subjects.length === 0,
+      disabledReason: data.subjects.length === 0 ? "No subjects yet." : undefined,
+      onSelect: () => setCollapsed({}),
+    },
+    { id: "hide", label: "Hide navigation", icon: "panel-left-close", separatorBefore: true, onSelect: onHide },
+    { id: "settings", label: "Settings", icon: "settings", onSelect: onOpenSettings },
+  ];
 
   const openContext = (
     event: any,
@@ -102,21 +130,30 @@ export function StudySidebar({
   };
 
   return (
-    <aside class="study-sidebar" aria-label="Study navigation">
-      <label class="study-scope">
-        <span class="study-scope-mark" aria-hidden="true">N</span>
-        <select
-          aria-label="Study workspace scope"
-          value={scopeSubjectId ?? ""}
-          onChange={(event: any) => onScope(event.currentTarget.value || null)}
-        >
-          <option value="">Study workspace</option>
-          {data.subjects.map((subject) => (
-            <option key={subject.id} value={subject.id}>{subject.name}</option>
-          ))}
-        </select>
-        <Icon name="chevron" size={14} />
-      </label>
+    <aside id="study-navigation" class="study-sidebar" aria-label="Study navigation">
+      <div class="study-sidebar-head">
+        <label class="study-scope">
+          <span class="study-scope-mark" aria-hidden="true">N</span>
+          <select
+            aria-label="Study workspace scope"
+            title={scopeName}
+            value={scopeSubjectId ?? ""}
+            onChange={(event: any) => onScope(event.currentTarget.value || null)}
+          >
+            <option value="">All subjects</option>
+            {data.subjects.map((subject) => (
+              <option key={subject.id} value={subject.id}>{subject.name}</option>
+            ))}
+          </select>
+          <Icon name="chevron" size={14} />
+        </label>
+        <StudyMenuTrigger
+          menuKey="sidebar:navigation"
+          label="Study navigation"
+          getRequest={() => ({ title: "Study navigation", actions: navigationActions })}
+          class="study-sidebar-menu-trigger"
+        />
+      </div>
 
       <nav class="study-nav" aria-label="Study destinations">
         <button type="button" class="study-nav-item" onClick={onNewChat}>

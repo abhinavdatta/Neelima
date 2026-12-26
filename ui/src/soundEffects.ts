@@ -1,4 +1,4 @@
-// Chat-event sounds. Built-in tones are synthesized with the Web Audio API, so
+// Chat-event and timer sounds. Built-in tones are synthesized with the Web Audio API, so
 // the app ships no audio files. A user can drop .wav/.mp3/.ogg/.m4a/.flac/.aac/
 // .opus files into the sound-effects folder in app data and pick one per event
 // in Settings → Sound effects.
@@ -16,12 +16,16 @@ export interface SoundEventDefinition {
   description: string;
 }
 
-/** The chat events that can play a sound, in Settings order. */
+/** The chat events that can play a sound, in Settings order. `timer_alarm`
+ *  fires when a Study countdown expires; it must stay listed here and in the
+ *  Rust validator's SOUND_EVENT_IDS, otherwise every settings save is
+ *  rejected (BUG-0039). */
 export const SOUND_EVENTS: SoundEventDefinition[] = [
   { id: "task_complete", label: "Task completed", description: "The assistant finished the task." },
   { id: "task_failed", label: "Task failed", description: "The task ended with an error." },
   { id: "task_stopped", label: "Task stopped", description: "You stopped the task or it was interrupted." },
   { id: "approval_required", label: "Permission required", description: "A tool action is waiting for your decision." },
+  { id: "timer_alarm", label: "Timer alarm", description: "A Study countdown or stopwatch timer finished." },
 ];
 
 export const SOUND_TONES = [
@@ -29,16 +33,21 @@ export const SOUND_TONES = [
   { id: "double", label: "Double note" },
   { id: "single", label: "Single note" },
   { id: "low", label: "Low tone" },
+  { id: "alarm", label: "Alarm ring" },
 ] as const;
 
 export const DEFAULT_SOUND_EFFECTS: SoundEffectsSettings = {
   enabled: true,
   volume: 70,
+  // Factory defaults are the bundled WAVs that startup seeds into the
+  // sound-effects folder. Settings saved by an older build keep their own
+  // stored choices; the built-in synthesized tones remain available here.
   events: {
-    task_complete: "builtin:chime",
-    task_failed: "builtin:low",
-    task_stopped: "builtin:single",
-    approval_required: "builtin:double",
+    task_complete: "Bright chime.wav",
+    task_failed: "Gentle alert.wav",
+    task_stopped: "Soft note.wav",
+    approval_required: "Doorbell.wav",
+    timer_alarm: "Wake up alarm.wav",
   },
 };
 
@@ -123,6 +132,15 @@ const TONE_NOTES: Record<string, Array<{ hz: number; at: number; dur: number }>>
     { hz: 392, at: 0, dur: 0.32 },
     { hz: 311.13, at: 0.16, dur: 0.5 },
   ],
+  alarm: [
+    { hz: 880, at: 0, dur: 0.16 },
+    { hz: 880, at: 0.22, dur: 0.16 },
+    { hz: 880, at: 0.44, dur: 0.16 },
+    { hz: 660, at: 0.72, dur: 0.16 },
+    { hz: 660, at: 0.94, dur: 0.16 },
+    { hz: 660, at: 1.16, dur: 0.16 },
+    { hz: 880, at: 1.44, dur: 0.34 },
+  ],
 };
 
 function playTone(tone: string, volume: number): void {
@@ -188,7 +206,7 @@ export async function playSoundChoice(choice: string, volume: number): Promise<v
 }
 
 /**
- * Play the configured sound for one chat event.
+ * Play the configured sound for one event.
  * `choice`/`volume` override the saved settings (the Settings preview uses
  * this to hear an unsaved selection).
  */

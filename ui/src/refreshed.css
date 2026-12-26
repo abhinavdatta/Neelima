@@ -208,8 +208,14 @@
     0 0 calc(var(--glow-blur, 0px) * 0.45) 2px var(--glow-purple-soft, transparent),
     0 0 var(--glow-blur, 0px) 6px color-mix(in srgb, var(--glow-purple) 16%, transparent);
 }
-:root[data-palette="refreshed"][data-glow="subtle"] #app .rail-button.active,
-:root[data-palette="refreshed"][data-glow="enhanced"] #app .rail-button.active,
+:root[data-palette="refreshed"][data-glow="subtle"] #app .rail-nav > .motion-selection-box,
+:root[data-palette="refreshed"][data-glow="enhanced"] #app .rail-nav > .motion-selection-box {
+  /* v2.6.3: the gradient fill rides the sliding selection box instead of the
+     active button, so the glow tint moves with the highlight. The button keeps
+     its halo (the box-shadow rule above); its own background stays clear. */
+  background-image: linear-gradient(90deg, var(--v-mint), color-mix(in srgb, var(--v-mint) 78%, var(--glow-purple) 22%));
+}
+/* Study nav has no sliding box; its glow gradient stays on the row itself. */
 :root[data-palette="refreshed"][data-glow="subtle"] #app .study-nav-item.active,
 :root[data-palette="refreshed"][data-glow="enhanced"] #app .study-nav-item.active {
   background-image: linear-gradient(90deg, var(--v-mint), color-mix(in srgb, var(--v-mint) 78%, var(--glow-purple) 22%));

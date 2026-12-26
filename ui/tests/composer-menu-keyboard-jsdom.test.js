@@ -259,3 +259,35 @@ test("each menu keeps its own trigger and only one is open at a time", async () 
     assert.equal(ideasTrigger().getAttribute("aria-expanded"), "true");
   });
 });
+
+// Application-wide audit (PHASE 1-12) BUG-0005: with a CJK IME, Enter confirms
+// the in-flight composition. Submitting there sent half-composed text and
+// cleared the draft. The key handler must ignore composing Enter entirely.
+test("an IME composition Enter never submits the draft", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    reset();
+    await mountComposer();
+    const textarea = q(".composer-box textarea");
+    assert.ok(textarea, "composer textarea exists");
+    bundle.setState({ composerText: "in-flight composition text" });
+    await sleep(20);
+
+    const callsBefore = globalThis.__menuStub.calls.length;
+    key(textarea, "Enter", { isComposing: true }); // modern composition marker
+    key(textarea, "Enter", { keyCode: 229 }); // legacy composition marker
+    await sleep(60);
+    const newNames = globalThis.__menuStub.calls.slice(callsBefore).map((c) => c.name);
+    assert.equal(newNames.filter((n) => n === "taskStart" || n === "taskContinue").length, 0,
+      "a composing Enter must not start or continue a task");
+    assert.equal(q(".composer-box textarea").value, "in-flight composition text",
+      "the half-composed draft is still in the composer");
+
+    key(textarea, "Enter"); // a plain Enter proceeds down the send path
+    await until("plain Enter proceeds down the send path", () => {
+      const names = globalThis.__menuStub.calls.slice(callsBefore).map((c) => c.name);
+      assert.ok(names.some((n) => n === "taskStart" || n === "taskContinue" || n === "contextPreview"),
+        `send path attempted, got: ${names.join(", ") || "nothing"}`);
+    });
+  });
+});

@@ -9,9 +9,12 @@ import {
   pauseTimer,
   resetTimer,
   resumeTimer,
+  setTimerTarget,
   startTimer,
+  timerRemaining,
 } from "../studyData";
 import type { StudyData, StudyKind } from "../studyData";
+import { TimerLengthField } from "../TimerLengthField";
 import { useStudyNow } from "./mobileHooks";
 
 /** Mobile focus timer. The stored timer is the truth: elapsed time is always
@@ -32,6 +35,8 @@ export function StudyMobileFocus({
   const running = timer.startedAt !== null;
   const now = useStudyNow(running);
   const elapsed = elapsedSeconds(timer, now);
+  const remaining = timerRemaining(timer, now);
+  const countdownDone = timer.targetSeconds > 0 && elapsed >= timer.targetSeconds;
   const [notes, setNotes] = useState("");
   const [timerSubject, setTimerSubject] = useState(timer.subjectId ?? "");
   const [timerKind, setTimerKind] = useState<StudyKind>(timer.kind);
@@ -84,7 +89,7 @@ export function StudyMobileFocus({
           <span class="study-m-timer-status" role="status">
             {running ? "Focusing now" : elapsed > 0 ? "Paused" : "Ready to start"}
           </span>
-          <div class="study-m-timer-clock" role="timer" aria-live="off">{formatClock(elapsed)}</div>
+          <div class="study-m-timer-clock" role="timer" aria-live="off">{formatClock(remaining ?? elapsed)}</div>
           <span class="study-m-timer-kind">{timerKind === "review" ? "Review session" : "Focus session"}</span>
         </div>
 
@@ -114,14 +119,24 @@ export function StudyMobileFocus({
             </select>
           </label>
 
+          <TimerLengthField
+            value={timer.targetSeconds}
+            disabled={running}
+            onChange={(seconds) => onChange((current) => setTimerTarget(current, seconds))}
+          />
+
           <div class="study-m-timer-actions">
             {running ? (
               <button class="study-m-primary" type="button" onClick={() => onChange(pauseTimer(data, Date.now()))}>
                 Pause
               </button>
             ) : (
-              <button class="study-m-primary" type="button" onClick={elapsed > 0 ? () => onChange(resumeTimer(data, Date.now())) : begin}>
-                {elapsed > 0 ? "Resume" : "Start"}
+              <button
+                class="study-m-primary"
+                type="button"
+                onClick={elapsed > 0 && !countdownDone ? () => onChange(resumeTimer(data, Date.now())) : begin}
+              >
+                {elapsed > 0 ? (countdownDone ? "Start again" : "Resume") : "Start"}
               </button>
             )}
             <button
@@ -136,7 +151,7 @@ export function StudyMobileFocus({
               Reset
             </button>
           </div>
-          <p class="study-m-dim">Leaving the app or locking the screen does not stop the timer. Discard with Reset to clear unsaved time.</p>
+          <p class="study-m-dim">Set a timer length to count down. At zero the timer pauses and the timer sound plays. Leaving the app or locking the screen does not stop the timer. Discard with Reset to clear unsaved time.</p>
         </div>
 
         <div class="study-m-card study-m-timer-card">

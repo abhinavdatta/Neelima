@@ -499,21 +499,19 @@ test("a pointer drag resizes without a session and persists once on release", as
     const handle = q(".term-split");
     assert.ok(handle, "the drawer exposes a resizer");
 
-    // jsdom has no Element.onpointerdown, so Preact registers the camel-cased
-    // event name here; a browser registers "pointerdown".
-    handle.dispatchEvent(new globalThis.window.MouseEvent("PointerDown", {
-      bubbles: true, button: 0, clientY: 500,
+    handle.dispatchEvent(new globalThis.window.PointerEvent("pointerdown", {
+      bubbles: true, button: 0, clientY: 500, pointerId: 1,
     }));
     for (const clientY of [480, 460, 450]) {
-      globalThis.window.dispatchEvent(new globalThis.window.MouseEvent("pointermove", {
-        bubbles: true, clientY,
+      globalThis.window.dispatchEvent(new globalThis.window.PointerEvent("pointermove", {
+        bubbles: true, clientY, pointerId: 1,
       }));
     }
     await until("drag grew the drawer", () => assert.equal(dockHeight(), "270px"));
     assert.equal(calls("settingsSet").length, 0, "movement alone does not write settings");
 
-    globalThis.window.dispatchEvent(new globalThis.window.MouseEvent("pointerup", {
-      bubbles: true, clientY: 450,
+    globalThis.window.dispatchEvent(new globalThis.window.PointerEvent("pointerup", {
+      bubbles: true, clientY: 450, pointerId: 1,
     }));
     await until("one write on release", () => {
       assert.equal(calls("settingsSet").length, 1);

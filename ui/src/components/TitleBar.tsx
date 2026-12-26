@@ -1,4 +1,5 @@
 import { setState, useStore, toast } from "../store";
+import { t } from "../i18n";
 import { cmd } from "../tauri";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Icon } from "./Icon";
@@ -27,15 +28,15 @@ export function TitleBar({ onReturnToModeSelection }: { onReturnToModeSelection?
         {/* Static identity. This used to be a Settings button whose mark was the
             gear glyph, so the app name read as a second, duplicated control next
             to the rail's own gear. The rail keeps the only Settings trigger. */}
-        <span class="titlebar-brand" title="Neelima">
+        <span class="titlebar-brand" title={t("app.name")}>
           <span class="titlebar-mark" aria-hidden="true">N</span>
-          <span class="titlebar-wordmark">Neelima</span>
+          <span class="titlebar-wordmark">{t("app.name")}</span>
         </span>
       </div>
       <div class="topbar-context" title={context}>{context}</div>
       <div class="topbar-right">
-        {onReturnToModeSelection ? <button class="mode-switch-control" type="button" onClick={onReturnToModeSelection}>Change mode</button> : null}
-        {running ? <button class="topbar-stop" onClick={() => cmd.taskStop().catch((e) => toast("error", String(e)))}>Stop</button> : null}
+        {onReturnToModeSelection ? <button class="mode-switch-control" type="button" onClick={onReturnToModeSelection}>{t("title.changeMode")}</button> : null}
+        {running ? <button class="topbar-stop" onClick={() => cmd.taskStop().catch((e) => toast("error", String(e)))}>{t("title.stop")}</button> : null}
         <button
           class="window-button terminal-control"
           title={s.terminalOpen ? "Hide terminal" : "Show terminal"}
@@ -47,9 +48,9 @@ export function TitleBar({ onReturnToModeSelection }: { onReturnToModeSelection?
         </button>
         {windowChrome ? <>
           <span class="topbar-separator" aria-hidden="true" />
-          <button class="window-button" title="Minimize" aria-label="Minimize" onClick={() => windowAction("minimize")}><Icon name="minimize" size={15} /></button>
-          <button class="window-button" title="Maximize" aria-label="Maximize or restore" onClick={() => windowAction("toggleMaximize")}><Icon name="maximize" size={15} /></button>
-          <button class="window-button window-close" title="Close" aria-label="Close window" onClick={() => windowAction("close")}><Icon name="close" size={15} /></button>
+          <button class="window-button" title={t("title.minimize")} aria-label={t("title.minimize")} onClick={() => windowAction("minimize")}><Icon name="minimize" size={15} /></button>
+          <button class="window-button" title={t("title.maximize")} aria-label={t("title.maximizeRestore")} onClick={() => windowAction("toggleMaximize")}><Icon name="maximize" size={15} /></button>
+          <button class="window-button window-close" title={t("title.close")} aria-label={t("title.closeWindow")} onClick={() => windowAction("close")}><Icon name="close" size={15} /></button>
         </> : null}
       </div>
     </header>

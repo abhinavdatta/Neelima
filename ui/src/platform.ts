@@ -11,6 +11,16 @@ export function isDesktopPlatform(nav: Pick<Navigator, "userAgent" | "platform" 
   return /Windows|Win32|Win64|Linux|X11|Macintosh|MacIntel|MacPPC|Mac68K/i.test(`${ua} ${platform}`);
 }
 
+/** True only inside the Tauri desktop host. The @tauri-apps/api window
+ *  functions read `window.__TAURI_INTERNALS__.metadata` during
+ *  `getCurrentWindow()`, so in a plain browser (preview builds, the
+ *  verification engine's Playwright smoke test) the call must be avoided —
+ *  not caught after the fact. */
+export function isTauriHost(): boolean {
+  return typeof window !== "undefined"
+    && !!(window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
+}
+
 /** The operating system family the shell is running on.
  *
  * Navigation behaviour is chosen from this — never from the viewport width, a

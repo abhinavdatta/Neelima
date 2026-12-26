@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Neelima — A local-first desktop AI workspace for Windows</title>
+  <meta name="description" content="Neelima is a local-first desktop AI workspace for Windows with two modes: Coding (chat, files, editor and terminal in one window) and Study (notes, documents, flashcards and a focus timer). No account, no telemetry; you bring your own model.">
+  <meta name="theme-color" content="#101613">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Neelima">
+  <meta property="og:title" content="Neelima — A local-first desktop AI workspace for Windows">
+  <meta property="og:description" content="Conversations, coding, studying and intelligent workflows in one desktop application. Local-first, no telemetry, bring your own model.">
+  <meta property="og:image" content="https://abhinavdatta.github.io/Neelima/assets/img/home.jpg">
+  <link rel="canonical" href="https://abhinavdatta.github.io/Neelima/">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html" aria-label="Neelima home">
+        <svg class="brand-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="#0d1512"/>
+          <rect x="6" y="6" width="20" height="20" rx="5.5" fill="#22c07d"/>
+          <path d="M11 21 V11 H13.2 L18.8 17.8 V11 H21 V21 H18.8 L13.2 14.2 V21 Z" fill="#06120c"/>
+        </svg>
+        <span>Neelima</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="index.html" aria-current="page">Home</a>
+        <a href="#about">About Neelima</a>
+        <a href="#capabilities">Capabilities</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#faq">FAQ</a>
+        <a href="#download">Download</a>
+        <a class="nav-gh" href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer" aria-label="Neelima on GitHub">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.03 10.03 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </nav>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu" id="mobile-menu" aria-label="Mobile navigation">
+      <ul>
+        <li><a href="index.html" aria-current="page">Home</a></li>
+        <li><a href="#about">About Neelima</a></li>
+        <li><a href="#capabilities">Capabilities</a></li>
+        <li><a href="#screenshots">Screenshots</a></li>
+        <li><a href="#faq">FAQ</a></li>
+        <li><a href="#download">Download</a></li>
+        <li>
+          <a class="menu-gh" href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.03 10.03 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+            GitHub repository
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- B. Hero / About Neelima -->
+    <section class="hero" id="about">
+      <div class="wrap">
+        <p class="eyebrow">Neelima v1.0.0 for Windows</p>
+        <h1>Meet Neelima.</h1>
+        <p class="lede">An AI workspace that brings conversations, coding, studying, and intelligent workflows together in one desktop application.</p>
+        <div class="hero-cols">
+          <p>AI chats usually live in browser tabs, far away from the files you are working on. Study notes sit in another window, PDFs in another, and the cloud holds everything except your own machine. Neelima pulls these threads back together: two modes &mdash; <strong>Coding</strong>, where you work on a project with an AI assistant across chat, files, editor and terminal in one window &mdash; and <strong>Study</strong>, where your local notes and documents stay in one library you can ask questions about, practice with flashcards on a spaced-repetition schedule, and read against a focus timer.</p>
+          <p>It is built for developers, students, and anyone who wants AI help on their own files and notes, on their own machine. There is no Neelima account, no telemetry, no analytics, no crash upload and no update ping &mdash; nothing phones home. You bring your own model: an embedded provider web page signed in with your own account, an API key you keep encrypted on disk, or a local model such as Ollama or LM Studio.</p>
+          <p>When the assistant works on a project, it does so with permission gates: automatic context sharing stays off until you turn it on, and file writes and commands pass permission checks and approval prompts first. Task history shows you what ran.</p>
+        </div>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="https://github.com/abhinavdatta/Neelima/releases/download/1.0.0/Neelima_1.0.0_x64-setup.exe" target="_blank" rel="noopener noreferrer">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0 5-5m-5 5-5-5M5 20h14"/></svg>
+            Download for Windows
+          </a>
+          <a class="btn btn-quiet" href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">
+            View on GitHub
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M7 17 17 7M9 7h8v8"/></svg>
+          </a>
+        </div>
+        <div class="hero-facts">
+          <span class="chip chip-accent">Local-first</span>
+          <span class="chip">No telemetry</span>
+          <span class="chip">Bring your own model</span>
+          <span class="chip">MIT licensed</span>
+        </div>
+
+        <figure class="hero-shot">
+          <div class="app-window">
+            <div class="app-window-bar" aria-hidden="true">
+              <span class="app-dot"></span><span class="app-dot"></span><span class="app-dot"></span>
+              <span class="app-window-title">Neelima</span>
+            </div>
+            <button class="shot-card hero-shot-card" type="button" data-caption="Home &mdash; the aurora workspace and one composer" aria-label="Enlarge screenshot: Neelima home with the aurora workspace and one composer">
+              <span class="shot-frame">
+                <picture>
+                  <source srcset="assets/img/home.webp" type="image/webp">
+                  <img src="assets/img/home.jpg" alt="Neelima home: the aurora workspace with a welcome composer, permission and model controls" width="1413" height="883" decoding="async">
+                </picture>
+              </span>
+            </button>
+          </div>
+          <figcaption class="shot-caption">Home &mdash; the aurora workspace and one composer</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- C. Capabilities -->
+    <section id="capabilities">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Capabilities</p>
+          <h2>What can Neelima do?</h2>
+          <p>Five things, done in one window, on your computer.</p>
+        </div>
+        <div class="cap-grid">
+          <article class="cap-card">
+            <div class="cap-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="M21 12a8 8 0 0 1-8 8H5l-2 2V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8Z"/><path d="M8.5 11h7M8.5 14.5h4"/></svg>
+            </div>
+            <h3>AI conversations</h3>
+            <p>Chat with models through your own sign-ins, your own API keys, or local models on your machine. Every conversation is task-scoped and kept in history you can search.</p>
+          </article>
+          <article class="cap-card">
+            <div class="cap-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="m8 8-5 4 5 4m8-8 5 4-5 4M13.5 5l-3 14"/></svg>
+            </div>
+            <h3>Coding</h3>
+            <p>Open a project folder and work with an AI assistant in one window: chat, file explorer, editor tabs and a project-scoped terminal. Edits pass approval gates, task history shows what ran, and nothing is saved until you say so &mdash; undo anything you dislike.</p>
+          </article>
+          <article class="cap-card">
+            <div class="cap-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="M12 6c-1.5-1.4-3.6-2-6-2H4v14h2c2.4 0 4.5.6 6 2 1.5-1.4 3.6-2 6-2h2V4h-2c-2.4 0-4.5.6-6 2Zm0 0v14"/><path d="M8 9.5h2.5M8 12.5h2.5M13.5 9.5H16M13.5 12.5H16"/></svg>
+            </div>
+            <h3>Study mode</h3>
+            <p>A quieter side for learning: a local library of notes, documents and PDFs; ask questions about a document with explicit send; practice flashcards with spaced repetition; a focus timer; and screenshot capture with annotation tools.</p>
+          </article>
+          <article class="cap-card">
+            <div class="cap-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="M9 7V4m6 3V4M7 7h10v4a5 5 0 0 1-10 0V7Zm-1.5 4H4a3 3 0 0 0 3 3m11.5-3H20a3 3 0 0 1-3 3m-5 2v4m-3 0h6"/></svg>
+            </div>
+            <h3>AI provider flexibility</h3>
+            <p>Three ways to reach a model, per mode: embedded provider web pages signed in with your own account; API providers with your own key &mdash; OpenAI, Anthropic, Google Gemini, DeepSeek, NVIDIA, OpenRouter, or a custom HTTPS base URL (public addresses only); or local models with Ollama and LM Studio.</p>
+          </article>
+          <article class="cap-card">
+            <div class="cap-icon" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" focusable="false"><path d="M12 3 4.5 6v5c0 4.6 3.2 8.4 7.5 10 4.3-1.6 7.5-5.4 7.5-10V6L12 3Z"/><path d="m9 11.5 2.2 2.2L15.5 9.5"/></svg>
+            </div>
+            <h3>Agentic workflows, gated</h3>
+            <p>Let the assistant run multi-step work on a project with permission and approval controls: automatic context sharing is off until you enable it, file writes and commands pass permission checks and approval prompts, and task history records what happened.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- D. Screenshots -->
+    <section id="screenshots">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Explore Neelima</p>
+          <h2>See the actual application.</h2>
+          <p>Fresh screenshots from the current Neelima build &mdash; the workspace, both modes and the settings that matter. Select any image to enlarge it.</p>
+        </div>
+        <div class="shot-grid">
+          <button class="shot-card" type="button" data-caption="Mode selection &mdash; choose Coding or Study" aria-label="Enlarge screenshot: Mode selection screen offering the Coding and Study workspaces">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/mode-selection.webp" type="image/webp">
+                <img src="assets/img/mode-selection.jpg" alt="Mode selection screen offering the Coding and Study workspaces" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Mode selection &mdash; choose Coding or Study</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Coding &mdash; home with the task composer" aria-label="Enlarge screenshot: Coding mode home: welcome copy, prompt composer with Ask every time permission chip, project context off and Ollama selected">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/coding-home.webp" type="image/webp">
+                <img src="assets/img/coding-home.jpg" alt="Coding mode home: welcome copy, prompt composer with Ask every time permission chip, project context off and Ollama selected" width="1280" height="800" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Coding &mdash; home with the task composer</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Study Mode &mdash; read a document and ask about it" aria-label="Enlarge screenshot: Study Mode with a document open in the reader and the Ask panel beside it">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/study-mode.webp" type="image/webp">
+                <img src="assets/img/study-mode.jpg" alt="Study Mode with a document open in the reader and the Ask panel beside it" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Study Mode &mdash; read a document and ask about it</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Settings &mdash; Languages: a sub-section for each language job" aria-label="Enlarge screenshot: Settings Languages page with sub-section tabs for application language, installed languages, language packs, AI response language, translation, translate text and the translation editor">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/languages.webp" type="image/webp">
+                <img src="assets/img/languages.jpg" alt="Settings Languages page with sub-section tabs for application language, installed languages, language packs, AI response language, translation, translate text and the translation editor" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Settings &mdash; Languages: a sub-section for each language job</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Settings &mdash; AI response language" aria-label="Enlarge screenshot: AI response language settings with match, application language and preferred language modes">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/languages-ai.webp" type="image/webp">
+                <img src="assets/img/languages-ai.jpg" alt="AI response language settings with match, application language and preferred language modes" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Settings &mdash; AI response language</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Settings &mdash; Aurora: waves, bloom and flower" aria-label="Enlarge screenshot: Aurora settings with style previews, wave speed and brightness controls">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/aurora.webp" type="image/webp">
+                <img src="assets/img/aurora.jpg" alt="Aurora settings with style previews, wave speed and brightness controls" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Settings &mdash; Aurora: waves, bloom and flower</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Settings &mdash; Appearance" aria-label="Enlarge screenshot: Appearance settings with theme choices and the Aurora background section">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/appearance.webp" type="image/webp">
+                <img src="assets/img/appearance.jpg" alt="Appearance settings with theme choices and the Aurora background section" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Settings &mdash; Appearance</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Settings &mdash; Providers: sessions, API keys and local models" aria-label="Enlarge screenshot: Providers settings with provider sessions, API providers and local model tabs">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/providers.webp" type="image/webp">
+                <img src="assets/img/providers.jpg" alt="Providers settings with provider sessions, API providers and local model tabs" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Settings &mdash; Providers: sessions, API keys and local models</span>
+          </button>
+          <button class="shot-card" type="button" data-caption="Settings &mdash; Safety &amp; Data: data controls" aria-label="Enlarge screenshot: Data controls overview with export, import, cloud accounts and deletion sections">
+            <span class="shot-frame">
+              <picture>
+                <source srcset="assets/img/data-controls.webp" type="image/webp">
+                <img src="assets/img/data-controls.jpg" alt="Data controls overview with export, import, cloud accounts and deletion sections" width="1413" height="883" loading="lazy" decoding="async">
+              </picture>
+            </span>
+            <span class="shot-caption">Settings &mdash; Safety &amp; Data: data controls</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- E. Get Neelima -->
+    <section id="download">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">Get Neelima</p>
+          <h2>Download or read the source.</h2>
+          <p>The latest published release, with its real package details &mdash; or build it yourself from the MIT-licensed source.</p>
+        </div>
+        <div class="dl-grid">
+          <article class="dl-card">
+            <span class="chip chip-accent">Latest published release &mdash; v1.0.0 &middot; 19 December 2026</span>
+            <h3>Download Neelima</h3>
+            <ul class="meta-list">
+              <li><span class="meta-key">Operating system</span><span>Windows 10 / 11 (x64)</span></li>
+              <li><span class="meta-key">Package</span><span>NSIS installer &mdash; <code>Neelima_1.0.0_x64-setup.exe</code>, about 5.5&nbsp;MB</span></li>
+              <li><span class="meta-key">Runtime</span><span>Microsoft WebView2 (downloaded by the installer when missing)</span></li>
+              <li><span class="meta-key">Releases</span><span>Published on GitHub Releases</span></li>
+            </ul>
+            <div class="dl-actions">
+              <a class="btn btn-primary" href="https://github.com/abhinavdatta/Neelima/releases/download/1.0.0/Neelima_1.0.0_x64-setup.exe" target="_blank" rel="noopener noreferrer">
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v11m0 0 5-5m-5 5-5-5M5 20h14"/></svg>
+                Download Neelima_1.0.0_x64-setup.exe
+              </a>
+              <a class="btn btn-quiet" href="https://github.com/abhinavdatta/Neelima/releases" target="_blank" rel="noopener noreferrer">All releases on GitHub</a>
+            </div>
+            <h4 class="subhead">Installation</h4>
+            <ol class="steps">
+              <li>Open the <a href="https://github.com/abhinavdatta/Neelima/releases" target="_blank" rel="noopener noreferrer">GitHub Releases page</a>.</li>
+              <li>Download the <code>Neelima_1.0.0_x64-setup.exe</code> installer.</li>
+              <li>Run it and follow the installer steps.</li>
+              <li>Start Neelima, then choose a provider in Settings &mdash; a browser chat signed in with your own account, an API provider with your own key, or a local model.</li>
+            </ol>
+            <p class="dl-note">Prefer to build from source? The repository README documents it: Node.js 20+ and Rust stable; <code>npm install</code>, <code>npm run test:ui</code>, <code>npm --prefix ui run build</code>, <code>cargo check --workspace</code>, <code>npm exec --prefix ui tauri build</code>.</p>
+          </article>
+          <article class="dl-card dl-card-secondary">
+            <span class="chip">MIT license</span>
+            <h3>GitHub &mdash; open source</h3>
+            <p>Neelima is MIT licensed, copyright Abhinav Datta. You are invited to inspect the source, report issues, and contribute.</p>
+            <ul class="dl-links">
+              <li>
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.03 10.03 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+                <a href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">Repository: github.com/abhinavdatta/Neelima</a>
+              </li>
+              <li>
+                <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8v5m0 3.5v.5M12 3 3 20h18L12 3Z"/></svg>
+                <a href="https://github.com/abhinavdatta/Neelima/issues" target="_blank" rel="noopener noreferrer">Report an issue</a>
+              </li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- F. FAQ -->
+    <section id="faq">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">FAQ</p>
+          <h2>Frequently asked questions</h2>
+        </div>
+        <div class="faq-list">
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-1">
+              What is Neelima?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-1" role="region" aria-label="What is Neelima?">
+              <p>Neelima is a local-first desktop AI workspace for Windows with two modes. Coding mode lets you work on a project with an AI assistant: chat, files, editor and terminal in one window. Study mode keeps your local notes and documents in one place, answers questions about them, and offers flashcard practice with spaced repetition and a focus timer. Everything runs on your own computer.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-2">
+              Is Neelima free?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-2" role="region" aria-label="Is Neelima free?">
+              <p>Yes. Neelima is free and open source under the MIT license. You pay nothing for the application itself; external AI providers you choose to connect bill under their own terms.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-3">
+              Is Neelima open source?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-3" role="region" aria-label="Is Neelima open source?">
+              <p>Yes. The full source is on GitHub under the MIT license, copyright Abhinav Datta: <a href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">github.com/abhinavdatta/Neelima</a>. You can inspect it, modify it and redistribute it under the license terms.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-4">
+              Which operating systems does it support?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-4" role="region" aria-label="Which operating systems does it support?">
+              <p>Windows is the supported platform today, shipped as a Windows x64 installer. There is no native Android or iOS build yet: a mobile touch layout exists in the web layer, but the mobile targets have not been generated or run on a real phone. On Windows the installer downloads the WebView2 runtime from Microsoft when it is missing. Build instructions for other setups exist in the repository README (Node.js 20+, Rust stable).</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-5">
+              Does Neelima support local AI models?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-5" role="region" aria-label="Does Neelima support local AI models?">
+              <p>Yes. Neelima works with Ollama (localhost:11434) and LM Studio (localhost:1234) running on your own machine. Prompts sent to a local runtime stay on your computer; the traffic is loopback only.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-6">
+              Do I need an API key?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-6" role="region" aria-label="Do I need an API key?">
+              <p>No. You can use embedded provider web pages signed in with your own account, or a local model, without any API key. If you prefer API providers, you supply your own key; it is stored encrypted with Windows DPAPI for your Windows user.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-7">
+              Which AI providers are supported?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-7" role="region" aria-label="Which AI providers are supported?">
+              <p>Three routes, per mode. Embedded provider web pages (ChatGPT and similar) signed in with your own account. API providers with your own key: OpenAI, Anthropic, Google Gemini, DeepSeek, NVIDIA, OpenRouter, or a custom OpenAI-compatible HTTPS base URL (public addresses only). Local models: Ollama and LM Studio. You can pick the model per mode.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-8">
+              Does Neelima require an internet connection?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-8" role="region" aria-label="Does Neelima require an internet connection?">
+              <p>No. There is no Neelima-hosted service behind the app, no telemetry and no update ping. Network traffic happens only for things you actually do: prompts to the provider you selected, browsing or installing a GitHub skill, or the installer fetching WebView2 from Microsoft when missing. Prompts sent to a local model never leave your machine.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-9">
+              Where can I download Neelima?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-9" role="region" aria-label="Where can I download Neelima?">
+              <p>From the releases page on GitHub: <a href="https://github.com/abhinavdatta/Neelima/releases" target="_blank" rel="noopener noreferrer">github.com/abhinavdatta/Neelima/releases</a>. The latest published release is v1.0.0 (19 December 2026), a Windows x64 installer of about 5.5 MB, also linked from the Download section above.</p>
+            </div>
+          </div>
+          <div class="faq-item">
+            <button class="faq-q" type="button" aria-expanded="false" aria-controls="faq-a-10">
+              How can I report a bug or contribute?
+              <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="faq-a" id="faq-a-10" role="region" aria-label="How can I report a bug or contribute?">
+              <p>Open an issue on the GitHub issue tracker: <a href="https://github.com/abhinavdatta/Neelima/issues" target="_blank" rel="noopener noreferrer">github.com/abhinavdatta/Neelima/issues</a>. The source is MIT licensed, so reading it, fixing it and sending contributions are all welcome.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- G. What's New -->
+    <section id="whats-new">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="eyebrow">What's New</p>
+          <h2>Recent updates.</h2>
+        </div>
+        <article class="news-card">
+          <div class="news-head">
+            <span class="chip chip-accent">v1.0.0</span>
+            <h3>Study screenshots, document highlighter, shortcuts and reader fixes</h3>
+            <span class="chip">19 December 2026</span>
+          </div>
+          <ul>
+            <li>Study screenshot capture with annotation tools: pen, highlighter, arrow, shapes, text, pixelate and eraser.</li>
+            <li>Document highlighter toggle in the reader, a new Settings page for keyboard shortcuts, and per-mode model choice.</li>
+            <li>DOCX and reader fixes.</li>
+          </ul>
+          <div class="news-links">
+            <a href="https://github.com/abhinavdatta/Neelima/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Full changelog</a>
+            <a href="https://github.com/abhinavdatta/Neelima/releases" target="_blank" rel="noopener noreferrer">All releases</a>
+          </div>
+          <p class="news-muted">Older development history is not listed here; see the repository changelog for every prior version.</p>
+        </article>
+        <article class="news-card">
+          <div class="news-head">
+            <span class="chip">Project changelog</span>
+            <h3>App-wide localization, the Languages page and window fixes</h3>
+          </div>
+          <ul>
+            <li>v2.11.0 &mdash; the interface follows the app language, and the new Languages page brings language packs, AI response-language modes, the translation engine and the translation editor together in one place.</li>
+            <li>v2.11.1 &mdash; a maximized frameless window can be dragged again.</li>
+            <li>v2.11.2 &mdash; the <code>.nelanguage</code> file-association build fix and Languages design-rule repairs.</li>
+          </ul>
+          <p class="news-muted">These versions are recorded in the repository changelog. The latest installer published on GitHub Releases remains v1.0.0; newer source versions are not yet published as installer releases.</p>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html" aria-label="Neelima home">
+            <svg class="brand-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+              <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="#0d1512"/>
+              <rect x="6" y="6" width="20" height="20" rx="5.5" fill="#22c07d"/>
+              <path d="M11 21 V11 H13.2 L18.8 17.8 V11 H21 V21 H18.8 L13.2 14.2 V21 Z" fill="#06120c"/>
+            </svg>
+            <span>Neelima</span>
+          </a>
+          <p>A local-first desktop AI workspace for Windows. No account, no telemetry; you bring your own model.</p>
+        </div>
+        <nav class="footer-col" aria-label="Website links">
+          <h4>Website</h4>
+          <ul>
+            <li><a href="index.html">Home</a></li>
+            <li><a href="index.html#about">About Neelima</a></li>
+            <li><a href="index.html#capabilities">Capabilities</a></li>
+            <li><a href="index.html#screenshots">Screenshots</a></li>
+            <li><a href="index.html#faq">FAQ</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-label="Resource links">
+          <h4>Resources</h4>
+          <ul>
+            <li><a href="index.html#download">Download</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">GitHub repository</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima#readme" target="_blank" rel="noopener noreferrer">Documentation</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima/issues" target="_blank" rel="noopener noreferrer">Support and contact</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-label="Legal links">
+          <h4>Legal</h4>
+          <ul>
+            <li><a href="sitemap.html">Sitemap</a></li>
+            <li><a href="terms.html">Terms and Conditions</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li>
+              <a href="licenses.html">Open-source licenses</a>
+            </li>
+          </ul>
+        </nav>
+      </div>
+      <div class="footer-base">
+        <span class="legal-line">MIT licensed &middot; Copyright Abhinav Datta</span>
+        <span>Built by Abhinav Datta &middot; <span id="footer-year">2026</span></span>
+      </div>
+      <p class="dl-note">Open-source license summary on <a href="licenses.html">this site</a>; the generated inventory also ships in the application under Settings, Legal &amp; Open Source, and in the repository at <code>docs/legal/THIRD-PARTY.md</code>.</p>
+    </div>
+  </footer>
+
+  <!-- First-visit notice (dismissed state kept in localStorage) -->
+  <div class="notice notice-privacy" role="status" aria-label="First visit notice">
+    <span class="notice-title">First visit</span>
+    <p>This site describes the Neelima application. Before using anything here, please read the <a href="privacy.html">Privacy Policy</a> and the <a href="terms.html">Terms</a>.</p>
+    <div class="notice-actions">
+      <button class="btn btn-primary" type="button" data-ack>Acknowledge</button>
+    </div>
+  </div>
+
+  <!-- Informational cookie notice (no cookies or tracking on this site) -->
+  <div class="notice notice-cookies" role="status" aria-label="Cookie notice">
+    <span class="notice-title">About cookies here</span>
+    <p>This website does not use advertising, analytics or tracking cookies or scripts. Nothing here collects data about you.</p>
+    <div class="notice-actions">
+      <button class="btn" type="button" data-got>Got it</button>
+    </div>
+  </div>
+
+  <!-- Lightbox -->
+  <div class="lightbox" id="lightbox">
+    <button class="lightbox-backdrop" type="button" aria-label="Close screenshot viewer"></button>
+    <div class="lightbox-panel">
+      <div class="lightbox-body" role="dialog" aria-modal="true" aria-label="Screenshot viewer">
+        <img src="assets/img/coding-home.jpg" alt="" width="1280" height="800">
+        <div class="lightbox-bar">
+          <span class="lightbox-caption"></span>
+          <button class="lightbox-close" type="button">
+            Close
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/js/site.js" defer></script>
+</body>
+</html>

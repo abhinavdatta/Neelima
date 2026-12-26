@@ -94,6 +94,20 @@ impl ActiveAgent {
     pub fn get(&self) -> Option<Arc<AgentShared>> {
         self.0.lock().unwrap().clone()
     }
+    /// The id of the task currently occupying the slot, if any. One shared
+    /// reader so every destructive-history guard agrees on what "a task is
+    /// running" means, mirroring `checkpoints::task_conflict_message`.
+    pub fn active_task_id(&self) -> Option<String> {
+        let slot = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+        slot.as_ref()
+            .and_then(|shared| {
+                shared
+                    .task_id
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner())
+                    .clone()
+            })
+    }
     pub fn clear(&self, task_id: &str) {
         let mut slot = self.0.lock().unwrap();
         if slot
@@ -104,6 +118,25 @@ impl ActiveAgent {
             *slot = None;
         }
     }
+}
+
+/// Deletion-lifecycle guard (BUG-0008/BUG-0014): refuse destructive history
+/// operations that would remove a task a running agent is still appending to —
+/// the next append would recreate the directory and the finalize would rewrite
+/// its metadata, resurrecting a zombie record. Returns the refusal message when
+/// the active task's id is among `target_task_ids`. The command layer applies
+/// the "refuse, let the user stop the task first" policy; the HistoryStore
+/// tombstones are the second layer that makes any residual race harmless.
+pub fn deletion_blocked(
+    active: &ActiveAgent,
+    target_task_ids: &[&str],
+    message: &str,
+) -> Option<String> {
+    let running = active.active_task_id()?;
+    target_task_ids
+        .iter()
+        .any(|id| *id == running)
+        .then(|| message.to_string())
 }
 
 pub struct AgentInput {
@@ -125,6 +158,10 @@ pub struct AgentInput {
     pub webview_state: Arc<WebviewState>,
     pub shared: Arc<AgentShared>,
     pub prior_entries: Vec<TranscriptEntry>,
+    /// Localization Phase 4: an explicit per-message reply-language request
+    /// from the composer. `None` keeps the saved preferences; an invalid tag
+    /// was already normalized away by the command layer.
+    pub language_override: Option<String>,
 }
 
 /// Metadata-only summary of the project context attached to this task. It
@@ -428,23 +465,63 @@ pub async fn run(mut input: AgentInput) {
     // pending batch it matches. Decisions left over after a batch belong to a
     // different round and are ignored on purpose (per-batch approval).
     let mut buffered_decisions: Vec<CallDecision> = Vec::new();
-    let mut meta = match input.history.create_task_in_conversation_with_identity(
-        &input.task_id,
-        &input.conversation_id,
-        input.prompt.lines().next().unwrap_or("task"),
-        &ws_name,
-        &input.provider.describe(),
-        Some(&input.ws.identity()),
-    ) {
-        Ok(m) => m,
-        Err(e) => {
-            finish_error(
-                &shared,
-                &app,
-                &input.task_id,
-                &format!("history error: {e}"),
-            );
-            return;
+    // One conversation = one task record. A fresh chat creates the record (the
+    // start command already created it synchronously before spawning this
+    // run; this branch remains for robustness and direct callers). A message
+    // sent in an existing conversation REUSES the record: no new history row
+    // is minted per message, so the sidebar keeps exactly one entry per chat.
+    let fresh_task = !input.history.contains_task(&input.task_id);
+    let mut meta = if fresh_task {
+        match input.history.create_task_in_conversation_with_identity(
+            &input.task_id,
+            &input.conversation_id,
+            input.prompt.lines().next().unwrap_or("task"),
+            &ws_name,
+            &input.provider.describe(),
+            Some(&input.ws.identity()),
+        ) {
+            Ok(m) => m,
+            Err(e) => {
+                finish_error(
+                    &shared,
+                    &app,
+                    &input.task_id,
+                    &format!("history error: {e}"),
+                );
+                return;
+            }
+        }
+    } else {
+        match input.history.read_task_meta(&input.task_id) {
+            Ok(mut m) => {
+                // Re-open the same conversation for this round: running again,
+                // activity bumped so the history lists bubble it to the top,
+                // and the provider description kept current in case the user
+                // switched providers between messages.
+                m.status = "running".into();
+                m.ended_ms = None;
+                m.updated_ms = Some(history::now_ms());
+                m.provider = input.provider.describe();
+                if let Err(e) = input.history.update_task(&m) {
+                    finish_error(
+                        &shared,
+                        &app,
+                        &input.task_id,
+                        &format!("history error: {e}"),
+                    );
+                    return;
+                }
+                m
+            }
+            Err(e) => {
+                finish_error(
+                    &shared,
+                    &app,
+                    &input.task_id,
+                    &format!("history error: {e}"),
+                );
+                return;
+            }
         }
     };
 
@@ -480,14 +557,26 @@ pub async fn run(mut input: AgentInput) {
         e
     };
 
-    if let Ok(cp) = checkpoints::snapshot(&input.ws, "task baseline") {
-        push(entry(
-            "checkpoint",
-            format!("checkpoint {} ({})", cp.id, cp.label),
-        ));
+    // The baseline snapshot is a FIRST-CREATION cost, not a per-message cost:
+    // a continued conversation already has its baseline, and snapshotting the
+    // whole workspace before the user's message appears was the reason the
+    // first reply seemed to take seconds. Restore points continue to exist via
+    // the "before tool batch" snapshot below.
+    if fresh_task {
+        if let Ok(cp) = checkpoints::snapshot(&input.ws, "task baseline") {
+            push(entry(
+                "checkpoint",
+                format!("checkpoint {} ({})", cp.id, cp.label),
+            ));
+        }
     }
 
-    if !input.prior_entries.is_empty() {
+    // The compressed prior-transcript summary exists only for the legacy
+    // continuation layout, where each message had its own task record and the
+    // record's transcript lacked the older messages. With in-place
+    // continuation the transcript already holds the whole conversation, so
+    // re-summarizing it would duplicate visible rows.
+    if fresh_task && !input.prior_entries.is_empty() {
         let mut summary = String::from("You are continuing a previous task in this workspace. Prior transcript (compressed):\n");
         for e in input.prior_entries.iter().rev().take(30).rev() {
             summary.push_str(&format!(
@@ -641,12 +730,26 @@ pub async fn run(mut input: AgentInput) {
         }
         context
     };
+    // AI Language Instruction Layer (localization Phase 1): a self-contained
+    // block rides in the app-owned prompt region, BEFORE the task separator —
+    // never inside the TASK text, a skill, or any user-defined instruction.
+    // Phase 4: an explicit per-message override wins over the three saved
+    // modes (task_language_block_with_override); None behaves exactly like
+    // the Phase 1 call.
+    let language_block = crate::ai_language::task_language_block_with_override(
+        input.settings.ai_language.response_mode,
+        &input.settings.language,
+        &input.settings.ai_language.preferred_response_language,
+        &input.prompt,
+        input.language_override.as_deref(),
+    );
     let first_message = format!(
-        "{preamble}{skills}{context}{prior}\n\n---\n\nTASK: {prompt}",
+        "{preamble}{skills}{context}{prior}{language_block}\n\n---\n\nTASK: {prompt}",
         preamble = preamble,
         skills = input.skill_context,
         context = context_selection.block,
         prior = prior_context,
+        language_block = language_block,
         prompt = input.prompt
     );
     set_state(AgentState::WaitingForAi);
@@ -2111,6 +2214,54 @@ mod tests {
             Some("next-task")
         );
         slot.clear("next-task");
+    }
+
+    // ---- BUG-0008 / BUG-0014 regression: deletion-vs-running-agent guard ---
+
+    #[test]
+    fn active_task_id_reflects_the_slot_lifecycle() {
+        let slot = ActiveAgent::default();
+        assert_eq!(slot.active_task_id(), None, "idle slot: no running task");
+
+        *slot.0.lock().unwrap() = Some(shared_for("running-task"));
+        assert_eq!(slot.active_task_id().as_deref(), Some("running-task"));
+
+        slot.clear("running-task");
+        assert_eq!(slot.active_task_id(), None, "cleared slot: no running task");
+    }
+
+    /// The deletion refusal policy: idle slot never blocks; a running task is
+    /// blocked exactly when its id is among the deletion targets (individual
+    /// delete, multi-selection plan, and via `active_task_id()` the DELETE ALL
+    /// wipe).
+    #[test]
+    fn deletion_guard_blocks_only_the_running_task() {
+        let slot = ActiveAgent::default();
+        assert!(
+            deletion_blocked(&slot, &["target-a", "target-b"], "refuse").is_none(),
+            "no running task: deletion must be allowed"
+        );
+
+        *slot.0.lock().unwrap() = Some(shared_for("target-b"));
+        assert!(
+            deletion_blocked(&slot, &["target-a"], "refuse").is_none(),
+            "unrelated running task: deletion must be allowed"
+        );
+        assert_eq!(
+            deletion_blocked(&slot, &["target-a", "target-b"], "refuse"),
+            Some("refuse".to_string()),
+            "running task among the targets: deletion must be refused"
+        );
+        assert_eq!(
+            deletion_blocked(&slot, &["target-b"], "refuse"),
+            Some("refuse".to_string())
+        );
+
+        slot.clear("target-b");
+        assert!(
+            deletion_blocked(&slot, &["target-b"], "refuse").is_none(),
+            "after the task finished (slot cleared): deletion must be allowed"
+        );
     }
 
     #[test]

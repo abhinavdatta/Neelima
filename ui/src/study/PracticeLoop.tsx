@@ -1,15 +1,19 @@
 import { useEffect, useState } from "preact/hooks";
+import { onTick } from "../tick";
 import {
   MAX_CARD_BOX,
   MIN_SESSION_SECONDS,
   elapsedSeconds,
   finishTimer,
-  formatClock,
   formatStudyDuration,
   gradeCard,
   practiceQueue,
+  timerRemaining,
 } from "./studyData";
 import type { StudyCard, StudyCardGrade, StudyData, StudySubject } from "./studyData";
+import { StudyStopwatch } from "./Stopwatch";
+import { isActivatableTarget, isTypingTarget } from "./keyboard";
+import { Icon } from "../components/Icon";
 
 /** One practice round over a subject's cards.
  *
@@ -59,11 +63,13 @@ export function PracticeLoop({
   const running = timer.startedAt !== null;
   const clockOwner = timer.subjectId === subject.id || (timer.subjectId === null && timer.accumulatedSeconds === 0);
   const elapsed = elapsedSeconds(timer, now);
+  const remaining = timerRemaining(timer, now);
 
   useEffect(() => {
     if (!running) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    // Shared 1 s tick (ui/src/tick.ts): one interval serves every clock
+    // surface and pauses while the window is hidden.
+    return onTick((now) => setNow(now));
   }, [running]);
 
   const grade = (value: StudyCardGrade) => {
@@ -90,16 +96,38 @@ export function PracticeLoop({
     onNotice(`Saved ${formatStudyDuration(savedSession.value?.seconds ?? 0)} of practice time.`);
   };
 
+  // Flashcard keyboard controls: Space/Enter reveal the answer, 1/2/3 grade
+  // it. The guard keeps typing in the answer field and normal button
+  // activation untouched.
+  const onPracticeKey = (event: any) => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (isTypingTarget(event.target) || isActivatableTarget(event.target)) return;
+    if (!revealed) {
+      if (event.key === " " || event.key === "Spacebar" || event.key === "Enter") {
+        event.preventDefault();
+        setRevealed(true);
+      }
+      return;
+    }
+    if (event.key === "1") { event.preventDefault(); grade("again"); }
+    else if (event.key === "2") { event.preventDefault(); grade("good"); }
+    else if (event.key === "3") { event.preventDefault(); grade("easy"); }
+  };
+
   return (
     <div class="study-practice" style={`--study-subject:${subject.color}`}>
-      <button class="study-back" type="button" onClick={onExit}>← {subject.name}</button>
+      <button class="study-back" type="button" onClick={onExit}><Icon name="arrow-left" size={13} class="study-back-icon" /> {subject.name}</button>
       <p class="mode-eyebrow">PRACTICE</p>
       <div class="study-practice-head">
         <h1 id="study-mode-title">{empty ? "Nothing to practise" : finished ? "Round finished" : "Practice"}</h1>
         {running && clockOwner && !empty ? (
-          <span class="study-timer-clock running" role="timer" aria-live="off">
-            {formatClock(elapsed)}
-          </span>
+          <StudyStopwatch
+            seconds={remaining ?? elapsed}
+            running
+            size={52}
+            label="Practice timer"
+            totalSeconds={remaining !== null ? timer.targetSeconds : undefined}
+          />
         ) : null}
       </div>
 
@@ -111,7 +139,7 @@ export function PracticeLoop({
             <span>{repeats === 1 ? "1 to repeat" : `${repeats} to repeat`}</span>
           </p>
 
-          <div class="study-practice-card">
+          <div class="study-practice-card" tabIndex={0} onKeyDown={onPracticeKey}>
             <p class="study-practice-kind">
               {current.kind === "question" ? "Question · type your answer" : "Flashcard"} · box{" "}
               {current.box + 1} of {MAX_CARD_BOX + 1}
@@ -134,6 +162,7 @@ export function PracticeLoop({
                     <button class="study-primary" type="button" onClick={() => setRevealed(true)}>
                       Check answer
                     </button>
+                    <span class="study-kbd-hint" aria-hidden="true"><kbd>Enter</kbd> check</span>
                   </div>
                 </>
               ) : (
@@ -141,6 +170,7 @@ export function PracticeLoop({
                   <button class="study-primary" type="button" onClick={() => setRevealed(true)}>
                     Show answer
                   </button>
+                  <span class="study-kbd-hint" aria-hidden="true"><kbd>Space</kbd> show answer</span>
                 </div>
               )
             ) : (
@@ -165,6 +195,7 @@ export function PracticeLoop({
                   <button class="ghost" type="button" title="Move the card two stages ahead" onClick={() => grade("easy")}>
                     Easy
                   </button>
+                  <span class="study-kbd-hint" aria-hidden="true"><kbd>1</kbd> Again · <kbd>2</kbd> Good · <kbd>3</kbd> Easy</span>
                 </div>
               </>
             )}

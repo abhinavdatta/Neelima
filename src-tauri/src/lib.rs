@@ -3,8 +3,9 @@
 //! Network policy (enforced by construction): this Rust binary contacts only
 //! localhost model servers (Ollama/LM Studio), the official HTTPS API of an
 //! API provider the user explicitly configured with a key, GitHub for
-//! marketplace skills, and the pages the user loads inside the provider
-//! webview. No telemetry, no Neelima accounts, no update pings.
+//! marketplace skills and the user-triggered update check in About, and the
+//! pages the user loads inside the provider webview. No telemetry, no
+//! Neelima accounts, no automatic update checks.
 
 use std::sync::Arc;
 
@@ -14,15 +15,22 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 pub mod action;
 pub mod adapters;
 pub mod agent;
+pub mod ai_language;
 pub mod api_providers;
 pub mod app_log;
 pub mod bridge;
 pub mod browser_bridge;
 pub mod checkpoints;
+pub mod cloud;
+pub mod commands_data;
 pub mod confirm;
 pub mod context;
+pub mod datacontrols;
+pub mod diag_dedupe;
 pub mod exec;
 pub mod history;
+pub mod language_packs;
+pub mod live_coding;
 pub mod native_host;
 pub mod outbound;
 pub mod preview;
@@ -33,17 +41,21 @@ pub mod request;
 pub mod sec;
 pub mod session_mode;
 pub mod settings;
+pub mod screenshot;
 pub mod skill_author;
 pub mod skills;
 pub mod sound;
 pub mod startup;
 pub mod study_request;
 pub mod terminal;
+pub mod update_check;
+pub mod verification;
 // Tauri's `mobile` cfg is set only for Android/iOS app targets; keep desktop
 // process monitoring out of those binaries and their command handler.
 #[cfg(not(mobile))]
 pub mod task_manager;
 pub mod tools;
+pub mod translation;
 pub mod ui;
 pub mod webprov;
 pub mod workspace;
@@ -68,12 +80,45 @@ fn dialog_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::<tauri::Wry, ()>::new("dialog").build()
 }
 
+/// Localization Phase 2: .nelanguage packs handed over by the operating
+/// system (double-click / Open With). Installed immediately through the same
+/// validated installer as the in-app flow; the result is queued for the
+/// Languages page (drained by ui_language_pack_pending) and broadcast on the
+/// "nelanguage-installed" event for the case where that page is already open.
+pub struct PendingPacks(pub std::sync::Mutex<Vec<serde_json::Value>>);
+
+fn forward_nelanguage_paths(app: &tauri::AppHandle, paths: &[String]) {
+    if paths.is_empty() {
+        return;
+    }
+    let Ok(root) = app.path().app_config_dir() else {
+        return;
+    };
+    for path in paths {
+        if !path.to_lowercase().ends_with(".nelanguage") {
+            continue;
+        }
+        let payload = match crate::language_packs::install_from_path_at(&root, std::path::Path::new(path)) {
+            Ok(manifest) => serde_json::json!({ "ok": true, "manifest": manifest, "path": path }),
+            Err(error) => serde_json::json!({ "ok": false, "error": error, "path": path }),
+        };
+        if let Some(state) = app.try_state::<PendingPacks>() {
+            if let Ok(mut queue) = state.0.lock() {
+                queue.push(payload.clone());
+            }
+        }
+        let _ = app.emit("nelanguage-installed", payload);
+    }
+}
+
 pub fn run() {
     app_log::install_panic_hook();
     let app = tauri::Builder::default()
         // F2: a second instance must not fight over the global hotkey — make
         // single-instance the FIRST plugin so it wins the race.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            let pack_args: Vec<String> = _args.iter().cloned().collect();
+            forward_nelanguage_paths(app, &pack_args);
             if app
                 .try_state::<startup::StartupLifecycle>()
                 .is_some_and(|state| state.snapshot().phase == startup::StartupPhase::ShuttingDown)
@@ -131,6 +176,7 @@ pub fn run() {
             ui::ui_adapter_capture,
             ui::ui_adapter_finish_inspector,
             ui::ui_providers_login,
+            ui::ui_provider_resume_verification,
             ui::ui_providers_close,
             ui::ui_provider_clear_session,
             ui::ui_providers_list,
@@ -142,6 +188,9 @@ pub fn run() {
             ui::ui_api_provider_set_default,
             ui::ui_api_provider_remove,
             ui::ui_models_local,
+            ui::ui_catalogue,
+            ui::ui_refresh_providers,
+            ui::ui_probe_model,
             ui::ui_context_preview,
             ui::ui_context_confirm,
             ui::ui_task_start,
@@ -150,6 +199,16 @@ pub fn run() {
             ui::ui_approve,
             ui::ui_relay_reply,
             ui::ui_study_ask,
+            ui::ui_translate,
+            ui::ui_translate_cancel,
+            ui::ui_translation_cache_clear,
+            ui::ui_translation_probe,
+            ui::ui_language_pack_install,
+            ui::ui_language_packs_list,
+            ui::ui_language_pack_read,
+            ui::ui_language_pack_remove,
+            ui::ui_language_pack_export,
+            ui::ui_language_pack_pending,
             ui::ui_study_stop,
             ui::ui_webview_mode,
             ui::ui_webview_rect,
@@ -163,17 +222,25 @@ pub fn run() {
             ui::ui_diagnostics_log,
             ui::ui_diagnostics_read,
             ui::ui_diagnostics_report,
+            ui::ui_issue_reporter_open,
             ui::ui_checkpoint_list,
             ui::ui_checkpoint_create,
             ui::ui_checkpoint_restore_preview,
             ui::ui_checkpoint_restore,
             ui::ui_history_tasks,
             ui::ui_history_open,
+            ui::ui_history_open_conversation,
+            ui::ui_history_search_transcripts,
             ui::ui_search_tasks,
             ui::ui_diff_get,
             ui::ui_task_rename,
             ui::ui_task_delete,
             ui::ui_app_info,
+            update_check::ui_update_check,
+            verification::ui_verification_report,
+            verification::ui_verification_history,
+            live_coding::ui_live_code_start,
+            live_coding::ui_live_code_stop,
             ui::ui_wallpaper_color,
             ui::ui_skills_list,
             ui::ui_skill_preview,
@@ -201,6 +268,37 @@ pub fn run() {
             ui::ui_request_log,
             ui::ui_capture_reply,
             ui::ui_provider_probe,
+            screenshot::ui_screenshot_save,
+            commands_data::ui_data_overview,
+            commands_data::ui_data_pick_save_path,
+            commands_data::ui_data_pick_open_path,
+            commands_data::ui_data_export,
+            commands_data::ui_data_import_preview,
+            commands_data::ui_data_import_commit,
+            commands_data::ui_data_archives_list,
+            commands_data::ui_data_archive_delete,
+            commands_data::ui_data_archive_reveal,
+            commands_data::ui_data_delete_conversations,
+            commands_data::ui_data_wipe_conversations,
+            commands_data::ui_data_deletion_history,
+            commands_data::ui_data_logs_info,
+            commands_data::ui_data_logs_delete,
+            commands_data::ui_data_cloud_exports_index,
+            commands_data::ui_attachment_index,
+            commands_data::ui_attachment_store,
+            commands_data::ui_cloud_connections,
+            commands_data::ui_cloud_connect,
+            commands_data::ui_cloud_connect_onedrive_start,
+            commands_data::ui_cloud_connect_onedrive_finish,
+            commands_data::ui_cloud_disconnect,
+            commands_data::ui_cloud_list_exports,
+            commands_data::ui_cloud_upload_export,
+            commands_data::ui_cloud_download_export,
+            commands_data::ui_cloud_delete_export,
+            commands_data::ui_cloud_revoke_share,
+            commands_data::ui_cloud_import_from_url,
+            commands_data::ui_link_preview,
+            commands_data::ui_open_provider_page,
             bridge::lb_bridge,
             browser_bridge::browser_bridge_propose,
             browser_bridge::browser_bridge_decide,
@@ -208,6 +306,20 @@ pub fn run() {
         ])
         .setup(|app| {
             let handle = app.handle().clone();
+
+            app.manage(PendingPacks(std::sync::Mutex::new(Vec::new())));
+
+            // First-instance OS handoff: .nelanguage paths on the command
+            // line (double-click / Open With on a fresh launch). Deferred so
+            // the main window exists before the result event flies.
+            {
+                let handle = handle.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_millis(1500));
+                    let args: Vec<String> = std::env::args().skip(1).collect();
+                    forward_nelanguage_paths(&handle, &args);
+                });
+            }
 
             // Present the only visible surface before synchronous setup work.
             // The splash uses the system palette until the saved setting has
@@ -260,6 +372,35 @@ pub fn run() {
                 std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
                 app_log::init(&data_dir)?;
                 let settings = settings::SettingsStore::load(&config_dir)?;
+                // Log retention: mirror the saved preference into the expiry
+                // timer and clean up expired files right away, so the sweep
+                // also runs when a session exits before the first hourly tick.
+                let retention_days = settings.get().log_retention_days;
+                app_log::set_retention_days(retention_days);
+                match app_log::sweep_expired(retention_days) {
+                    Ok(sweep) if sweep.removed_files.is_empty() && sweep.removed_lines == 0 => {}
+                    Ok(sweep) => {
+                        let _ = app_log::write(
+                            "log-retention",
+                            &format!(
+                                "startup expiry removed {} file(s) and {} expired line(s), freed about {} bytes",
+                                sweep.removed_files.len(),
+                                sweep.removed_lines,
+                                sweep.bytes_freed
+                            ),
+                        );
+                        for error in &sweep.errors {
+                            let _ = app_log::write("log-retention", error);
+                        }
+                    }
+                    Err(error) => {
+                        let _ = app_log::write(
+                            "log-retention",
+                            &format!("startup expiry sweep failed: {error}"),
+                        );
+                    }
+                }
+                app_log::start_retention_timer();
                 Ok((config_dir, data_dir, settings))
             })();
             let (config_dir, data_dir, settings) = match native_setup {
@@ -290,6 +431,12 @@ pub fn run() {
                 let _ = handle.emit_to("splash", "startup-status", state.snapshot());
             }
             report_startup(&handle, startup::StartupPhase::Initializing, "Starting background services", None);
+
+            // Bundled sound effects: copy any missing WAVs into the user's
+            // sound-effects folder on first start (or after an app update
+            // that ships new sounds). Deleted or edited files are respected
+            // through the seed marker; a failure never blocks startup.
+            sound::seed_bundled_sounds(&handle);
             app.manage(settings);
             app.manage(session_mode::SessionModeState::default());
             app.manage(study_request::StudyRequestSlot::default());

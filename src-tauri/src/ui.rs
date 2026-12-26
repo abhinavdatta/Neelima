@@ -3,7 +3,7 @@
 //! exactly one command — lb_bridge — and the app ACL manifest denies it
 //! everything else anyway. This guard is the second wall.)
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -1227,7 +1227,19 @@ pub fn ui_settings_set(
 ) -> Result<Settings, String> {
     guard(&webview)?;
     let previous = settings.get();
-    let saved = settings.set(next)?;
+    let saved = match settings.set(next) {
+        Ok(saved) => saved,
+        Err(error) => {
+            // BUG-0039 follow-up: a rejected save used to surface only in the
+            // UI dialog while neelima.log stayed silent, so bug reports had
+            // nothing to attach. Record every settings rejection here.
+            let _ = crate::app_log::write(
+                "settings",
+                &format!("save rejected: {error}"),
+            );
+            return Err(error);
+        }
+    };
     if let Err(register_error) = crate::register_hotkey(&app, &saved.hotkey) {
         let settings_restore = settings.set(previous.clone()).err();
         let hotkey_restore = crate::register_hotkey(&app, &previous.hotkey).err();
@@ -1242,9 +1254,282 @@ pub fn ui_settings_set(
                 "; could not restore previous hotkey: {restore_error}"
             ));
         }
+        let _ = crate::app_log::write("settings", &format!("save rolled back: {error}"));
         return Err(error);
     }
+    // Keep the log-expiry timer in step with the saved preference so the
+    // change takes effect immediately (the timer also re-reads this value on
+    // every hourly tick, but only after a successful save).
+    crate::app_log::set_retention_days(saved.log_retention_days);
     Ok(saved)
+}
+
+// ---------------------------------------------------------------------------
+// LOC-3 — translation engine commands
+// ---------------------------------------------------------------------------
+
+use crate::translation::{Backend, ManualTarget, TranslationSettings};
+
+/// Resolve the configured local translation target: (runtime, base URL,
+/// model). The explicit `translation.local_model` wins; otherwise the
+/// provider's first configured model is used.
+fn translation_local_target(
+    settings: &Settings,
+    ts: &TranslationSettings,
+) -> Option<(String, String, String)> {
+    let runtime = ts
+        .local_provider
+        .clone()
+        .unwrap_or_else(|| "ollama".to_string());
+    let cfg = match runtime.as_str() {
+        "ollama" => settings.providers.ollama.as_ref()?,
+        "lmstudio" => settings.providers.lmstudio.as_ref()?,
+        _ => return None,
+    };
+    let model = ts
+        .local_model
+        .clone()
+        .or_else(|| cfg.models.values().next().map(|m| m.slug.clone()))?;
+    Some((runtime, cfg.url.clone(), model))
+}
+
+/// Resolve the configured cloud translation target: (provider config,
+/// stored API key, model). The key is read here and never logged or echoed.
+fn translation_cloud_target(
+    app: &AppHandle,
+    settings: &Settings,
+    ts: &TranslationSettings,
+) -> Result<Option<(ApiProviderCfg, String, String)>, String> {
+    let Some(id) = ts.cloud_provider_id.clone() else {
+        return Ok(None);
+    };
+    let Some(cfg) = settings
+        .providers
+        .api
+        .iter()
+        .find(|c| c.id == id)
+        .cloned()
+    else {
+        return Ok(None);
+    };
+    let store = api_key_store(app)?;
+    let identity = crate::api_providers::endpoint_identity(&cfg);
+    let Some(key) = store.get(&id, &identity)? else {
+        return Ok(None);
+    };
+    let model = ts
+        .cloud_model
+        .clone()
+        .or_else(|| cfg.models.values().next().map(|m| m.slug.clone()))
+        .ok_or("the selected cloud provider has no models configured")?;
+    Ok(Some((cfg, key, model)))
+}
+
+/// LOC-3: translate one text through the configured routing. Content never
+/// reaches the log; only counts, locale and backend names do. Cloud routing
+/// without consent is refused by the engine (see translation.rs).
+#[tauri::command]
+pub async fn ui_translate(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    service: State<'_, crate::translation::TranslationService>,
+    request_id: String,
+    text: String,
+    target_locale: String,
+) -> Result<crate::translation::TranslationOutcome, String> {
+    guard(&webview)?;
+    if request_id.is_empty() || request_id.len() > 128 {
+        return Err("invalid request id".into());
+    }
+    if text.len() > 64 * 1024 {
+        return Err("translation text is limited to 64 KiB".into());
+    }
+    let snapshot = settings.get();
+    let ts = snapshot.translation.clone();
+
+    let local_target = translation_local_target(&snapshot, &ts);
+    let local_ready = local_target.is_some();
+    let cloud_target = translation_cloud_target(&app, &snapshot, &ts)?;
+    let cloud_ready = cloud_target.is_some();
+
+    // Manual routing resolves the concrete backend here; the engine enforces
+    // the consent rule for manual cloud backends.
+    let manual_backend = if ts.routing == crate::translation::TranslationRoutingMode::Manual {
+        let raw = ts
+            .manual_provider
+            .as_deref()
+            .ok_or("manual routing selected but no provider is set")?;
+        let target = crate::translation::parse_manual_provider(raw)?;
+        Some(match target {
+            ManualTarget::LocalOllama => Backend::Local("ollama".to_string()),
+            ManualTarget::LocalLmStudio => Backend::Local("lmstudio".to_string()),
+            ManualTarget::Api(id) => {
+                let configured = cloud_target
+                    .as_ref()
+                    .map(|(cfg, _, _)| cfg.id == id)
+                    .unwrap_or(false);
+                if !configured {
+                    return Err(format!(
+                        "manual provider 'api:{id}' is not configured or has no stored key"
+                    ));
+                }
+                Backend::Cloud { provider_id: id }
+            }
+        })
+    } else {
+        None
+    };
+
+    // Part of the cache key: a configuration change invalidates results.
+    let context = format!(
+        "local={}:{}|cloud={}:{}|manual={}",
+        ts.local_provider.as_deref().unwrap_or("-"),
+        ts.local_model.as_deref().unwrap_or("-"),
+        ts.cloud_provider_id.as_deref().unwrap_or("-"),
+        ts.cloud_model.as_deref().unwrap_or("-"),
+        ts.manual_provider.as_deref().unwrap_or("-"),
+    );
+
+    let system = crate::translation::translation_system_prompt(&target_locale);
+    let client = reqwest::Client::new();
+    let local_for_caller = local_target.clone();
+    let cloud_for_caller = cloud_target.clone();
+
+    service.register_job(&request_id);
+    let caller = move |backend: Backend, segment: String| {
+        let client = client.clone();
+        let local = local_for_caller.clone();
+        let cloud = cloud_for_caller.clone();
+        let system = system.clone();
+        async move {
+            match backend {
+                Backend::Local(runtime) => {
+                    let (rt, base, model) = local
+                        .as_ref()
+                        .ok_or("no local translation provider is configured")?;
+                    if *rt != runtime {
+                        return Err("local runtime changed mid-request".into());
+                    }
+                    crate::translation::translate_via_local(
+                        &client, &runtime, base, model, &system, &segment,
+                    )
+                    .await
+                }
+                Backend::Cloud { provider_id } => {
+                    let (cfg, key, model) = cloud
+                        .as_ref()
+                        .ok_or("no cloud translation provider is configured")?;
+                    if cfg.id != provider_id {
+                        return Err("cloud provider changed mid-request".into());
+                    }
+                    let base = crate::api_providers::effective_base_url(cfg)?;
+                    crate::translation::translate_via_cloud(
+                        &client, &base, key, model, &system, &segment,
+                    )
+                    .await
+                }
+            }
+        }
+    };
+    let result = {
+        let req = crate::translation::TranslateRequest {
+            request_id: &request_id,
+            text: &text,
+            target_locale: &target_locale,
+            settings: &ts,
+            context: &context,
+            local_ready,
+            cloud_ready,
+            manual_backend,
+        };
+        service.translate(req, caller).await
+    };
+    service.finish_job(&request_id);
+    match &result {
+        Ok(outcome) => {
+            let backend = if outcome.backend.is_empty() {
+                "none"
+            } else {
+                &outcome.backend
+            };
+            let _ = crate::app_log::write(
+                "translation",
+                &format!(
+                    "request {request_id}: {} chars -> {} via {backend} (cached {}, fallback {}, protected_only {})",
+                    text.chars().count(),
+                    target_locale,
+                    outcome.cached,
+                    outcome.fallback_used,
+                    outcome.protected_only
+                ),
+            );
+        }
+        Err(err) => {
+            let _ = crate::app_log::write(
+                "translation",
+                &format!("request {request_id}: failed ({err})"),
+            );
+        }
+    }
+    result
+}
+
+/// Cancel a running translation request. Returns false when the request is
+/// unknown or already finished.
+#[tauri::command]
+pub fn ui_translate_cancel(
+    webview: Webview,
+    service: State<'_, crate::translation::TranslationService>,
+    request_id: String,
+) -> Result<bool, String> {
+    guard(&webview)?;
+    Ok(service.cancel(&request_id))
+}
+
+/// Drop every cached translation; returns how many entries were removed.
+#[tauri::command]
+pub fn ui_translation_cache_clear(
+    webview: Webview,
+    service: State<'_, crate::translation::TranslationService>,
+) -> Result<usize, String> {
+    guard(&webview)?;
+    Ok(service.cache_clear())
+}
+
+/// Availability snapshot for the Settings → Translation section. Reports
+/// configuration only (no network probe); the key is reported as a boolean,
+/// never as a value. Reachability is checked at translate time and reported
+/// through errors.
+#[tauri::command]
+pub fn ui_translation_probe(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+) -> Result<serde_json::Value, String> {
+    guard(&webview)?;
+    let snapshot = settings.get();
+    let ts = snapshot.translation.clone();
+    let local = translation_local_target(&snapshot, &ts).map(
+        |(runtime, base, model)| {
+            serde_json::json!({"runtime": runtime, "url": base, "model": model})
+        },
+    );
+    let cloud = match translation_cloud_target(&app, &snapshot, &ts) {
+        Ok(Some((cfg, _key, model))) => serde_json::json!({
+            "provider_id": cfg.id,
+            "model": model,
+            "has_key": true
+        }),
+        Ok(None) => serde_json::Value::Null,
+        Err(err) => serde_json::json!({"error": err}),
+    };
+    Ok(serde_json::json!({
+        "routing": ts.routing.as_str(),
+        "consent": ts.cloud_consent,
+        "local": local,
+        "cloud": cloud,
+    }))
 }
 
 /// Persist the user's deliberate mode preference. This affects presentation
@@ -1465,6 +1750,20 @@ pub async fn ui_adapter_finish_inspector(
     }
     webprov::unmount_if_any(&app, &state);
     Ok(adapter)
+}
+
+/// v1.6.0: re-run the parked provider send after the user cleared a consent
+/// wall / CAPTCHA or re-authenticated an expired session. Fire-and-forget —
+/// the runtime's own event contract reports the outcome.
+#[tauri::command]
+pub fn ui_provider_resume_verification(
+    webview: Webview,
+    app: AppHandle,
+    state: State<'_, Arc<WebviewState>>,
+) -> Result<(), String> {
+    guard(&webview)?;
+    webprov::resume_after_verification(&app, &state);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2039,6 +2338,7 @@ pub async fn ui_provider_probe(
             hub.inner(),
             relay.inner(),
             &provider_id,
+            "coding",
         )?;
         let Provider::Web(w) = &mut provider else {
             return Err("the READY check is available for browser providers only".into());
@@ -2322,6 +2622,117 @@ pub fn ui_api_provider_remove(
     })?;
     let key_removed = api_key_store(&app)?.remove(&id).is_ok();
     Ok(json!({"removed": id, "key_removed": key_removed}))
+}
+
+fn model_catalogue_store(app: &AppHandle) -> Result<crate::api_providers::ModelCatalogueStore, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(crate::api_providers::ModelCatalogueStore::new(&dir))
+}
+
+/// Static provider options plus the on-disk discovered-model cache. The picker
+/// uses this to show what can be configured and which models were last seen,
+/// with freshness stamps so a stale cache is never mistaken for current.
+#[tauri::command]
+pub fn ui_catalogue(
+    webview: Webview,
+    app: AppHandle,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let cached = model_catalogue_store(&app)?.load()?;
+    Ok(json!({
+        "providers": crate::api_providers::CATALOG,
+        "cached": cached,
+    }))
+}
+
+/// Probe a saved API provider and merge the discovered models into the on-disk
+/// catalogue, stamping them with the current time and clearing staleness.
+/// The saved key is read from the credential store and never returned.
+#[tauri::command]
+pub async fn ui_refresh_providers(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    id: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let cfg = settings
+        .get()
+        .providers
+        .api
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("API provider not found")?;
+    let identity = crate::api_providers::endpoint_identity(&cfg);
+    let key = api_key_store(&app)?
+        .get(&id, &identity)?
+        .ok_or("no API key is saved for this provider")?;
+    let probe = crate::api_providers::probe_models(&cfg, &key).await;
+    if probe.status != "connected" {
+        return Ok(json!({
+            "status": probe.status,
+            "message": probe.message,
+            "models": [],
+            "provider_id": id,
+        }));
+    }
+    let mut catalogue = model_catalogue_store(&app)?.load()?;
+    catalogue.entries.retain(|e| e.provider_id != id);
+    let now = crate::api_providers::now_secs();
+    for slug in &probe.models {
+        catalogue.entries.push(crate::api_providers::ModelRecord {
+            provider_id: id.clone(),
+            slug: slug.clone(),
+            name: slug.clone(),
+            synced_at: now,
+            stale: false,
+        });
+    }
+    model_catalogue_store(&app)?.mark_synced(&id, &mut catalogue)?;
+    Ok(json!({
+        "status": "connected",
+        "message": probe.message,
+        "models": probe.models,
+        "provider_id": id,
+    }))
+}
+
+/// Health check for one specific model: re-probe the provider and confirm the
+/// slug is listed. Nothing is persisted and no key is returned to the UI.
+#[tauri::command]
+pub async fn ui_probe_model(
+    webview: Webview,
+    app: AppHandle,
+    settings: State<'_, SettingsStore>,
+    id: String,
+    slug: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let cfg = settings
+        .get()
+        .providers
+        .api
+        .into_iter()
+        .find(|p| p.id == id)
+        .ok_or("API provider not found")?;
+    let identity = crate::api_providers::endpoint_identity(&cfg);
+    let key = api_key_store(&app)?
+        .get(&id, &identity)?
+        .ok_or("no API key is saved for this provider")?;
+    let probe = crate::api_providers::probe_models(&cfg, &key).await;
+    let known = probe.models.iter().any(|m| m == &slug);
+    Ok(json!({
+        "ok": probe.status == "connected" && known,
+        "message": if known {
+            format!("model {slug} is available")
+        } else if probe.status != "connected" {
+            probe.message
+        } else {
+            format!("model {slug} is not listed by the provider")
+        },
+        "model": slug,
+        "provider_id": id,
+    }))
 }
 
 #[tauri::command]
@@ -2761,6 +3172,9 @@ pub fn ui_task_start(
     skill_budget: usize,
     request_id: String,
     context: Option<crate::context::Options>,
+    // Localization Phase 4: explicit per-message reply-language override
+    // (BCP-47 tag). Empty or invalid tags normalize to None.
+    language_override: Option<String>,
 ) -> Result<String, String> {
     guard(&webview)?;
     if request_id.len() != 32 || !request_id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -2815,6 +3229,7 @@ pub fn ui_task_start(
         hub.inner(),
         relay.inner(),
         &provider_id,
+        "coding",
     )?;
     let context_selection = prepare_context(
         &ws,
@@ -2842,6 +3257,21 @@ pub fn ui_task_start(
     let task_id = uuid::Uuid::new_v4().simple().to_string();
     let response_task_id = task_id.clone();
     let conversation_id = task_id.clone();
+    // Create the task record NOW, synchronously, before spawning the agent:
+    // the sidebar refresh that follows this invoke reads real data, and a
+    // later failure can never leave the UI waiting for a record that arrives
+    // late. The agent run below re-reads it (create-or-load).
+    let ws_name = ws.display_name();
+    if let Err(e) = history.create_task_in_conversation_with_identity(
+        &task_id,
+        &conversation_id,
+        prompt.lines().next().unwrap_or("task"),
+        &ws_name,
+        &provider.describe(),
+        Some(&ws.identity()),
+    ) {
+        return Err(format!("history error: {e}"));
+    }
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
     let shared = Arc::new(AgentShared {
         cmd_tx,
@@ -2866,6 +3296,11 @@ pub fn ui_task_start(
         webview_state: webview_state.inner().clone(),
         shared,
         prior_entries: Vec::new(),
+        language_override: language_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty() && crate::settings::is_valid_locale_tag(tag))
+            .map(str::to_string),
     };
     let _ = app.emit(
         crate::agent::EVT,
@@ -2896,6 +3331,7 @@ fn build_authoring_provider(
             Ok(Provider::Local(LocalProvider::new_authoring(
                 LocalKind::Ollama,
                 cfg,
+                "coding",
             )))
         }
         "lmstudio" => {
@@ -2907,6 +3343,7 @@ fn build_authoring_provider(
             Ok(Provider::Local(LocalProvider::new_authoring(
                 LocalKind::LmStudio,
                 cfg,
+                "coding",
             )))
         }
         "manual" => Ok(Provider::Manual(ManualProvider::new_authoring(
@@ -2919,6 +3356,9 @@ fn build_authoring_provider(
     }
 }
 
+/// `mode` selects the per-mode model (`coding`, `study`, …). When a provider
+/// has no model for that mode but has models for another mode, the first
+/// configured model is used so already-saved providers keep working.
 fn build_provider(
     app: &AppHandle,
     settings: &Settings,
@@ -2927,6 +3367,7 @@ fn build_provider(
     hub: &Arc<BridgeHub>,
     relay: &Arc<crate::providers::RelaySlot>,
     provider_id: &str,
+    mode: &str,
 ) -> Result<Provider, String> {
     if let Some(profile_id) = provider_id.strip_prefix("web:") {
         let profile = settings
@@ -2966,7 +3407,7 @@ fn build_provider(
             .find(|p| p.id == api_id)
             .cloned()
             .ok_or("API provider not found")?;
-        if cfg.model.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        if cfg.models.is_empty() {
             return Err(
                 "no model selected for this API provider — choose one in Settings → Providers → API providers"
                     .into(),
@@ -2977,7 +3418,7 @@ fn build_provider(
             "no API key is saved for this provider — add one in Settings → Providers → API providers",
         )?;
         return Ok(Provider::Api(Box::new(
-            crate::api_providers::ApiProvider::new(LocalTarget::App(app.clone()), cfg, key)?,
+            crate::api_providers::ApiProvider::new(LocalTarget::App(app.clone()), cfg, key, mode)?,
         )));
     }
     match provider_id {
@@ -2991,6 +3432,7 @@ fn build_provider(
                 app.clone(),
                 LocalKind::Ollama,
                 cfg,
+                mode,
             )))
         }
         "lmstudio" => {
@@ -3003,6 +3445,7 @@ fn build_provider(
                 app.clone(),
                 LocalKind::LmStudio,
                 cfg,
+                mode,
             )))
         }
         "manual" => Ok(Provider::Manual(ManualProvider::new(
@@ -3017,6 +3460,15 @@ fn build_provider(
 pub struct StudyAskDocument {
     title: String,
     text: String,
+}
+
+/// One screenshot attached to a Study question. The renderer sends the
+/// annotated image as a PNG data URL plus its source/crop/annotation label.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyAskScreenshot {
+    data_url: String,
+    label: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -3098,6 +3550,7 @@ pub async fn ui_study_ask(
     question: String,
     document: Option<StudyAskDocument>,
     history: Vec<StudyAskTurn>,
+    screenshots: Option<Vec<StudyAskScreenshot>>,
 ) -> Result<String, String> {
     guard(&webview)?;
     if session.get() != crate::session_mode::SessionMode::Study {
@@ -3119,6 +3572,35 @@ pub async fn ui_study_ask(
     if question.chars().count() > 8_000 {
         return Err("This question is longer than 8,000 characters. Shorten it and try again.".into());
     }
+    // Screenshots: at most 4 images per question, each at most 8 MB decoded.
+    // The images are parsed here and travel only with this request; nothing is
+    // written to disk and the whole PDF is never attached automatically.
+    const STUDY_SCREENSHOT_MAX: usize = 4;
+    const STUDY_SCREENSHOT_MAX_BYTES: usize = 8 * 1024 * 1024;
+    let screenshots = screenshots.unwrap_or_default();
+    if screenshots.len() > STUDY_SCREENSHOT_MAX {
+        return Err(format!(
+            "Attach at most {STUDY_SCREENSHOT_MAX} screenshots to one question."
+        ));
+    }
+    let mut images: Vec<crate::providers::ScreenshotImage> = Vec::with_capacity(screenshots.len());
+    let mut screenshot_labels: Vec<String> = Vec::with_capacity(screenshots.len());
+    for shot in &screenshots {
+        let image = crate::providers::parse_image_data_url(&shot.data_url)?;
+        use base64::Engine as _;
+        let decoded_len = base64::engine::general_purpose::STANDARD
+            .decode(image.data.as_bytes())
+            .map_err(|_| "A screenshot image is not valid base64.".to_string())?
+            .len();
+        if decoded_len > STUDY_SCREENSHOT_MAX_BYTES {
+            return Err(
+                "A screenshot image is larger than 8 MB. Crop it or capture a smaller region."
+                    .into(),
+            );
+        }
+        images.push(image);
+        screenshot_labels.push(study_clamp(shot.label.trim(), 500));
+    }
     let settings_snapshot = settings.get();
     let mut provider = build_provider(
         &app,
@@ -3128,16 +3610,37 @@ pub async fn ui_study_ask(
         hub.inner(),
         relay.inner(),
         &provider_id,
+        "study",
     )?;
     let mut prompt = String::from(
         "You are Neelima's Study tutor. Explain clearly and accurately for a student. When study material is supplied, ground the answer in it and say plainly when that material does not cover the question. Never invent citations, page numbers or sources. Do not present outside facts as textbook content.",
     );
+    // AI Language Instruction Layer (localization Phase 1): detect the
+    // student's language from the question itself and add the response-
+    // language block right after the app-owned tutor instruction — never
+    // over the user's question or the study material.
+    prompt.push_str(&crate::ai_language::task_language_block(
+        settings_snapshot.ai_language.response_mode,
+        &settings_snapshot.language,
+        &settings_snapshot.ai_language.preferred_response_language,
+        &question,
+    ));
     if let Some(doc) = document.as_ref() {
         prompt.push_str(&format!(
             "\n\n--- Study material: {} ---\n{}\n--- End of study material ---",
             study_clamp(doc.title.trim(), 160),
             study_clamp(&doc.text, STUDY_DOCUMENT_MAX_CHARS)
         ));
+    }
+    if !screenshot_labels.is_empty() {
+        let mut section = format!(
+            "\n\n--- Attached screenshots ({}) ---\nThe images are attached to this message in order. Use them as the student's visual material. Never claim to see a whole document from a screenshot; if the answer needs content outside the images, say so.",
+            screenshot_labels.len()
+        );
+        for (index, label) in screenshot_labels.iter().enumerate() {
+            section.push_str(&format!("\nScreenshot {}: {}", index + 1, label));
+        }
+        prompt.push_str(&section);
     }
     let recent: Vec<&StudyAskTurn> = history.iter().rev().take(STUDY_HISTORY_TURNS).collect();
     if !recent.is_empty() {
@@ -3223,12 +3726,13 @@ pub async fn ui_study_ask(
     }
     let (request_id, cancel) = study_request.begin();
     let sent = provider
-        .send(
+        .send_with_images(
             &task_id,
             &conversation,
             &prompt,
             true,
             crate::outbound::SendKind::UserFollowUp,
+            &images,
         )
         .await;
     // Capture the provider session this send used, so cleanup targets it and
@@ -3297,6 +3801,8 @@ pub fn ui_task_continue(
     context: Option<crate::context::Options>,
     skill_ids: Vec<String>,
     skill_budget: usize,
+    // Localization Phase 4: explicit per-message reply-language override.
+    language_override: Option<String>,
 ) -> Result<String, String> {
     guard(&webview)?;
     if request_id.len() != 32 || !request_id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -3348,6 +3854,7 @@ pub fn ui_task_continue(
         hub.inner(),
         relay.inner(),
         &provider_id,
+        "coding",
     )?;
     let context_options = context
         .map(|c| {
@@ -3387,19 +3894,30 @@ pub fn ui_task_continue(
             ),
         );
     }
-    let new_task_id = uuid::Uuid::new_v4().simple().to_string();
-    let response_task_id = new_task_id.clone();
+    // Activity bump BEFORE spawning: the sidebar refresh that follows this
+    // invoke sorts by last activity, so the continued conversation bubbles to
+    // the top immediately. The agent run re-opens the record afterwards.
+    let mut continued = source_task.clone();
+    continued.status = "running".into();
+    continued.ended_ms = None;
+    continued.updated_ms = Some(crate::history::now_ms());
+    continued.provider = provider.describe();
+    let _ = history.update_task(&continued);
+    // Continue IN PLACE: the conversation's existing record is reused, so one
+    // conversation stays one history row no matter how many messages are
+    // sent into it. No per-message task record is minted anymore.
+    let response_task_id = task_id.clone();
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
     let shared = Arc::new(AgentShared {
         cmd_tx,
         cmd_rx: std::sync::Mutex::new(Some(cmd_rx)),
         state: std::sync::Mutex::new(crate::agent::AgentState::Idle),
-        task_id: std::sync::Mutex::new(Some(new_task_id.clone())),
+        task_id: std::sync::Mutex::new(Some(response_task_id.clone())),
     });
     *active_guard = Some(shared.clone());
     let input = AgentInput {
         app: app.clone(),
-        task_id: new_task_id,
+        task_id: response_task_id.clone(),
         conversation_id,
         prompt,
         skill_context,
@@ -3412,6 +3930,11 @@ pub fn ui_task_continue(
         webview_state: webview_state.inner().clone(),
         shared,
         prior_entries: prior,
+        language_override: language_override
+            .as_deref()
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty() && crate::settings::is_valid_locale_tag(tag))
+            .map(str::to_string),
     };
     let _ = app.emit(
         crate::agent::EVT,
@@ -3590,6 +4113,33 @@ pub fn ui_diagnostics_log(
         .take(48)
         .collect();
     let message: String = message.chars().take(8 * 1024).collect();
+    // A crashing render used to push the same window.error into the log dozens
+    // of times a second, which read as random junk in the console. Collapse
+    // identical bursts: keep the first line, swallow identical repeats inside
+    // a 2s window, re-write every 25th repeat, summarize the burst when a
+    // different message arrives.
+    static DIAG_DEDUPE: std::sync::Mutex<crate::diag_dedupe::DiagDedupe> =
+        std::sync::Mutex::new(crate::diag_dedupe::DiagDedupe::new());
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let key = format!("{level}\u{1}{source}\u{1}{message}");
+    let mut dedupe = match DIAG_DEDUPE.lock() {
+        Ok(lock) => lock,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    match dedupe.record(&key, now_ms) {
+        crate::diag_dedupe::DiagAction::Suppress => return Ok(()),
+        crate::diag_dedupe::DiagAction::WriteWithBurst(times) => {
+            let _ = crate::app_log::write(
+                "frontend-console",
+                &format!("previous message repeated {times} time(s)"),
+            );
+        }
+        crate::diag_dedupe::DiagAction::Write => {}
+    }
+    drop(dedupe);
     crate::app_log::write(
         "frontend-console",
         &format!("[{level}] [{}] {message}", if source.is_empty() { "ui" } else { &source }),
@@ -3616,6 +4166,133 @@ pub fn ui_diagnostics_report(webview: Webview) -> Result<Value, String> {
         "content": report.content,
         "log_lines": report.log_lines,
     }))
+}
+
+/// Open the Neelima GitHub issue tracker for a critical error the user hit.
+///
+/// The frontend supplies only a short title and the raw error text; the URL is
+/// assembled HERE so a compromised or buggy caller can never make Neelima open
+/// an arbitrary address. The host and repository path are fixed constants and
+/// the user-chosen strings travel only as percent-encoded query parameters.
+/// The report body carries no log content by default — the user copies the log
+/// separately (Privacy → review before sharing), so nothing is sent anywhere
+/// without two explicit user actions.
+#[tauri::command]
+pub fn ui_issue_reporter_open(
+    webview: Webview,
+    app: AppHandle,
+    title: String,
+    detail: String,
+) -> Result<String, String> {
+    use tauri_plugin_opener::OpenerExt;
+
+    guard(&webview)?;
+
+    const ISSUE_TRACKER: &str = "https://github.com/abhinavdatta/Neelima/issues";
+    // GitHub rejects very long GET bodies; keep the prefill comfortable but bounded.
+    const MAX_TITLE: usize = 120;
+    const MAX_DETAIL: usize = 1800;
+
+    let clean_title = printable_oneline(&title).chars().take(MAX_TITLE).collect::<String>();
+    let clean_detail = printable_multiline(&detail).chars().take(MAX_DETAIL).collect::<String>();
+
+    let mut body = String::with_capacity(clean_detail.len() + 512);
+    body.push_str("## What went wrong\n\n");
+    body.push_str(&clean_detail);
+    body.push_str("\n\n## Environment\n\n");
+    body.push_str(&format!("- Neelima: v{}\n", env!("CARGO_PKG_VERSION")));
+    body.push_str(&format!("- OS: {} ({})\n", std::env::consts::OS, std::env::consts::ARCH));
+    body.push_str(&format!(
+        "- Reported at: {} (local time, unix ms {})\n",
+        local_timestamp(),
+        timestamp_unix_ms()
+    ));
+    body.push_str("\n## Steps to reproduce\n\n1. \n\n## Notes\n\n(Paste the copied error log below if it helps — remove anything you do not want to share first.)\n");
+
+    let url = format!(
+        "{}/new?title={}&body={}",
+        ISSUE_TRACKER,
+        percent_encode(&clean_title),
+        percent_encode(&body)
+    );
+    // Defense in depth: the format! above could only produce this host, but a
+    // re-check keeps the guarantee true even if this code is refactored later.
+    if !url.starts_with(ISSUE_TRACKER) {
+        return Err("refusing to open an unexpected issue-tracker address".into());
+    }
+    app.opener()
+        .open_url(url.clone(), None::<&str>)
+        .map_err(|error| format!("could not open the browser: {error}"))?;
+    Ok(url)
+}
+
+fn printable_oneline(value: &str) -> String {
+    let collapsed: String = value
+        .chars()
+        .map(|character| if character.is_control() { ' ' } else { character })
+        .collect();
+    collapsed.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn printable_multiline(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_control() || *character == '\n')
+        .collect()
+}
+
+/// Percent-encode a query component: everything outside the RFC 3986
+/// unreserved set is escaped, including '&' and '=' so the prefill cannot
+/// inject extra parameters.
+fn percent_encode(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                encoded.push(*byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    encoded
+}
+
+fn timestamp_unix_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or_default()
+}
+
+/// A local wall-clock timestamp without pulling in a date library: the log
+/// format uses unix milliseconds elsewhere, so the ISO date here is derived
+/// from the same clock with a plain civil-from-days conversion.
+fn local_timestamp() -> String {
+    let millis = timestamp_unix_ms();
+    let secs = (millis / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    // Civil-from-days (Howard Hinnant's algorithm) for a UTC date; the label
+    // says UTC rather than pretending a timezone the app cannot know.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        y,
+        m,
+        d,
+        rem / 3600,
+        (rem % 3600) / 60,
+        rem % 60
+    )
 }
 
 #[tauri::command]
@@ -3723,6 +4400,34 @@ pub fn ui_history_open(
     history.read_transcript(&task_id, 400)
 }
 
+/// Open a whole conversation as one history: every task record that shares
+/// the conversation id (legacy conversations may hold several) plus their
+/// merged transcript in chronological order. This is the read path that
+/// keeps one conversation looking like one conversation in the UI.
+#[tauri::command]
+pub fn ui_history_open_conversation(
+    webview: Webview,
+    history: State<'_, Arc<HistoryStore>>,
+    conversation_id: String,
+) -> Result<crate::history::ConversationTranscript, String> {
+    guard(&webview)?;
+    history.read_conversation(&conversation_id, 400)
+}
+
+/// Transcript-level search: tasks whose persisted entries mention the query
+/// (case-insensitive), newest first. Title/workspace search stays in
+/// `ui_search_tasks`; this powers association views such as the Checkpoints
+/// page linking a checkpoint id back to the discussions that mention it.
+#[tauri::command]
+pub fn ui_history_search_transcripts(
+    webview: Webview,
+    history: State<'_, Arc<HistoryStore>>,
+    q: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    Ok(json!(history.find_tasks_mentioning(&q, 200, 400)))
+}
+
 #[tauri::command]
 pub fn ui_search_tasks(
     webview: Webview,
@@ -3773,9 +4478,21 @@ pub fn ui_task_rename(
 pub fn ui_task_delete(
     webview: Webview,
     history: State<'_, Arc<HistoryStore>>,
+    active: State<'_, ActiveAgent>,
     id: String,
 ) -> Result<Value, String> {
     guard(&webview)?;
+    // BUG-0008: deleting the record a running agent is appending to would let
+    // the next append recreate the directory and the finalize rewrite its
+    // metadata — a zombie conversation. Refuse; the user can stop the task
+    // first, then delete.
+    if let Some(message) = crate::agent::deletion_blocked(
+        &active,
+        &[id.as_str()],
+        "stop the active task before deleting this conversation",
+    ) {
+        return Err(message);
+    }
     history.delete_task(&id)?;
     Ok(json!({"removed": id}))
 }
@@ -5642,6 +6359,7 @@ mod context_consent_tests {
     use crate::history::{HistoryStore, TranscriptEntry};
     use crate::settings::Settings;
     use crate::workspace::Workspace;
+    use std::collections::BTreeMap;
     use std::fs;
 
     /// The real issuance path: raise a confirmation, then approve it (which is
@@ -5714,7 +6432,7 @@ mod context_consent_tests {
             kind: "custom".into(),
             name: "Custom\rAPI".into(),
             base_url: None,
-            model: None,
+            models: BTreeMap::new(),
             max_tokens: None,
             timeout_secs: None,
         });
@@ -5910,4 +6628,179 @@ mod context_consent_tests {
         assert_eq!(selection.files.len(), 1);
         fs::remove_dir_all(dir).ok();
     }
+}
+
+/* ==================================================================== */
+/* .nelanguage language packs — localization Phase 2/7. Thin wrappers    */
+/* over crate::language_packs (Tauri-free core, unit-tested there).      */
+/* ==================================================================== */
+
+fn packs_root(app: &AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("language-packs"))
+}
+
+/// Install one .nelanguage pack from the raw bytes the UI file picker read.
+/// The Rust side re-validates everything (sizes, paths, executable content,
+/// manifest schema) — the frontend validation is convenience, never trust.
+#[tauri::command]
+pub fn ui_language_pack_install(
+    webview: Webview,
+    app: AppHandle,
+    bytes: Vec<u8>,
+    file_name: String,
+) -> Result<crate::language_packs::PackManifest, String> {
+    guard(&webview)?;
+    if bytes.is_empty() {
+        return Err("no pack data arrived".into());
+    }
+    if bytes.len() as u64 > crate::language_packs::PACK_MAX_TOTAL_BYTES {
+        return Err(format!(
+            "the pack is {} bytes, above the {} byte cap",
+            bytes.len(),
+            crate::language_packs::PACK_MAX_TOTAL_BYTES
+        ));
+    }
+    let _ = &file_name; // diagnostics only; never logged with content
+    let root = packs_root(&app)?;
+    let manifest = crate::language_packs::install_at(&root, &bytes)?;
+    let _ = crate::app_log::write(
+        "languages",
+        &format!(
+            "language pack installed: locale={} id={} bytes={}",
+            manifest.locale,
+            manifest.id,
+            bytes.len()
+        ),
+    );
+    Ok(manifest)
+}
+
+/// List installed packs (manifest fields only, no translation content).
+#[tauri::command]
+pub fn ui_language_packs_list(
+    webview: Webview,
+    app: AppHandle,
+) -> Result<Vec<crate::language_packs::LanguagePackInfo>, String> {
+    guard(&webview)?;
+    let root = packs_root(&app)?;
+    Ok(crate::language_packs::list_at(&root))
+}
+
+/// Read one installed pack's translation table for the engine registry.
+#[tauri::command]
+pub fn ui_language_pack_read(
+    webview: Webview,
+    app: AppHandle,
+    locale: String,
+) -> Result<BTreeMap<String, String>, String> {
+    guard(&webview)?;
+    let root = packs_root(&app)?;
+    crate::language_packs::read_at(&root, &locale)
+}
+
+/// Remove one installed pack by id. Refuses unknown ids.
+#[tauri::command]
+pub fn ui_language_pack_remove(webview: Webview, app: AppHandle, id: String) -> Result<(), String> {
+    guard(&webview)?;
+    let root = packs_root(&app)?;
+    crate::language_packs::remove_at(&root, &id)?;
+    let _ = crate::app_log::write("languages", &format!("language pack removed: id={id}"));
+    Ok(())
+}
+
+/// Export a translation table as a .nelanguage archive. The save dialog
+/// decides the destination; the returned value is the written path (or an
+/// empty string when the user cancelled).
+#[tauri::command]
+pub fn ui_language_pack_export(
+    webview: Webview,
+    app: AppHandle,
+    locale: String,
+    display_name: String,
+    payload: Value,
+) -> Result<String, String> {
+    guard(&webview)?;
+    use crate::language_packs::PACK_MAX_FILE_BYTES;
+    let translations: BTreeMap<String, String> = serde_json::from_value(
+        payload
+            .get("translations")
+            .cloned()
+            .unwrap_or(Value::Null),
+    )
+    .map_err(|e| format!("the translation table is not a string map: {e}"))?;
+    if translations.len() > 20_000 {
+        return Err("the translation table is above the 20 000 entry cap".into());
+    }
+    let author = payload
+        .get("author")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Neelima user")
+        .chars()
+        .take(120)
+        .collect::<String>();
+    let description = payload
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .chars()
+        .take(600)
+        .collect::<String>();
+    let version = app
+        .package_info()
+        .version
+        .clone();
+    let bytes = crate::language_packs::build_pack_bytes(
+        &locale,
+        &display_name,
+        &author,
+        &description,
+        &translations,
+        &version.to_string(),
+    )?;
+    if bytes.len() as u64 > PACK_MAX_FILE_BYTES * 2 {
+        return Err("the built pack exceeds the size cap".into());
+    }
+    let default_name = format!("{locale}.nelanguage");
+    let destination = crate::commands_data::save_path_filtered(
+        &app,
+        "Neelima language pack",
+        &["nelanguage"],
+        &default_name,
+        "nelanguage",
+    );
+    let Some(destination) = destination else {
+        return Ok(String::new());
+    };
+    if let Some(parent) = std::path::Path::new(&destination).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let part = format!("{destination}.part");
+    std::fs::write(&part, &bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, &destination).map_err(|e| e.to_string())?;
+    let _ = crate::app_log::write(
+        "languages",
+        &format!("language pack exported: locale={} bytes={}", locale, bytes.len()),
+    );
+    Ok(destination)
+}
+
+/// Drain the OS-forwarded .nelanguage install results queued since the last
+/// call (double-click imports that happened while the Languages page was not
+/// mounted). Returns and clears the queue.
+#[tauri::command]
+pub fn ui_language_pack_pending(
+    webview: Webview,
+    state: State<'_, crate::PendingPacks>,
+) -> Result<Vec<Value>, String> {
+    guard(&webview)?;
+    let mut queue = state
+        .inner()
+        .0
+        .lock()
+        .map_err(|_| "pending pack queue poisoned".to_string())?;
+    Ok(std::mem::take(&mut *queue))
 }

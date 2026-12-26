@@ -20,8 +20,35 @@ async function refresh() {
   $('mode-state').textContent = s.permissionMode === 'workspace_auto_write' ? 'Automatic workspace writes*' : 'Approve each modification';
   $('sites-state').textContent = [...(s.enabledSites || []), ...(s.genericSites?.length ? [`${s.genericSites.length} custom`] : [])].join(', ') || 'None';
   $('paused').checked = Boolean(s.paused);
+  await refreshLanguage();
   await refreshActivity();
 }
+async function refreshLanguage() {
+  const i18n = globalThis.NeelimaExtI18n;
+  if (!i18n || !$('language-section')) return;
+  const response = await send({ type: 'NEELIMA_GET_LANGUAGE' });
+  const policy = response?.policy || null;
+  const lang = policy?.language || '';
+  // Localize the section with the app's own language policy.
+  $('lang-title').textContent = i18n.t('languageTitle', lang);
+  $('lang-hint').textContent = i18n.t('languageHint', lang);
+  $('lang-assist-label').textContent = i18n.t('assistance', lang);
+  $('lang-assist-hint').textContent = i18n.t('assistanceHint', lang);
+  $('lang-app-label').textContent = i18n.t('appLanguage', lang);
+  $('lang-mode-label').textContent = i18n.t('responseMode', lang);
+  $('lang-preferred-label').textContent = i18n.t('preferred', lang);
+  $('lang-change-hint').textContent = i18n.t('changeInApp', lang);
+  $('lang-app-state').textContent = policy?.language || '—';
+  const mode = policy?.ai_language?.response_mode || '';
+  $('lang-mode-state').textContent = mode ? i18n.t(`mode.${mode === 'match_message' ? 'match' : mode === 'application_language' ? 'app' : 'preferred'}`, lang) : '—';
+  $('lang-preferred-state').textContent = policy?.ai_language?.preferred_response_language || '—';
+  $('language-assistance').checked = response?.settings?.languageAssistance !== false;
+  const stale = $('lang-stale');
+  if (policy && response?.stale) stale.textContent = i18n.t('stale', lang);
+  else if (!policy) stale.textContent = i18n.t('policyUnavailable', lang) + (response?.error ? ` (${response.error})` : '');
+  else stale.textContent = '';
+}
+
 async function refreshActivity() {
   const list = $('activity-list');
   if (!list) return;
@@ -71,6 +98,10 @@ $('export-diagnostics').addEventListener('click', async () => {
     link.href = url; link.download = `neelima-extension-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
     link.click(); URL.revokeObjectURL(url); result.textContent = 'Diagnostic report exported. It contains operational metadata, not prompt or file contents.';
   } catch (error) { result.textContent = error?.message || 'Could not export diagnostics.'; }
+});
+$('language-assistance').addEventListener('change', async event => {
+  await send({ type: 'NEELIMA_SET_LANGUAGE_ASSISTANCE', enabled: event.target.checked });
+  await refreshLanguage();
 });
 $('open-options').addEventListener('click', () => chrome.runtime.openOptionsPage());
 $('paused').addEventListener('change', async event => {

@@ -1,6 +1,7 @@
 //! Per-task transcript persistence: append-only JSONL on disk, never held fully
 //! in memory. Task metadata lives in a small meta.json per task directory.
 
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -99,6 +100,26 @@ pub struct TaskMeta {
     pub status: String,
     #[serde(default)]
     pub iterations: u32,
+    /// Last activity timestamp (ms). Set when a conversation continues in
+    /// place; history listings sort by it so an old conversation that receives
+    /// a new message bubbles back to the top. Absent on legacy/untouched rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_ms: Option<u64>,
+    /// Data Controls provenance: set only on tasks reconstructed from a
+    /// `.nelarchive` import. Absent on native tasks, so the UI can badge
+    /// imported history and deletion can target it; `skip_serializing_if`
+    /// keeps legacy meta.json files byte-compatible.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportInfo>,
+}
+
+/// Provenance of a task imported from a portable conversation archive.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportInfo {
+    pub imported_at: u64,
+    pub archive: String,
+    pub original_id: String,
+    pub original_conversation_id: String,
 }
 
 pub fn valid_task_id(id: &str) -> bool {
@@ -116,6 +137,18 @@ pub struct HistoryStore {
     root: PathBuf,
     next_id: Mutex<u64>,
     transcript_lock: Mutex<()>,
+    /// BUG-0008/BUG-0014: ids deleted during this process's lifetime. A
+    /// tombstoned id cannot be recreated by transcript appends or lifecycle
+    /// metadata writes (the resurrection paths); see `delete_task`.
+    deleted: Mutex<HashSet<String>>,
+}
+
+/// A conversation opened as one history: its task records (oldest first) and
+/// the merged transcript. Returned by `ui_history_open_conversation`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ConversationTranscript {
+    pub tasks: Vec<TaskMeta>,
+    pub entries: Vec<TranscriptEntry>,
 }
 
 impl HistoryStore {
@@ -126,6 +159,7 @@ impl HistoryStore {
             root,
             next_id: Mutex::new(next_id),
             transcript_lock: Mutex::new(()),
+            deleted: Mutex::new(HashSet::new()),
         }
     }
 
@@ -210,6 +244,8 @@ impl HistoryStore {
             provider: provider.to_string(),
             status: "running".into(),
             iterations: 0,
+            updated_ms: None,
+            import: None,
         };
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         std::fs::write(
@@ -220,9 +256,19 @@ impl HistoryStore {
         Ok(meta)
     }
 
+    /// Persist task metadata. BUG-0008/BUG-0014: this is the agent lifecycle
+    /// finalization write (`finish`, `fail_if_running`), so it refuses to
+    /// recreate metadata for a task deleted during this process's lifetime —
+    /// otherwise a finalize racing a deletion would resurrect a zombie record.
+    /// The transcript lock is held across the tombstone check and the write so
+    /// the decision is atomic against `delete_task`.
     pub fn update_task(&self, meta: &TaskMeta) -> Result<(), String> {
         if !valid_task_id(&meta.id) {
             return Err("invalid task ID".into());
+        }
+        let _lock = self.transcript_lock.lock().unwrap();
+        if self.deleted.lock().unwrap().contains(&meta.id) {
+            return Err("task was deleted; refusing to recreate its metadata".into());
         }
         let dir = self.task_dir(&meta.id);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -325,9 +371,17 @@ impl HistoryStore {
         Ok(true)
     }
 
+    /// Append one transcript line. Caller MUST hold `transcript_lock` (both
+    /// public entry points do), so the tombstone check below is atomic against
+    /// `delete_task`, which tombstones and removes under the same lock.
+    /// BUG-0008/BUG-0014: without this check a running agent's next append
+    /// recreated the deleted task directory as a bare `transcript.jsonl`.
     fn append_unlocked(&self, task_id: &str, entry: &TranscriptEntry) -> Result<(), String> {
         if !valid_task_id(task_id) {
             return Err("invalid task ID".into());
+        }
+        if self.deleted.lock().unwrap().contains(task_id) {
+            return Err("task was deleted; refusing to recreate its transcript".into());
         }
         let dir = self.task_dir(task_id);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -341,7 +395,9 @@ impl HistoryStore {
         f.write_all(&line).map_err(|e| e.to_string())
     }
 
-    /// List tasks, newest first, capped.
+    /// List tasks, newest first, capped. "Newest" is the last ACTIVITY, not
+    /// the creation time: a conversation continued in place must bubble back
+    /// to the top of the history like a chat would.
     pub fn list_tasks(&self, cap: usize) -> Vec<TaskMeta> {
         let mut metas = Vec::new();
         if let Ok(rd) = std::fs::read_dir(&self.root) {
@@ -354,9 +410,88 @@ impl HistoryStore {
                 }
             }
         }
-        metas.sort_by_key(|meta| std::cmp::Reverse(meta.started_ms));
+        metas.sort_by_key(|meta| {
+            std::cmp::Reverse(
+                meta.updated_ms
+                    .max(meta.ended_ms)
+                    .unwrap_or(meta.started_ms),
+            )
+        });
         metas.truncate(cap);
         metas
+    }
+
+    /// Chronological read of a whole conversation: every task record that
+    /// shares the conversation id (legacy groups may hold several), ordered by
+    /// start time, with their transcripts merged in order. Entries carry a
+    /// globally monotonic id, so a (ts, id) sort is a stable chronological
+    /// merge. This is the read path that lets one conversation open as one
+    /// history even when older releases stored one task record per message.
+    pub fn read_conversation(
+        &self,
+        conversation_id: &str,
+        tail_per_task: usize,
+    ) -> Result<ConversationTranscript, String> {
+        if !valid_task_id(conversation_id) {
+            return Err("invalid conversation ID".into());
+        }
+        let mut metas: Vec<TaskMeta> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.root) {
+            for entry in rd.flatten() {
+                let meta_path = entry.path().join("meta.json");
+                if let Ok(bytes) = std::fs::read(&meta_path) {
+                    if let Ok(meta) = serde_json::from_slice::<TaskMeta>(&bytes) {
+                        let in_group = meta.conversation_id == conversation_id
+                            || (meta.conversation_id.is_empty() && meta.id == conversation_id);
+                        if in_group {
+                            metas.push(meta);
+                        }
+                    }
+                }
+            }
+        }
+        metas.sort_by_key(|meta| meta.started_ms);
+        let mut entries = Vec::new();
+        for meta in &metas {
+            entries.extend(self.read_transcript(&meta.id, tail_per_task)?);
+        }
+        entries.sort_by_key(|e| (e.ts, e.id));
+        Ok(ConversationTranscript { tasks: metas, entries })
+    }
+
+    /// Tasks whose persisted transcript mentions `needle` (case-insensitive),
+    /// newest first, capped. Bounded: at most `scan` task records are read,
+    /// and only the last `tail` entries of each. Used by the Checkpoints
+    /// surface to link a checkpoint id back to the discussions that reference
+    /// it — the transcript text is the only place that association exists.
+    pub fn find_tasks_mentioning(
+        &self,
+        needle: &str,
+        scan: usize,
+        tail: usize,
+    ) -> Vec<TaskMeta> {
+        let needle = needle.trim().to_lowercase();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let mut matches = Vec::new();
+        for meta in self.list_tasks(scan) {
+            let mentioned = self
+                .read_transcript(&meta.id, tail)
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .any(|e| e.text.to_lowercase().contains(&needle))
+                })
+                .unwrap_or(false);
+            if mentioned {
+                matches.push(meta);
+                if matches.len() >= 40 {
+                    break;
+                }
+            }
+        }
+        matches
     }
 
     pub fn read_transcript(
@@ -390,6 +525,17 @@ impl HistoryStore {
 
     /// Remove a task directory (transcript + meta) entirely. Files on disk are
     /// deleted — there is no undo.
+    ///
+    /// BUG-0008/BUG-0014: the id is tombstoned under `transcript_lock` BEFORE
+    /// the directory is removed. Every transcript append and metadata write
+    /// takes the same lock, so no in-flight append can interleave with the
+    /// removal, and any append/finalize that lands after the tombstone refuses
+    /// instead of recreating the directory. A tombstone only needs to live for
+    /// this process's lifetime: resurrection requires a still-running agent in
+    /// this process, and every creation point (task start, archive import)
+    /// mints a fresh UUID, so a deleted id is never legitimately re-created.
+    /// A failed removal keeps the tombstone (the directory stays frozen rather
+    /// than half-deleted); retrying the delete re-attempts the removal.
     pub fn delete_task(&self, id: &str) -> Result<(), String> {
         if !valid_task_id(id) {
             return Err("invalid task ID".into());
@@ -398,6 +544,8 @@ impl HistoryStore {
         if !dir.exists() {
             return Err("task not found".into());
         }
+        let _lock = self.transcript_lock.lock().unwrap();
+        self.deleted.lock().unwrap().insert(id.to_string());
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -712,6 +860,282 @@ mod tests {
         drop(history);
         let reopened = HistoryStore::new(root.clone());
         assert_eq!(reopened.next_entry_id(), 42);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn continued_conversation_bubbles_to_top_and_reads_as_one_history() {
+        let (history, root) = store("conversation-read");
+        let first = "11112222333344445555666677778888";
+        let second = "99998888777766665555444433332222";
+        // Conversation = first task's id; the continuation record shares it
+        // (the legacy per-message layout this release replaces).
+        history
+            .create_task_in_conversation(first, first, "first message", "ws", "manual")
+            .unwrap();
+        history
+            .append(
+                first,
+                &TranscriptEntry {
+                    id: 1,
+                    ts: 1_000,
+                    kind: "user_prompt".into(),
+                    text: "hello world".into(),
+                    calls: Vec::new(),
+                    diff: None,
+                    injection_warning: None,
+                },
+            )
+            .unwrap();
+        history
+            .create_task_in_conversation(second, first, "second message", "ws", "manual")
+            .unwrap();
+        history
+            .append(
+                second,
+                &TranscriptEntry {
+                    id: 2,
+                    ts: 2_000,
+                    kind: "user_prompt".into(),
+                    text: "follow-up".into(),
+                    calls: Vec::new(),
+                    diff: None,
+                    injection_warning: None,
+                },
+            )
+            .unwrap();
+        // Deterministic timestamps. This test originally relied on a 5 ms
+        // sleep and a fresh now_ms() for its ordering, which flaked on hosts
+        // with coarse clock granularity (reproduced identically at pre-fix
+        // HEAD on the Linux verification sandbox: the activity bump landed on
+        // the same/lower millisecond as the sibling's started_ms). Pin both
+        // ordering inputs explicitly; every assertion's semantics are
+        // unchanged. Batch 1 (2026-12-21), test-only repair.
+        let mut second_meta = history.read_task_meta(second).unwrap();
+        let first_started = history.read_task_meta(first).unwrap().started_ms;
+        second_meta.started_ms = second_meta.started_ms.max(first_started) + 5_000;
+        history.update_task(&second_meta).unwrap();
+
+        // Listing without activity updates: the newer record leads.
+        let listed = history.list_tasks(10);
+        assert_eq!(listed[0].id, second);
+
+        // Marking the first conversation as continued-in-place must bring it
+        // back to the top by activity, not creation time. The activity stamp
+        // is pinned past the sibling's sort key for determinism (see above).
+        let mut continued = history.read_task_meta(first).unwrap();
+        continued.updated_ms = Some(second_meta.started_ms + 5_000);
+        history.update_task(&continued).unwrap();
+        let listed = history.list_tasks(10);
+        assert_eq!(listed[0].id, first);
+
+        // The conversation read merges both records chronologically.
+        let convo = history.read_conversation(first, 100).unwrap();
+        assert_eq!(convo.tasks.len(), 2);
+        assert_eq!(convo.tasks[0].id, first);
+        assert_eq!(convo.tasks[1].id, second);
+        let texts: Vec<&str> = convo.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, vec!["hello world", "follow-up"]);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn find_tasks_mentioning_matches_transcript_text_only() {
+        let (history, root) = store("mentions");
+        let hit = "abcd1234abcd1234abcd1234abcd1234";
+        let miss = "ffff0000ffff0000ffff0000ffff0000";
+        history
+            .create_task(hit, "checkpoint discussion", "ws", "manual")
+            .unwrap();
+        history
+            .append(
+                hit,
+                &TranscriptEntry {
+                    id: 1,
+                    ts: 1,
+                    kind: "checkpoint".into(),
+                    text: "checkpoint deadbeef (task baseline)".into(),
+                    calls: Vec::new(),
+                    diff: None,
+                    injection_warning: None,
+                },
+            )
+            .unwrap();
+        history
+            .create_task(miss, "unrelated", "ws", "manual")
+            .unwrap();
+        history
+            .append(
+                miss,
+                &TranscriptEntry {
+                    id: 2,
+                    ts: 2,
+                    kind: "user_prompt".into(),
+                    text: "something else".into(),
+                    calls: Vec::new(),
+                    diff: None,
+                    injection_warning: None,
+                },
+            )
+            .unwrap();
+        let matches = history.find_tasks_mentioning("deadbeef", 50, 100);
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].id, hit);
+        assert!(history.find_tasks_mentioning("   ", 50, 100).is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // ---- BUG-0008 / BUG-0014 regression: deletion must be final ------------
+
+    fn test_entry(id: u64, text: &str) -> TranscriptEntry {
+        TranscriptEntry {
+            id,
+            ts: id,
+            kind: "test".into(),
+            text: text.to_string(),
+            calls: Vec::new(),
+            diff: None,
+            injection_warning: None,
+        }
+    }
+
+    /// The transcript-append resurrection path: a running agent's next append
+    /// after a delete must be refused and must not recreate anything on disk.
+    #[test]
+    fn append_after_delete_is_refused_and_recreates_nothing() {
+        let (history, root) = store("append-after-delete");
+        let id = "0123456789abcdef0123456789abcdef";
+        history.create_task(id, "doomed", "ws", "manual").unwrap();
+        history.append(id, &test_entry(1, "before delete")).unwrap();
+        history.delete_task(id).unwrap();
+
+        let error = history.append(id, &test_entry(2, "late agent event")).unwrap_err();
+        assert!(
+            error.contains("deleted"),
+            "append must refuse a deleted task, got: {error}"
+        );
+        assert!(
+            !root.join(id).exists(),
+            "append after delete must not recreate the task directory"
+        );
+        assert!(!root.join(id).join("transcript.jsonl").exists());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The lifecycle-finalization resurrection path: `finish`/`fail_if_running`
+    /// rewrite meta.json via `update_task`, which must refuse a deleted task
+    /// instead of recreating the metadata (and with it, a visible zombie row).
+    #[test]
+    fn finalize_write_after_delete_is_refused_and_recreates_nothing() {
+        let (history, root) = store("finalize-after-delete");
+        let id = "11111111222222223333333344444444";
+        let meta = history.create_task(id, "doomed", "ws", "manual").unwrap();
+        history.delete_task(id).unwrap();
+
+        let mut terminal = meta;
+        terminal.status = "done".into();
+        terminal.ended_ms = Some(now_ms());
+        let error = history.update_task(&terminal).unwrap_err();
+        assert!(
+            error.contains("deleted"),
+            "finalize write must refuse a deleted task, got: {error}"
+        );
+        assert!(
+            !root.join(id).exists(),
+            "finalize after delete must not recreate the task directory"
+        );
+        assert!(!root.join(id).join("meta.json").exists());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// The recovery path (`recover_running_tasks` at startup) reads meta first,
+    /// so a deleted task yields "not found" and stays gone — it must never be
+    /// re-materialized as an interrupted task.
+    #[test]
+    fn recovery_after_delete_reports_nothing_and_recreates_nothing() {
+        let (history, root) = store("recovery-after-delete");
+        let id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa01";
+        history.create_task(id, "doomed", "ws", "manual").unwrap();
+        history.delete_task(id).unwrap();
+
+        assert!(!history.contains_task(id));
+        assert_eq!(history.read_task_meta(id).unwrap_err(), "task not found");
+        assert_eq!(history.fail_if_running(id).unwrap(), false);
+        assert!(!root.join(id).exists());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Deterministic race test (no sleeps, no timing assumptions): appends run
+    /// on a worker while `delete_task` runs on the caller thread. Every
+    /// interleaving must end with the directory gone: an append either
+    /// completed before the tombstone (and is removed with the directory) or
+    /// was refused by it. This is the transcript-append side of the
+    /// delete-while-running race behind BUG-0008/BUG-0014.
+    #[test]
+    fn concurrent_appends_during_delete_never_resurrect_the_directory() {
+        let (history, root) = store("delete-race");
+        let id = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb02";
+        history.create_task(id, "race", "ws", "manual").unwrap();
+        let history = std::sync::Arc::new(history);
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let worker = {
+            let history = history.clone();
+            let stop = stop.clone();
+            let id = id.to_string();
+            std::thread::spawn(move || {
+                let mut appended = 0u32;
+                for i in 1..=2000u64 {
+                    if stop.load(std::sync::atomic::Ordering::Acquire) {
+                        break;
+                    }
+                    match history.append(&id, &test_entry(i, "racing agent event")) {
+                        Ok(()) => appended += 1,
+                        Err(_) => break,
+                    }
+                }
+                appended
+            })
+        };
+
+        history.delete_task(id).unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        let _appended = worker.join().unwrap();
+        // `appended` may legitimately be 0 (delete won the race before the
+        // worker was first scheduled) or large (worker won repeatedly). The
+        // invariant under test holds for EVERY interleaving: the directory is
+        // gone and nothing was recreated.
+        assert!(
+            !root.join(id).exists(),
+            "deleted task directory must never be recreated by racing appends"
+        );
+        assert!(history.read_transcript(id, 100).unwrap().is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Deletion is scoped to the deleted id only: a task created afterwards
+    /// (fresh UUID, as task start and archive import do) behaves normally.
+    #[test]
+    fn fresh_tasks_are_unaffected_by_a_prior_delete() {
+        let (history, root) = store("fresh-after-delete");
+        let deleted_id = "cccccccccccccccccccccccccccccc03";
+        let fresh_id = "dddddddddddddddddddddddddddddd04";
+        history
+            .create_task(deleted_id, "gone", "ws", "manual")
+            .unwrap();
+        history.delete_task(deleted_id).unwrap();
+
+        history
+            .create_task(fresh_id, "new conversation", "ws", "manual")
+            .unwrap();
+        history
+            .append(fresh_id, &test_entry(1, "new task works"))
+            .unwrap();
+        let entries = history.read_transcript(fresh_id, 10).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].text, "new task works");
+        assert!(history.contains_task(fresh_id));
+        assert!(!history.contains_task(deleted_id));
         std::fs::remove_dir_all(root).ok();
     }
 }

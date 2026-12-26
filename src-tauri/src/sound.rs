@@ -16,6 +16,12 @@ pub const SOUND_DIR_NAME: &str = "sound-effects";
 const MAX_SOUND_BYTES: u64 = 5 * 1024 * 1024;
 /// Extensions the WebView2 audio decoder accepts. Case-insensitive.
 const ALLOWED_EXTENSIONS: [&str; 7] = ["wav", "mp3", "ogg", "m4a", "flac", "aac", "opus"];
+/// Marker file in the sound-effects folder that records which app version
+/// last copied the bundled sounds in. Starting with "." keeps it invisible
+/// to the settings picker (is_sound_file_name rejects dotfiles). When the
+/// marker already names the running version the seed is skipped entirely,
+/// so a file the user deleted stays deleted.
+const BUNDLED_MARKER: &str = ".bundled-sounds-version";
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SoundFile {
@@ -206,10 +212,89 @@ pub fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+/// Resolve the folder that holds the bundled WAVs that ship with the app.
+/// In an installed build they live under the resource directory; in a dev
+/// build the resource copy may not exist, so the manifest path is the
+/// fallback. Returns None when neither location carries any .wav file.
+fn resolve_bundled_sounds_dir(app: &AppHandle) -> Option<PathBuf> {
+    let resource = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|dir| dir.join("resources").join("sounds"));
+    if let Some(dir) = &resource {
+        if dir.is_dir() && std::fs::read_dir(dir).map(|mut e| e.any(|f| f.is_ok())).unwrap_or(false) {
+            return Some(dir.clone());
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources").join("sounds");
+    if manifest.is_dir() {
+        return Some(manifest);
+    }
+    resource.filter(|dir| dir.is_dir())
+}
+
+/// Copy every bundled sound the user folder is still missing, then stamp the
+/// marker with the running version. A marker naming the running version
+/// short-circuits the whole seed, so sounds the user deleted stay deleted.
+/// Returns the number of files copied.
+fn seed_bundled_into(bundled_dir: &Path, user_dir: &Path, version: &str) -> Result<usize, String> {
+    let marker = user_dir.join(BUNDLED_MARKER);
+    if let Ok(saved) = std::fs::read_to_string(&marker) {
+        if saved.trim() == version {
+            return Ok(0);
+        }
+    }
+    let entries = std::fs::read_dir(bundled_dir)
+        .map_err(|e| format!("could not read the bundled sounds: {e}"))?;
+    let mut copied = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.to_ascii_lowercase().ends_with(".wav") {
+            continue;
+        }
+        let target = user_dir.join(&name);
+        if target.exists() {
+            continue;
+        }
+        if let Err(error) = std::fs::copy(entry.path(), &target) {
+            return Err(format!("could not copy bundled sound \"{name}\": {error}"));
+        }
+        copied += 1;
+    }
+    // The marker is written only after every copy succeeded, so a partial run
+    // retries on the next start. Files already copied stay: only missing
+    // files are copied.
+    std::fs::write(&marker, version).map_err(|e| format!("could not write the sound seed marker: {e}"))?;
+    Ok(copied)
+}
+
+/// First-start seeding of the bundled sound effects into the user folder.
+/// Never fatal: a failure is logged and Settings still works (the user can
+/// rescan or add files manually at any time).
+pub(crate) fn seed_bundled_sounds(app: &AppHandle) {
+    let result = (|| -> Result<usize, String> {
+        let bundled = resolve_bundled_sounds_dir(app).ok_or("no bundled sounds folder found")?;
+        let user_dir = sound_dir(app)?;
+        seed_bundled_into(&bundled, &user_dir, env!("CARGO_PKG_VERSION"))
+    })();
+    match result {
+        Ok(0) => {}
+        Ok(count) => {
+            let _ = crate::app_log::write(
+                "sound-seed",
+                &format!("copied {count} bundled sound effect(s) into the sound-effects folder"),
+            );
+        }
+        Err(error) => {
+            let _ = crate::app_log::write("sound-seed", &error);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn base64_matches_known_vectors() {
         assert_eq!(base64_encode(b""), "");
@@ -249,6 +334,49 @@ mod tests {
     fn display_name_is_human_readable() {
         assert_eq!(display_name("task_complete-chime.wav"), "task complete chime");
         assert_eq!(display_name("Ding.MP3"), "Ding");
+    }
+
+    #[test]
+    fn seeding_copies_missing_files_and_stamps_the_marker() {
+        let bundled = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir().unwrap();
+        std::fs::write(bundled.path().join("Bright chime.wav"), b"RIFF").unwrap();
+        std::fs::write(bundled.path().join("Doorbell.wav"), b"RIFF").unwrap();
+        std::fs::write(bundled.path().join("README.md"), b"docs").unwrap(); // non-audio: ignored
+
+        let copied = seed_bundled_into(bundled.path(), user.path(), "2.8.0").unwrap();
+        assert_eq!(copied, 2);
+        assert!(user.path().join("Bright chime.wav").is_file());
+        assert!(user.path().join("Doorbell.wav").is_file());
+        assert!(!user.path().join("README.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(user.path().join(BUNDLED_MARKER)).unwrap().trim(),
+            "2.8.0"
+        );
+
+        // The marker short-circuits the next seed: deletions survive a restart.
+        std::fs::remove_file(user.path().join("Bright chime.wav")).unwrap();
+        let again = seed_bundled_into(bundled.path(), user.path(), "2.8.0").unwrap();
+        assert_eq!(again, 0);
+        assert!(!user.path().join("Bright chime.wav").exists());
+
+        // A newer app version seeds again: it restores any bundled file that
+        // went missing (deliberate deletes only survive while the version is
+        // unchanged) and never overwrites what is already there.
+        std::fs::write(bundled.path().join("Glass ping.wav"), b"RIFF").unwrap();
+        let upgraded = seed_bundled_into(bundled.path(), user.path(), "2.9.0").unwrap();
+        assert_eq!(upgraded, 2, "Bright chime (deleted) and Glass ping (new) are copied");
+        assert!(user.path().join("Bright chime.wav").is_file());
+        assert!(user.path().join("Glass ping.wav").is_file());
+        assert!(user.path().join("Doorbell.wav").is_file()); // never overwritten
+    }
+
+    #[test]
+    fn seeding_reports_a_missing_bundled_folder() {
+        let user = tempfile::tempdir().unwrap();
+        let error = seed_bundled_into(user.path().join("absent").as_path(), user.path(), "2.8.0")
+            .unwrap_err();
+        assert!(error.contains("bundled sounds"), "{error}");
     }
 
     #[test]

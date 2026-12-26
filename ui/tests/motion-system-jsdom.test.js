@@ -68,6 +68,7 @@ async function withDom(run) {
     await run({ ...api, doc: dom.window.document, root, win: dom.window });
   } finally {
     api.render(null, root);
+    await wait(30);
     for (const key of GLOBALS) {
       if (previous[key] === undefined) delete globalThis[key];
       else globalThis[key] = previous[key];

@@ -168,6 +168,8 @@ async function withDom(run) {
     await run(dom);
   } finally {
     unmountAll();
+    await sleep(60);
+    unmountAll();
     dom.window.document.body.innerHTML = "";
     for (const key of keys) {
       if (previous[key] === undefined) delete globalThis[key];
@@ -186,10 +188,14 @@ test("the rail shows labels and marks the current view", async () => {
 
     // Scoped to the primary navigation: the footer adds the platform-owned Pin
     // control on Windows desktop, and the assertions below cover it separately.
+    // v2.6.0: Live coding and Checkpoints have NO rail entries — live coding
+    // is an option in the chatbox and checkpoints live inside each chat.
     assert.deepEqual(
       qa(".rail-nav .rail-label").map((el) => el.textContent),
       ["Home", "Project", "Browser", "Search", "Tools", "Tasks"],
     );
+    assert.ok(!byLabel("Live coding workspace"), "live coding is not a navigation destination");
+    assert.ok(!byLabel("Checkpoints"), "checkpoints are not a navigation destination");
 
     const primaryNavigation = qa(".rail-nav")[0];
     const railFooter = qa(".rail-footer")[0];
@@ -303,6 +309,14 @@ test("app-wide right click offers navigation, preserves edit menus, and opens Re
     assert.ok(viewAllTasks, "execution history remains available from the Tasks panel");
     viewAllTasks.click();
     await until("Tasks still opens execution history", () => assert.equal(bundle.getState().view, "tasks"));
+
+    // Checkpoints moved OUT of the Tasks panel into the chats themselves
+    // (v2.6.0): no rail entry, no global-menu entry, no separate route.
+    byLabel("Projects and recent tasks").click();
+    await until("tasks panel reopens", () => assert.ok(q(".rail-popover")));
+    assert.equal(q(".rail-popover .cp-head"), null, "the rail Tasks panel no longer embeds the checkpoints list");
+    assert.equal(q(".rail-popover .side-list.checkpoints"), null, "no checkpoint rows under Tasks");
+    assert.ok(!byLabel("Checkpoints"), "checkpoints are chat-specific — no navigation entry anywhere");
   });
 });
 
@@ -544,7 +558,7 @@ test("task actions use the shared menu and keep the delete confirmation", async 
     assert.equal(qa('.task-actions-menu [role="menuitem"]')[1].classList.contains("is-destructive"), true);
     qa('.task-actions-menu [role="menuitem"]')[1].click();
     await until("delete asks for confirmation", () => assert.ok(q('[role="dialog"]')));
-    assert.match(q('[role="dialog"]').textContent, /permanently removes the task and its transcript/);
+    assert.match(q('[role="dialog"]').textContent, /permanently removes the conversation and its whole transcript/);
     qa('[role="dialog"] button').find((button) => button.textContent === "Cancel").click();
     await until("delete confirmation cancels safely", () => assert.equal(q('[role="dialog"]'), null));
     assert.ok(panel(), "the task panel remains open");

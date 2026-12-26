@@ -5,6 +5,7 @@
 // carries a status chip with a glyph as well as the word, and discloses long
 // arguments/output through BoundedPre instead of silently slicing them.
 import { useStore } from "../store";
+import { t } from "../i18n";
 import {
   collectExecutions,
   executionStatusLabel,
@@ -54,10 +55,10 @@ export function ExecutionHistory() {
         a command's exit code is the process status, not a parsed test-count claim.
       </p>
       {items.length === 0 ? (
-        <p class="dim">No tool or command executions recorded for this task yet.</p>
+        <p class="dim">{t("tasks.noExecutionsYet")}</p>
       ) : (
         <>
-          <div class="exec-summary" aria-label="Execution summary">
+          <div class="exec-summary" aria-label={t("tasks.executionSummary")}>
             <span class="exec-count">{summary.total} total</span>
             {summary.succeeded ? <span class="exec-count ok">{summary.succeeded} succeeded</span> : null}
             {summary.failed ? <span class="exec-count error">{summary.failed} failed</span> : null}
@@ -105,7 +106,7 @@ export function ExecutionHistory() {
                       {started ? <span>Started: {started}</span> : null}
                     </div>
                     <div class="exec-block">
-                      <h4>Arguments</h4>
+                      <h4>{t("tasks.arguments")}</h4>
                       <BoundedPre
                         text={item.args === null ? "null" : JSON.stringify(item.args, null, 1) ?? "null"}
                         limit={1200}
@@ -114,7 +115,7 @@ export function ExecutionHistory() {
                       />
                     </div>
                     <div class="exec-block">
-                      <h4>Output</h4>
+                      <h4>{t("tasks.output")}</h4>
                       <BoundedPre
                         text={item.output || "(no output recorded)"}
                         limit={4000}

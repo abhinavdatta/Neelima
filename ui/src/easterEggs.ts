@@ -1,4 +1,5 @@
-// 🥚 Easter eggs — tiny, self-contained, purely cosmetic.
+// Easter eggs - tiny, self-contained, purely cosmetic. The app keeps every
+// visible glyph an SVG or plain text: no emoji characters anywhere.
 //
 // Hard rules for everything in this file:
 //   * never preventDefault / stopPropagation (never intercepts real input),
@@ -13,11 +14,11 @@ const KONAMI = [
 ];
 
 const SECRETS = [
-  "🥚 You found one. Konami works too: ↑↑↓↓←→←→BA",
-  "🥚 Achievement unlocked: clicked the heading that wasn't a button.",
-  "🥚 Neelima runs entirely on your machine. Even this toast.",
-  "🥚 Insider tip: Ctrl+N always starts a fresh conversation.",
-  "🥚 The best code is the code you didn't have to write.",
+  "You found one. The Konami code works here too.",
+  "Achievement unlocked: clicked the heading that wasn't a button.",
+  "Neelima runs entirely on your machine. Even this toast.",
+  "Insider tip: Ctrl+N always starts a fresh conversation.",
+  "The best code is the code you didn't have to write.",
 ];
 
 let konamiPos = 0;
@@ -29,7 +30,7 @@ let lastSecretAt = 0;
 export function initEasterEggs() {
   try {
     console.log(
-      "%c🥚 Neelima %c local-first agent — your keys, your machine, your rules.\n%c psst: ↑↑↓↓←→←→BA",
+      "%cNeelima %c local-first agent — your keys, your machine, your rules.\n%c psst: the Konami code works.",
       "color:#8b7cf6;font-size:14px;font-weight:bold",
       "color:#9aa0b0",
       "color:#5f6678;font-style:italic",
@@ -50,7 +51,7 @@ function onKonamiKey(ev: KeyboardEvent) {
   root.classList.add("party-mode");
   window.clearTimeout(partyTimer);
   partyTimer = window.setTimeout(() => root.classList.remove("party-mode"), 8000);
-  toast("info", "🎉 Party mode. Zero production impact, promised.");
+  toast("info", "Party mode. Zero production impact, promised.");
 }
 
 /** 7 clicks on the welcome heading within ~2 s → a random secret. */

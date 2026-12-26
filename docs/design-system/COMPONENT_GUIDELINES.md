@@ -6,7 +6,7 @@ the existing class/component rather than creating another. Source files are name
 entry; CSS class names are the real shipped classes.
 
 Shared primitive layer: `ui/src/components/ui/` (`Button`, `IconButton`, `Dialog`,
-`ConfirmDialog`, `Panel`, `Popover`, `Menu`, `SegmentedControl`, `Tabs`/`EditorTabs`,
+`ConfirmDialog`, `Panel`, `Popover`, `Menu`, `Combobox`, `SegmentedControl`, `Tabs`/`EditorTabs`,
 `SelectionIndicator`, `SplitPane`, `EmptyState`, `Loading`, `StatusChip`). Class mapping is
 centralised in `ui/src/uiPrimitives.ts`. Universal button/overlay motion lives in
 `ui/src/motion/motion.css` and applies on top of every component.
@@ -133,6 +133,25 @@ labels; errors are text, not colour alone; keyboard focus is always visible.
 - Grouped tabs keep their colour through `--tab-color` (fixed palette in
   `ui/src/editorTabs.ts`).
 
+### Settings performance cards (Optimizations, Verified v2.6.2)
+- Files: `ui/src/components/SettingsModal.tsx` (`.optimizations-settings` markup),
+  `ui/src/verde.css` (`.opt-*` rules, end of file).
+- One card per performance setting: 14px padding, 1px `--v-line` border, `--v-r-md`
+  radius, `--v-surface` background, 14px gaps, in a two-column grid (`.opt-grid`,
+  single column under 720px). Wide cards (`opt-card-wide`) span both columns.
+- Card anatomy: 28px icon chip (`opt-icon`, accent 9% tint over `--v-surface`,
+  `--v-accent-deep` icon), title 13px/600 `--v-ink`, one-line description 12px
+  `--v-muted`, and the control itself. Long rationale text belongs in `title`
+  tooltips, not on the card.
+- Controls per card: the shared `SegmentedControl` (`.opt-segmented`) for the three
+  motion levels with a one-line `opt-hint` that reflects the chosen level; the app's
+  standard switch anatomy (`role="switch"` + `.editor-switch` from
+  `ui/src/workspace.css` — reused, not restyled) for the two boolean settings; a mono
+  number stepper (`opt-stepper`) for the streaming preview length.
+- State and a11y: switches expose `aria-checked` + `aria-label` + a `title`; the
+  segmented control keeps its radiogroup semantics; every card's control rides the
+  normal Settings draft/Save flow (no direct writes).
+
 ---
 
 ## 5. Cards and panels
@@ -157,6 +176,38 @@ labels; errors are text, not colour alone; keyboard focus is always visible.
 **Accessibility:** clickable cards must be buttons/links or contain one clear control; avoid
 click handlers on generic containers without keyboard semantics; cards are never solely
 colour-coded (subject colour is echoed by text labels).
+
+### Tools / Marketplace surface
+- Files: `ui/src/components/MarketplacePane.tsx`, `ui/src/components/SkillRow.tsx`; CSS under
+  `.marketplace-pane` in `ui/src/verde.css`.
+- Page: `.page-pane` + `.page-head` (eyebrow, display title, subtitle, quiet actions). Tabs use
+  the bordered `.settings-subtabs` strip (`role="tablist"`, `role="tab"`, `aria-selected`) and
+  switch Skills / Provider adapters without losing drafts. Cards follow the page stack with a
+  16px gap (`.market-stack`); each `.market-card` is a 1px `--v-line` hairline card, 18px
+  padding, 12px radius, `--v-surface` background, with a card head (14px display title + muted
+  subtitle + optional status chip).
+- Notes: `.market-note` is the shared warning treatment (warn tint border/background,
+  `--v-warn` icon, `--v-ink-2` body); `.market-note-warn` uses the danger tint for blocked
+  replacements.
+- Forms: `.market-form-grid` is a two-column token grid (10px row / 12px column gap);
+  `.market-field` labels are 10.5px muted, inputs/selects are 36px high with `--v-line-2`
+  border, `--v-r-sm` radius, `--v-surface` fill, accent focus ring and custom select chevron.
+  Primary action uses the shared `Button variant="primary"`; secondary/ghost actions use
+  `Button` or `.btn-quiet`/`.ghost`.
+- Preview: `.market-preview` sits on `--v-surface-2` inside the card with a 1px `--v-line`
+  border and `--v-r-md` radius; installed state uses `StatusChip` inside `.skill-preview`;
+  metadata is a `dl.market-meta` grid; SKILL.md previews are `.market-details` disclosures
+  with mono code blocks on `--v-surface`; diffs keep the two-column `.skill-diff-columns`.
+- Installed rows reuse `SkillRow` (`.installed-skill`) inside `.market-skill-rows`; the filter
+  bar uses `.search-field` for text filters and `.market-filter-select` for the status select.
+  Empty results use the shared `EmptyState` (`.market-empty`, dashed `--v-line-2` container).
+- Adapters: `.market-adapter-row` rows (icon tile, title, status chip, mono URL),
+  `.market-step` inspector steps (24px numbered mint badge, copy, quiet action) and
+  `.market-captured-row` selector rows. Source tiles (`.market-source-tile`) are buttons with
+  a 32px mint icon tile, bold title, muted description and accent "Browse GitHub" link line.
+- **Responsive:** at `max-width: 767px` the form grid, source tiles and diff columns collapse
+  to one column; field actions stretch full width, metadata stacks and skill row actions
+  align left.
 
 ---
 
@@ -190,6 +241,17 @@ Settings), `.developer-mode` overlay.
 **Files/classes:** `ui/src/components/ui/Popover.tsx` (`.motion-popover`), `Menu.tsx`
 (`.motion-menu`, `.motion-menu-item`, `.motion-menu-separator`), `ContextMenu.tsx`,
 `GlobalContextMenu.tsx` (`.context-menu`), `.rail-popover`, `.capsule-details > .task-skills-panel`.
+
+### Chatbox popup boxes
+- The Coding composer's project, permission-mode, Ideas and editor-context menus (`.capsule-menu`),
+  the Skills and Project context panels (`.capsule-details > .task-skills-panel`), and the `/`
+  skill picker (`.slash-skill-picker`) share the Study model picker listbox style:
+  `--v-surface`, 1px `--v-line`, radius `--v-r-md`, `--v-shadow-lg`, 5px padding, 2px row gap.
+- Rows: full width, min-height 34px, padding `6px 9px`, radius `--v-r-sm`; optional two-line
+  copy with a 12px label and a 10.5px mono hint; 14px icons in `--v-faint`; hover, focus and the
+  current/selected row use `--v-mint` with `--v-accent-deep`; the current row shows a check.
+- Skills/context checkboxes use the shared 16px Verde checkbox; the permission-mode trigger is
+  the same pill as the model picker.
 
 ### Popover
 - Fixed positioning from the anchor rect, preferred side `bottom`, flips when it does not
@@ -226,7 +288,15 @@ Settings), `.developer-mode` overlay.
   (`.study-menu-trigger`, 28px desktop, 44px mobile) is hidden until hover/focus on desktop,
   always visible on touch layouts, and keeps its layout slot so rows do not shift. It opens
   the menu on left-click; right-click and the Context Menu key / Shift+F10 open the same
-  action list. Normal item clicks keep their existing action.
+  action list. Normal item clicks keep their existing action. Viewer AI actions send the
+  selected text, page, slide, sheet or document to the Ask panel immediately through the
+  existing provider path; they do not stop at a seeded composer draft.
+- The Study left navigation has its own always-visible left-click trigger
+  (`.study-sidebar-menu-trigger`, `More actions for Study navigation`). Its menu offers
+  New chat, Home, Library, Search, Collapse/Expand all subjects, Hide navigation and
+  Settings. The reader `.study-nav-toggle` sits beside the zoom group and hides or reopens
+  the same sidebar; when the navigation is hidden on Home, Library or Search, a left-side
+  `.study-nav-reopen` button restores it. The mode header does not hold a navigation toggle.
 - Menu rows follow the shared context-menu geometry with Verde tokens: `--v-surface`,
   `--v-line`, `--v-ink`, `--v-surface-2` hover, `--v-danger` destructive rows, 14px radius,
   and a 1px separator before destructive actions. Submenus are inline inside the mobile sheet.
@@ -240,6 +310,37 @@ Settings), `.developer-mode` overlay.
 - **Accessibility:** `role="menu"`/`menuitem`, `aria-haspopup`, `aria-expanded`, accessible
   trigger names (`More actions for …`), disabled reasons, ArrowUp/Down/Home/End/Enter/Space/
   Escape keyboard support, focus return to the trigger, and status notices for failures.
+
+### Study header tab strip: tab groups and hover preview cards (Verified, v2.6.2)
+- Files: `ui/src/components/StudyMode.tsx` (strip render, preview card component),
+  `ui/src/study/tabStrip.ts` (pure strip layout + memory estimate),
+  `ui/src/study/studyData.ts` (group persistence), `ui/src/study/studyMenu.ts`
+  (group menus), `ui/src/study/study.css` (`.study-tab-group*`, `.study-tab-preview*`).
+- The reader header strip renders Chromium-style tab groups before ungrouped tabs. A group
+  is a hairline-bordered band (`.study-tab-group`, 1px `--v-line` left/right) holding a
+  group head (`.study-tab-group-head`) and its member tabs. The head carries a colored
+  dot (`.study-tab-group-dot`, one of the Study `SUBJECT_COLORS` — the same palette
+  subjects use, so no new hues are introduced), the group name, a mono count chip
+  (`.study-tab-group-count`) and a chevron; it collapses to that chip only
+  (`aria-expanded` on the toggle). The head's own context menu offers collapse/expand,
+  rename, recolor, close all tabs in the group, and remove group (danger, separator).
+- Per-tab context menus gain group actions when rendered in the strip: Add to new group…,
+  Move to group (submenu), Remove from group. Grouping is persisted in the Study record;
+  the strip layout and the persistence rules are unit-tested
+  (`ui/tests/study-tab-groups.test.js`).
+- The hover preview card (`.study-tab-preview`) opens after a short dwell on hover or
+  keyboard focus, positioned under the anchor and clamped to the viewport by the
+  component. Content: format icon + title, mono meta line (format, pages/slides, file
+  size), Subject/Group key-value rows, a snippet of the material text, and the memory
+  line. The memory line is always an explicitly labelled estimate ("≈ 412 KB estimated")
+  with a tooltip explaining the basis; the WebView does not expose real allocations, so
+  no surface may present it as an exact figure. Depth: `--v-shadow-lg` (overlay level),
+  z-index 90 (below menus), `pointer-events: none`, entrance fade suppressed under
+  `prefers-reduced-motion` and `[data-motion-reduced="true"]`.
+- **Accessibility:** the toggle exposes `aria-expanded` and an action-specific label;
+  tabs keep `role="tab"`/`aria-selected`; the preview card is `role="group"` with an
+  accessible name and is never the only place essential information lives (the same
+  facts exist in tab titles, viewer details and the library).
 
 ### Tooltip
 - `.motion-tooltip`: absolute, padding `5px 8px`, radius 6px, background `#101714`, text
@@ -256,16 +357,37 @@ Settings), `.developer-mode` overlay.
 `.study-doc-tab`, `.settings-nav button`, `.ft-row`, `.task-item`/`.project-item`.
 
 - Rail: 72px column (56px collapsed), background `--v-rail`, 1px right border; buttons
-  48×46px, radius 12px, transparent, muted icon/label; hover `--v-mint` + `--v-ink`; active
-  `--v-mint` + 1px `--v-mint-line` + `--v-accent-deep`; labels 8.5px uppercase JetBrains Mono,
-  letter-spacing .04em; footer separated by a top hairline and pinned to the bottom.
+  48×46px, radius 12px, transparent, muted icon/label; hover `--v-mint` + `--v-ink`; labels
+  8.5px uppercase JetBrains Mono, letter-spacing .04em; footer separated by a top hairline
+  and pinned to the bottom.
+- **Rail active state (v2.6.3, sliding box):** the active fill and hairline are painted by
+  the shared sliding selection rectangle (`.rail-nav > .motion-selection-box`,
+  `SelectionIndicator.tsx` + `motion.css`), which `translate3d`s between rows on
+  `--motion-normal`/`--motion-expressive` and re-measures on resize and class mutations.
+  The `.rail-button.active` / `[aria-current="page"]` button itself stays transparent and
+  carries only the text state (`--v-accent-deep`), so the row remains identifiable with
+  motion reduced or off. `[aria-expanded="true"]` rows (Tools/History panel-open markers)
+  are not the view selection: they keep a static mint fill and no box. Under the Refreshed
+  palette the glow gradient rides the box and the glow halo (box-shadow) stays on the
+  button. Every layer's role is pinned by `ui/tests/nav-selection-css.test.js`.
 - Rail brand mark: 26×26px emerald tile (`--v-accent-fill`), radius 8px, display font 700
   13px, emerald shadow; titlebar mark is 24×24px radius 7px, 12.5px.
 - Study sidebar/nav rows: min-height 36px, padding `0 10px`, gap 10px, radius 12px, 13px
   weight 550; hover/active `--v-mint`; tree docs 30px rows; active doc gets mint fill + inset
   accent ring; tree subjects 32px rows weight 600.
+- Study sidebar header: the scope select and the always-visible navigation menu trigger sit
+  in one row (`.study-sidebar-head`). The reader `.study-nav-toggle` uses the same 30px
+  icon-button treatment as the reader panel toggle and exposes `aria-pressed` plus
+  `aria-controls="study-navigation"`. `.study-nav-reopen` reuses the same button treatment
+  with a surface background and hairline border over Home, Library and Search.
 - File tree rows (`.ft-row`): radius 5px, hover `--v-surface-2`, selected `--v-mint`.
-- Settings nav rows: 38px, gap 4px, radius 8px, 12px text, active mint fill.
+- Settings nav rows: 38px, gap 4px, radius 8px, 12px text; the active row's mint fill and
+  hairline are painted by the same sliding selection rectangle as the rail
+  (`.settings-nav > .motion-selection-box`, v2.6.3): choosing a category slides the bordered
+  box down or up instead of repainting rows. The active button keeps only its text state
+  (`--v-accent-deep` + weight 600); the box follows the material_you row radius (18px) and
+  the slide collapses to near-instant under `prefers-reduced-motion` and the Optimizations
+  motion levels, per the shared motion contract.
 - **Accessibility:** navigation uses `<nav>`/landmark roles; `aria-current="page"` marks the
   current destination; icon+label pairs keep the label readable; collapsed rail hides labels
   visually but keeps accessible names.
@@ -345,16 +467,27 @@ Settings), `.developer-mode` overlay.
 **Files/classes:** `.bubble-user`, `.msg-block`, `.md-*`, `.rich-*`
 (`ui/src/rich/rich.css`), `.tool-card`, `.approval-card`, `.stream-block`.
 
-- User bubble: max-width `min(86%, 68ch)`, background `--v-bubble`, border 1px
-  `--v-bubble-line`, radius `16px 16px 5px 16px`, padding `11px 14px`, 13px Inter line-height
-  1.55, text `--v-ink-2`.
-- Assistant message: max-width `min(92%, 74ch)`, no card background at rest; markdown
-  headings use Space Grotesk; code blocks surface-2 with hairline border, radius 8px, mono
-  11–12px, header label 9.5px uppercase; inline code surface-2 0.92em radius 4px padding
-  `1px 4px`; links `--v-accent-deep`; blockquote 2px mint-line left border muted text;
-  tables hairline borders with surface-2 header.
+- Transcript column: `.chat` is a centred single-column grid (`minmax(0, 860px)`),
+  gap 14px, padding `20px clamp(18px, 4vw, 48px) 18px`; every direct child fills the
+  860px column so messages, checkpoints, activity and notices share one reading edge.
+- User bubble: right-aligned (`justify-self: end`), max-width `min(78%, 640px)`,
+  background `--v-bubble`, border 1px `--v-bubble-line`, radius `16px 16px 5px 16px`,
+  padding `11px 14px 8px`, 13px Inter line-height 1.55, text `--v-ink-2`, `--v-shadow`.
+- Assistant message: full-column hairline card (`--v-surface`, 1px `--v-line`,
+  `--v-r-lg` radius, padding `14px 16px 12px`, `--v-shadow`). A `.msg-head` header holds a
+  22px mint `.msg-avatar` tile, the Space Grotesk author name and a mono uppercase
+  `.msg-kind` label. Markdown headings use Space Grotesk; code blocks surface-2 with
+  hairline border, radius 8px, mono 11–12px, header label 9.5px uppercase; inline code
+  surface-2 0.92em radius 4px padding `1px 4px`; links `--v-accent-deep`; blockquote 2px
+  mint-line left border muted text; tables hairline borders with surface-2 header.
+- System/status rows: `.sys-row` is a `--v-surface-2` note with a 3px left rule;
+  protocol-failure notices use `.sys-row-danger` (danger tint rule, alert icon,
+  `role="alert"`); `.done-row` uses the ok surface/line and `.err-row` the danger tint.
+- Checkpoints and activity timelines inside `.chat` use `--v-surface` with `--v-line` and
+  `--v-r-md` so they sit in the same column rhythm as message cards.
 - Message actions (copy) reveal on hover/focus-within and stay visible on touch/coarse
-  pointers; copy button is 24px pill mono 9.5px uppercase.
+  pointers; copy button is 24px pill mono 9.5px uppercase. At `max-width: 640px` the
+  transcript padding drops to 12px and the user bubble widens to 88%.
 - Tool/approval cards: surface + hairline + 12px radius; approval choices are real buttons
   with `aria-pressed` and a submit gate; destructive/approval actions never get glow.
 - Document paper surfaces intentionally stay white/light (PDF sheet `#ffffff`, DOCX page,

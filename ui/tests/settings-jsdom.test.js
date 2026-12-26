@@ -225,7 +225,7 @@ test("A-6: Settings always reopens on Appearance, whichever tab was open", async
     assert.equal(q(".settings-nav button.active").getAttribute("aria-selected"), "true");
 
     click(tab("Safety"));
-    await until("safety tab", () => assert.equal(q(".settings-nav button.active").textContent.trim(), "Safety"));
+    await until("safety tab", () => assert.equal(q(".settings-nav button.active").textContent.trim(), "Safety & Data"));
     assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), "settings-tab-safety");
 
     bundle.setState({ settingsOpen: false });
@@ -241,7 +241,9 @@ test("F-3: every Settings row keeps one label cell and one control column", asyn
     resetStub();
     await openSettings(bundle);
 
-    for (const [section, id] of [["Local models", "models"], ["Providers", "providers"], ["Context", "context"], ["Safety", "safety"]]) {
+    // Local models, Data Controls and Shortcuts are merged sections now; the
+    // rail only keeps tabs that are still standalone.
+    for (const [section, id] of [["Providers", "providers"], ["Context", "context"], ["Safety", "safety"]]) {
       click(tab(section));
       await until(`${section} panel`, () =>
         assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), `settings-tab-${id}`));
@@ -268,12 +270,61 @@ test("F-3: every Settings row keeps one label cell and one control column", asyn
       }
     }
 
-    // The Local models rows are the ones the audit caught.
-    click(tab("Local models"));
-    await until("models panel", () => assert.ok(q("#settings-panel h3").textContent.includes("Local models")));
+    // The Local models rows are the ones the audit caught. They live in
+    // Providers → "Local models" since the sections were merged.
+    click(tab("Providers"));
+    await until("providers panel for local models", () =>
+      assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), "settings-tab-providers"));
+    click(buttonByText(q(".settings-subtabs"), "Local models"));
+    await until("local models sub-tab", () => assert.ok(
+      [...qa(".settings-subtabs button")].some((el) => el.textContent.trim() === "Local models" && el.getAttribute("aria-selected") === "true")));
+    await until("models section title", () => assert.ok(
+      [...qa("#settings-panel .settings-section-title h4")].some((el) => el.textContent.includes("Local models"))));
     const testButtons = qa(".settings-panel .field-controls button").filter((el) => el.textContent.trim() === "Test");
     assert.equal(testButtons.length, 2, "both local-model Test buttons live in the control column");
     assert.ok(q('.settings-panel .field-controls select[aria-label="Ollama model"]'), "the model select is in the control column");
+  });
+});
+
+// 2026-12-20 section merge: local models → Providers, data controls → Safety,
+// keyboard shortcuts → About. The rail must not offer the retired tabs and
+// every merged pane must still be reachable.
+test("Merge-1: local models, data controls and shortcuts live in merged tabs", async () => {
+  await withDom(async () => {
+    const bundle = await loadBundle();
+    resetStub();
+    await openSettings(bundle);
+
+    const railLabels = qa(".settings-nav button").map((el) => el.textContent.trim());
+    assert.ok(!railLabels.includes("Local models"), "Local models is not a rail tab anymore");
+    assert.ok(!railLabels.includes("Data Controls"), "Data Controls is not a rail tab anymore");
+    assert.ok(!railLabels.includes("Shortcuts"), "Shortcuts is not a rail tab anymore");
+    assert.ok(railLabels.includes("Safety & Data"), "the Safety tab is relabeled Safety & Data");
+
+    // Local models = Providers sub-tab.
+    click(tab("Providers"));
+    await until("providers panel", () => assert.ok(q(".settings-subtabs")));
+    assert.ok(qa(".settings-subtabs button").some((el) => el.textContent.trim() === "Local models"),
+      "providers has a Local models sub-tab");
+
+    // Data controls = Safety sub-tab (same subsection pattern as the others).
+    click(tab("Safety"));
+    await until("safety panel", () => assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), "settings-tab-safety"));
+    assert.ok(qa("#settings-panel .settings-subtabs button").some((el) => el.textContent.trim() === "Data controls"),
+      "safety has a Data controls sub-tab");
+    click(buttonByText(q("#settings-panel .settings-subtabs"), "Data controls"));
+    await until("data controls pane", () => assert.ok(q("#settings-panel .data-controls")));
+    assert.ok(qa("#settings-panel .dc-nav button").some((el) => el.textContent.includes("Cloud accounts")),
+      "the Cloud accounts section is reachable from the Data controls sub-tab");
+
+    // Keyboard shortcuts = About sub-tab.
+    click(tab("About"));
+    await until("about panel", () => assert.ok(q(".settings-subtabs")));
+    assert.ok(qa(".settings-subtabs button").some((el) => el.textContent.trim() === "Keyboard shortcuts"),
+      "about has a Keyboard shortcuts sub-tab");
+    click(buttonByText(q(".settings-subtabs"), "Keyboard shortcuts"));
+    await until("shortcuts rows", () => assert.ok(q("#settings-panel .shortcut-rows")));
+    assert.match(q("#settings-panel").textContent, /Reset task/);
   });
 });
 
@@ -457,7 +508,7 @@ test("G-1: every Settings control has an accessible name", async () => {
       return "";
     };
 
-    for (const [section, id] of [["Appearance", "appearance"], ["Providers", "providers"], ["Local models", "models"], ["Context", "context"], ["Safety", "safety"]]) {
+    for (const [section, id] of [["Appearance", "appearance"], ["Providers", "providers"], ["Context", "context"], ["Safety", "safety"]]) {
       click(tab(section));
       await until(`${section} panel`, () =>
         assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), `settings-tab-${id}`));
@@ -468,6 +519,23 @@ test("G-1: every Settings control has an accessible name", async () => {
         .filter((el) => !accessibleName(el))
         .map((el) => `${el.tagName.toLowerCase()}[${el.getAttribute("class") || el.getAttribute("placeholder") || "?"}]`);
       assert.deepEqual(unnamed, [], `${section}: every control has an accessible name`);
+    }
+
+    // Local models moved into Providers → "Local models"; the naming contract
+    // holds there too.
+    click(tab("Providers"));
+    await until("providers panel for naming", () =>
+      assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), "settings-tab-providers"));
+    click(buttonByText(q(".settings-subtabs"), "Local models"));
+    await until("local models naming sub-tab", () => assert.ok(
+      [...qa(".settings-subtabs button")].some((el) => el.textContent.trim() === "Local models" && el.getAttribute("aria-selected") === "true")));
+    {
+      const controls = qa(".settings-panel input, .settings-panel select, .settings-panel textarea, .settings-panel button");
+      const unnamed = controls
+        .filter((el) => el.getAttribute("type") !== "hidden")
+        .filter((el) => !accessibleName(el))
+        .map((el) => `${el.tagName.toLowerCase()}[${el.getAttribute("class") || el.getAttribute("placeholder") || "?"}]`);
+      assert.deepEqual(unnamed, [], "Local models: every control has an accessible name");
     }
   });
 });
@@ -672,15 +740,16 @@ test("SEC-001: browser bridge is off by default and opt-in is explicit", async (
     click(tab("Safety"));
     await until("safety tab", () => assert.equal(q("#settings-panel").getAttribute("aria-labelledby"), "settings-tab-safety"));
 
-    const box = q('input[aria-label="Enable browser bridge"]');
+    // The toggle is the shared switch anatomy (role="switch" + aria-checked),
+    // same as every settings switch since the card remake.
+    const box = q('[role="switch"][aria-label="Enable browser bridge"]');
     assert.ok(box, "the bridge toggle exists");
-    assert.equal(box.checked, false, "a fresh profile never starts with the bridge enabled");
+    assert.equal(box.getAttribute("aria-checked"), "false", "a fresh profile never starts with the bridge enabled");
     // The listener is created at launch, so the user must be told a restart is
     // required — saving alone does not start it.
     assert.match(q(".settings-panel").textContent, /Restart Neelima after changing this/);
 
-    box.checked = true;
-    box.dispatchEvent(new globalThis.window.Event("change", { bubbles: true }));
+    click(box);
     await until("dirty", () => assert.match(q(".settings-actions").textContent, /Unsaved changes/));
 
     click(buttonByText(q(".settings-actions"), "Save settings"));
@@ -754,7 +823,7 @@ test("About states the Developer Mode shortcut with real keycaps", async () => {
     assert.ok(hint, "the shortcut card is rendered");
     assert.deepEqual([...hint.querySelectorAll("kbd")].map((k) => k.textContent), ["Ctrl", "Shift", "Alt", "D"]);
     assert.match(hint.textContent, /Developer Mode/);
-    assert.match(hint.textContent, /Settings → Developer/);
+    assert.match(hint.textContent, /Settings, Developer/);
   });
 });
 
@@ -769,10 +838,21 @@ test("About keeps the changelog in its own tab", async () => {
     click(tab("About"));
     await until("about tab", () => assert.ok(q(".about-settings")));
     const subTabs = qa('.about-settings .settings-subtabs [role="tab"]');
-    assert.deepEqual(subTabs.map((el) => el.textContent.trim()), ["Overview", "Changelog"]);
+    assert.deepEqual(subTabs.map((el) => el.textContent.trim()), ["Overview", "Changelog", "Keyboard shortcuts", "Languages"]);
     assert.equal(subTabs[0].getAttribute("aria-selected"), "true", "About opens on Overview");
     assert.ok(q(".about-hero"), "the overview keeps the version hero");
     assert.equal(q(".about-changelog"), null, "release notes are not part of the overview");
+    assert.equal(q(".languages-settings"), null, "the Languages page is its own sub-tab, not overview content");
+
+    // Localization Phase 1: the Languages sub-tab swaps to the language page.
+    const languagesTab = subTabs[3];
+    click(languagesTab);
+    await until("languages tab", () => assert.ok(q(".languages-settings")));
+    assert.equal(qa('.about-settings .settings-subtabs [role="tab"]')[3].getAttribute("aria-selected"), "true");
+    assert.ok(q(".lang-row"), "the bundled language picker renders");
+    assert.equal(q(".about-hero"), null, "the overview is replaced, not stacked");
+    click(subTabs[0]);
+    await until("back on overview", () => assert.ok(q(".about-hero")));
 
     click(subTabs[1]);
     await until("changelog tab", () => assert.ok(q(".about-changelog")));
@@ -841,5 +921,36 @@ test("hiding Developer Mode removes its tab and About card, and revealing restor
     await until("developer tab restored", () => assert.ok(tab("Developer")));
     await until("about card restored", () => assert.ok(q(".about-shortcut")));
     assert.equal(bundle.developerHidden(), false);
+  });
+});
+
+test("Settings nav renders the sliding selection box and it follows tab clicks", async () => {
+  await withDom(async () => {
+    await loadBundle();
+    await openSettings(bundleMod);
+
+    // The measured highlight the main rail uses is mounted inside the nav.
+    const boxes = globalThis.document.querySelectorAll(".settings-nav > .motion-selection-box");
+    assert.equal(boxes.length, 1, "exactly one sliding selection box in the Settings nav");
+    assert.equal(boxes[0].getAttribute("aria-hidden"), "true", "the box is decorative");
+
+    // Choosing another category moves the active row; the box is a sibling
+    // that follows the row's measured geometry (zero rects in jsdom, so the
+    // wiring — not pixel maths — is what is pinned here).
+    const tabs = [...globalThis.document.querySelectorAll(".settings-nav > button")];
+    assert.ok(tabs.length > 2, "several categories are rendered");
+    const firstActive = tabs.find((el) => el.classList.contains("active"));
+    assert.ok(firstActive, "one row starts active");
+    const target = tabs.find((el) => el !== firstActive);
+    target.click();
+    await until("active row moved", () => assert.ok(
+      target.classList.contains("active") && !firstActive.classList.contains("active"),
+      "the clicked row becomes the only active one",
+    ));
+    assert.equal(
+      globalThis.document.querySelectorAll(".settings-nav > .motion-selection-box").length,
+      1,
+      "the box survives the selection change (it slides, it is not re-mounted)",
+    );
   });
 });

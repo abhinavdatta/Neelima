@@ -1,5 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import type { RefObject } from "preact";
+import { onTick } from "../../tick";
 
 /** Refresh the clock on visibility/focus changes, so a timer that was
  *  suspended in the background shows the true elapsed time at once. The
@@ -13,14 +14,15 @@ export function useStudyNow(running: boolean): number {
       if (document.visibilityState !== "hidden") tick();
     };
     tick();
-    const id = window.setInterval(tick, 1000);
-    // Node timers have unref(); browsers return a number. Never keep a
-    // test process alive just to refresh a clock.
-    (id as unknown as { unref?: () => void }).unref?.();
+    // Shared 1 s tick (ui/src/tick.ts): one interval serves every clock
+    // surface and pauses while the window is hidden. The visibility/focus
+    // listeners stay local so a timer suspended in the background shows the
+    // true elapsed time the moment the surface is seen again.
+    const unlisten = onTick(tick);
     window.addEventListener("focus", tick);
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
-      window.clearInterval(id);
+      unlisten();
       window.removeEventListener("focus", tick);
       document.removeEventListener("visibilitychange", onVisibility);
     };

@@ -42,6 +42,21 @@ export interface StudyDocument {
   sourceSize?: number;
 }
 
+/** A named, colored tab group in the Study header tab strip (Chromium-style
+ *  tab grouping). Membership is stored as document ids, so a group survives
+ *  closing and reopening a tab; normalize prunes ids whose document was
+ *  deleted and drops groups left empty. A document belongs to at most one
+ *  group — assigning it to a new group removes it from the previous one. */
+export interface StudyTabGroup {
+  id: string;
+  name: string;
+  /** One of SUBJECT_COLORS; shared with subjects so Study keeps one palette. */
+  color: string;
+  /** A collapsed group renders as one chip in the tab strip. */
+  collapsed: boolean;
+  memberIds: string[];
+}
+
 export type StudyMessageRole = "user" | "assistant";
 
 export interface StudyMessage {
@@ -101,6 +116,8 @@ export interface StudyTimer {
   accumulatedSeconds: number;
   subjectId: string | null;
   kind: StudyKind;
+  /** Countdown length in seconds. 0 keeps the timer as a count-up stopwatch. */
+  targetSeconds: number;
 }
 
 export interface StudyData {
@@ -110,6 +127,10 @@ export interface StudyData {
   cards: StudyCard[];
   sessions: StudySessionRecord[];
   conversations: StudyConversation[];
+  /** Study header tab groups. Optional in the type only for older records:
+   *  normalize always produces the field, and older records simply read as
+   *  an empty list. */
+  tabGroups: StudyTabGroup[];
   timer: StudyTimer;
 }
 
@@ -136,6 +157,11 @@ export const MAX_CARDS = 2_000;
 export const MAX_CARD_FRONT = 500;
 export const MAX_CARD_BACK = 2_000;
 export const MAX_DOCUMENT_NOTES = 4_000;
+export const MAX_TAB_GROUPS = 8;
+export const MAX_TAB_GROUP_NAME = 40;
+/** A collapsed group shows this many tab previews before the strip ellipsizes
+ *  the rest into a count. Cosmetic limit only; every member stays assigned. */
+export const MAX_TAB_GROUP_MEMBERS = 40;
 export const MAX_CONVERSATIONS = 200;
 export const MAX_MESSAGES_PER_CONVERSATION = 200;
 export const MAX_MESSAGE_TEXT = 20_000;
@@ -197,6 +223,12 @@ const colorOf = (value: unknown, index: number): string =>
     ? value.toLowerCase()
     : SUBJECT_COLORS[index % SUBJECT_COLORS.length];
 
+/** True when the value is one of the shared Study palette entries. A separate
+ *  guard keeps the literal-union type of SUBJECT_COLORS usable at the call
+ *  sites that validate a stored or chosen color. */
+const isSubjectColor = (value: unknown): value is (typeof SUBJECT_COLORS)[number] =>
+  typeof value === "string" && (SUBJECT_COLORS as readonly string[]).includes(value.toLowerCase());
+
 export function emptyStudyData(): StudyData {
   return {
     version: STUDY_SCHEMA_VERSION,
@@ -205,7 +237,8 @@ export function emptyStudyData(): StudyData {
     cards: [],
     sessions: [],
     conversations: [],
-    timer: { startedAt: null, accumulatedSeconds: 0, subjectId: null, kind: "focus" },
+    tabGroups: [],
+    timer: { startedAt: null, accumulatedSeconds: 0, subjectId: null, kind: "focus", targetSeconds: 0 },
   };
 }
 
@@ -353,9 +386,37 @@ export function normalizeStudyData(raw: unknown, now = Date.now()): StudyData {
     ),
     subjectId: subjectIds.has(timerSubject) ? timerSubject : null,
     kind: kindOf(timerRaw.kind),
+    targetSeconds: Math.min(
+      MAX_SESSION_SECONDS,
+      Math.max(0, Math.round(Number(timerRaw.targetSeconds) || 0)),
+    ),
   };
 
-  return { version: STUDY_SCHEMA_VERSION, subjects, documents, cards, sessions, conversations, timer };
+  // Tab groups: membership is pruned to documents that still exist, members
+  // are deduplicated in input order, and groups left without members are
+  // dropped so deleting material can never leave a ghost group behind.
+  const tabGroups: StudyTabGroup[] = [];
+  const usedGroupIds = new Set<string>();
+  for (const item of list(source.tabGroups)) {
+    if (!isRecord(item)) continue;
+    const name = cleanText(item.name, MAX_TAB_GROUP_NAME);
+    if (!name) continue;
+    let id = cleanText(item.id, 64) || studyId("tabgroup");
+    if (usedGroupIds.has(id)) id = studyId("tabgroup");
+    usedGroupIds.add(id);
+    const memberIds: string[] = [];
+    for (const member of list(item.memberIds)) {
+      const memberId = cleanText(member, 64);
+      if (memberId && documentIds.has(memberId) && !memberIds.includes(memberId)) memberIds.push(memberId);
+      if (memberIds.length === MAX_TAB_GROUP_MEMBERS) break;
+    }
+    if (memberIds.length === 0) continue;
+    const color = isSubjectColor(item.color) ? item.color.toLowerCase() : SUBJECT_COLORS[tabGroups.length % SUBJECT_COLORS.length];
+    tabGroups.push({ id, name, color, collapsed: item.collapsed === true, memberIds });
+    if (tabGroups.length === MAX_TAB_GROUPS) break;
+  }
+
+  return { version: STUDY_SCHEMA_VERSION, subjects, documents, cards, sessions, conversations, tabGroups, timer };
 }
 
 export function addSubject(data: StudyData, name: string, now = Date.now()): StudyChange<StudySubject> {
@@ -518,7 +579,90 @@ export function removeDocument(data: StudyData, documentId: string): StudyData {
     conversations: data.conversations.map((conversation) =>
       conversation.documentId === documentId ? { ...conversation, documentId: null } : conversation,
     ),
+    // The document leaves its tab group; a group left empty is dropped, the
+    // same way Chromium retires a group when its last tab closes.
+    tabGroups: data.tabGroups
+      .map((group) => ({
+        ...group,
+        memberIds: group.memberIds.filter((memberId) => memberId !== documentId),
+      }))
+      .filter((group) => group.memberIds.length > 0),
   };
+}
+
+/** Creates an empty tab group. The caller assigns documents right after, so
+ *  the group may momentarily exist with no members; normalize on write drops
+ *  it again if the assignment never lands. */
+export function createTabGroup(data: StudyData, name: string, color?: string): StudyChange<StudyTabGroup> {
+  const trimmed = cleanText(name, MAX_TAB_GROUP_NAME);
+  if (!trimmed) return { ok: false, data, error: "Enter a name for the group." };
+  if (data.tabGroups.length >= MAX_TAB_GROUPS) {
+    return { ok: false, data, error: `You can keep up to ${MAX_TAB_GROUPS} tab groups.` };
+  }
+  const group: StudyTabGroup = {
+    id: studyId("tabgroup"),
+    name: trimmed,
+    color: isSubjectColor(color) ? color.toLowerCase() : SUBJECT_COLORS[data.tabGroups.length % SUBJECT_COLORS.length],
+    collapsed: false,
+    memberIds: [],
+  };
+  return { ok: true, data: { ...data, tabGroups: [...data.tabGroups, group] }, value: group };
+}
+
+/** Assigns documents to a group (or unassigns them with a null group id).
+ *  A document can only be in one group at a time, so every other group
+ *  loses those members; a group that ends up empty is removed. */
+export function assignDocumentsToTabGroup(data: StudyData, groupId: string | null, documentIds: string[]): StudyData {
+  const targets = documentIds.filter((id) => data.documents.some((document) => document.id === id));
+  let tabGroups = data.tabGroups.map((group) => ({
+    ...group,
+    memberIds: group.memberIds.filter((memberId) => !targets.includes(memberId)),
+  }));
+  if (groupId !== null) {
+    tabGroups = tabGroups.map((group) => {
+      if (group.id !== groupId) return group;
+      const memberIds = [...group.memberIds];
+      for (const target of targets) if (!memberIds.includes(target)) memberIds.push(target);
+      return { ...group, memberIds };
+    });
+  }
+  tabGroups = tabGroups.filter((group) => group.memberIds.length > 0);
+  return { ...data, tabGroups };
+}
+
+export function renameTabGroup(data: StudyData, groupId: string, name: string): StudyChange<StudyTabGroup> {
+  const group = data.tabGroups.find((item) => item.id === groupId);
+  if (!group) return { ok: false, data, error: "This tab group no longer exists." };
+  const trimmed = cleanText(name, MAX_TAB_GROUP_NAME);
+  if (!trimmed) return { ok: false, data, error: "Enter a name for the group." };
+  const updated: StudyTabGroup = { ...group, name: trimmed };
+  return {
+    ok: true,
+    data: { ...data, tabGroups: data.tabGroups.map((item) => (item.id === groupId ? updated : item)) },
+    value: updated,
+  };
+}
+
+export function setTabGroupColor(data: StudyData, groupId: string, color: string): StudyData {
+  if (!isSubjectColor(color)) return data;
+  return {
+    ...data,
+    tabGroups: data.tabGroups.map((group) =>
+      group.id === groupId ? { ...group, color: color.toLowerCase() } : group,
+    ),
+  };
+}
+
+export function setTabGroupCollapsed(data: StudyData, groupId: string, collapsed: boolean): StudyData {
+  return {
+    ...data,
+    tabGroups: data.tabGroups.map((group) => (group.id === groupId ? { ...group, collapsed } : group)),
+  };
+}
+
+/** Removes the group itself; its tabs stay open, just ungrouped. */
+export function removeTabGroup(data: StudyData, groupId: string): StudyData {
+  return { ...data, tabGroups: data.tabGroups.filter((group) => group.id !== groupId) };
 }
 
 /** Notes are stored on the document without trimming, so trailing spaces and
@@ -875,6 +1019,7 @@ export function startTimer(data: StudyData, subjectId: string | null, kind: Stud
       accumulatedSeconds: 0,
       subjectId: subjectId && data.subjects.some((subject) => subject.id === subjectId) ? subjectId : null,
       kind: kindOf(kind),
+      targetSeconds: data.timer.targetSeconds,
     },
   };
 }
@@ -897,8 +1042,36 @@ export function resumeTimer(data: StudyData, now = Date.now()): StudyData {
 export function resetTimer(data: StudyData): StudyData {
   return {
     ...data,
-    timer: { startedAt: null, accumulatedSeconds: 0, subjectId: data.timer.subjectId, kind: data.timer.kind },
+    timer: {
+      startedAt: null,
+      accumulatedSeconds: 0,
+      subjectId: data.timer.subjectId,
+      kind: data.timer.kind,
+      targetSeconds: data.timer.targetSeconds,
+    },
   };
+}
+
+/** Set the countdown length. 0 means no countdown: the timer counts up. */
+export function setTimerTarget(data: StudyData, seconds: number): StudyData {
+  const targetSeconds = Math.min(
+    MAX_SESSION_SECONDS,
+    Math.max(0, Math.round(Number(seconds) || 0)),
+  );
+  return { ...data, timer: { ...data.timer, targetSeconds } };
+}
+
+/** Remaining countdown seconds, or null when the timer counts up. */
+export function timerRemaining(timer: StudyTimer, now = Date.now()): number | null {
+  if (timer.targetSeconds <= 0) return null;
+  return Math.max(0, timer.targetSeconds - elapsedSeconds(timer, now));
+}
+
+/** Pause the timer at its countdown target when it runs out. */
+export function expireTimer(data: StudyData): StudyData {
+  const target = data.timer.targetSeconds;
+  if (target <= 0 || data.timer.startedAt === null) return data;
+  return { ...data, timer: { ...data.timer, startedAt: null, accumulatedSeconds: target } };
 }
 
 export function elapsedSeconds(timer: StudyTimer, now = Date.now()): number {

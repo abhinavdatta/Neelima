@@ -468,6 +468,14 @@ async fn process_native_host_request(app: &AppHandle, request_bytes: &[u8]) -> N
         return handle_bridge_capabilities(request_id);
     }
 
+    // Localization Phase 6: read-only language policy snapshot for the
+    // extension. The desktop app stays authoritative — the bridge offers no
+    // language.set write path, so a compromised browser profile can read the
+    // policy but never change it.
+    if request.operation == "language.get" {
+        return handle_language_get(app, request_id).await;
+    }
+
     if request.operation != "tool.propose" {
         return refused_response(
             app,
@@ -676,7 +684,7 @@ fn handle_bridge_capabilities(request_id: String) -> NativeHostResponse {
         status: Some("ok".into()),
         result: Some(serde_json::json!({
             "protocol_version": 1,
-            "operations": ["bridge.status", "bridge.capabilities", "tool.propose"],
+            "operations": ["bridge.status", "bridge.capabilities", "tool.propose", "language.get"],
             "tools": crate::browser_bridge::ALLOWED_TOOLS,
             "max_propose_bytes": crate::browser_bridge::MAX_PROPOSE_BYTES,
             "approval_timeout_secs": crate::browser_bridge::APPROVAL_TIMEOUT.as_secs(),
@@ -725,6 +733,41 @@ async fn handle_bridge_status(app: &AppHandle, request_id: String) -> NativeHost
         request_id,
         status: Some("ok".into()),
         result: Some(bridge_status_result(has_workspace)),
+        error: None,
+    }
+}
+
+/// Localization Phase 6: read-only snapshot of the app's language policy —
+/// the interface language plus the AI response-language block. Field values
+/// pass through the settings validator's documented defaults, so a profile
+/// saved by an older build answers with defaults instead of nulls.
+async fn handle_language_get(app: &AppHandle, request_id: String) -> NativeHostResponse {
+    let Some(settings) = app.try_state::<crate::settings::SettingsStore>() else {
+        return refused_response(
+            app,
+            &request_id,
+            "SERVER_ERROR",
+            "Settings store not available",
+            crate::action::category::UNSUPPORTED_OPERATION,
+        );
+    };
+    let snapshot = settings.get();
+    NativeHostResponse {
+        version: 1,
+        request_id,
+        status: Some("ok".into()),
+        result: Some(serde_json::json!({
+            "language": snapshot.language,
+            "ai_language": {
+                "response_mode": snapshot.ai_language.response_mode,
+                "preferred_response_language": snapshot.ai_language.preferred_response_language,
+                "translate_incoming_prompts": snapshot.ai_language.translate_incoming_prompts,
+                "translate_outgoing_responses": snapshot.ai_language.translate_outgoing_responses,
+                "preserve_original_response": snapshot.ai_language.preserve_original_response,
+                "translation_display": snapshot.ai_language.translation_display,
+            },
+            "per_message_override": "composer reply-language menu (desktop side); not settable from the browser",
+        })),
         error: None,
     }
 }

@@ -1,9 +1,14 @@
 // Full-page task history. The rail's Tasks panel remains the quick project /
-// recent-task switcher; this view is the reference-aligned history surface and
-// reuses the persisted transcript (no second task store).
+// recent-conversation switcher; this view is the reference-aligned history
+// surface and reuses the persisted transcript (no second task store).
+// Rows are CONVERSATIONS: legacy builds stored one record per message, so the
+// list groups by conversation_id and opens the merged history (see
+// conversations.ts). New data is 1:1 and passes through unchanged.
 import { useEffect, useMemo, useState } from "preact/hooks";
+import { t } from "../i18n";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
+import { groupConversations, openConversation, activityOf, type ConversationRow } from "../conversations";
 import type { TaskMeta, TranscriptEntry } from "../types";
 import { taskStatusLabel, taskStatusTone } from "../taskStatus";
 import {
@@ -26,9 +31,9 @@ const STATUS_OPTIONS = [
   { value: "error", label: "Failed" },
 ];
 
-function matchesStatus(task: TaskMeta, status: string): boolean {
+function matchesStatus(row: ConversationRow, status: string): boolean {
   if (status === "all") return true;
-  const actual = String(task.status || "").toLowerCase();
+  const actual = String(row.status || "").toLowerCase();
   if (status === "done") return ["done", "completed", "success"].includes(actual);
   if (status === "cancelled") return ["cancelled", "interrupted"].includes(actual);
   if (status === "error") return ["error", "failed"].includes(actual);
@@ -52,7 +57,8 @@ function fullDate(ms: number | null | undefined): string {
   return ms ? new Date(ms).toLocaleString() : "—";
 }
 
-function durationOf(task: TaskMeta): string {
+function durationOf(row: ConversationRow): string {
+  const task = row.task;
   if (!task.started_ms || !task.ended_ms || task.ended_ms < task.started_ms) return "—";
   return formatExecutionDuration(task.ended_ms - task.started_ms) || "—";
 }
@@ -67,23 +73,25 @@ export function TasksPane() {
   const [refreshing, setRefreshing] = useState(false);
 
   const tasks = s.tasks;
+  const rows = useMemo(() => groupConversations(tasks), [tasks]);
   const filtered = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    return tasks.filter((task) => {
-      if (!matchesStatus(task, status)) return false;
+    return rows.filter((row) => {
+      if (!matchesStatus(row, status)) return false;
       if (!needle) return true;
-      return `${task.title} ${task.workspace} ${task.provider}`.toLowerCase().includes(needle);
+      const titles = row.tasks.map((task) => task.title).join(" ");
+      return `${row.title} ${titles} ${row.workspace} ${row.provider}`.toLowerCase().includes(needle);
     });
-  }, [tasks, query, status]);
+  }, [rows, query, status]);
 
-  const selected = selectedId ? tasks.find((task) => task.id === selectedId) ?? null : null;
+  const selected = selectedId ? filtered.find((row) => row.id === selectedId) ?? rows.find((row) => row.id === selectedId) ?? null : null;
 
   useEffect(() => {
     if (filtered.length === 0) {
       if (selectedId !== null) setSelectedId(null);
       return;
     }
-    if (!selectedId || !filtered.some((task) => task.id === selectedId)) {
+    if (!selectedId || !filtered.some((row) => row.id === selectedId)) {
       setSelectedId(filtered[0].id);
     }
   }, [filtered, selectedId]);
@@ -95,14 +103,16 @@ export function TasksPane() {
     }
     let cancelled = false;
     setLoading(true);
-    cmd.historyOpen(selectedId)
-      .then((loaded) => {
-        if (!cancelled) setEntries(Array.isArray(loaded) ? loaded : []);
+    // The detail timeline reads the WHOLE conversation, so a legacy
+    // multi-record group shows its complete execution history.
+    cmd.historyConversation(selectedId)
+      .then((convo) => {
+        if (!cancelled) setEntries(Array.isArray(convo?.entries) ? convo.entries : []);
       })
       .catch((error) => {
         if (cancelled) return;
         setEntries([]);
-        toast("error", `Could not load this task's history: ${String(error)}`);
+        toast("error", `Could not load this conversation's history: ${String(error)}`);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -119,8 +129,8 @@ export function TasksPane() {
       const list = await cmd.historyTasks();
       setState({ tasks: list });
       if (selectedId) {
-        const loaded = await cmd.historyOpen(selectedId);
-        setEntries(Array.isArray(loaded) ? loaded : []);
+        const convo = await cmd.historyConversation(selectedId);
+        setEntries(Array.isArray(convo?.entries) ? convo.entries : []);
       }
     } catch (error) {
       toast("error", `Could not refresh task history: ${String(error)}`);
@@ -129,12 +139,12 @@ export function TasksPane() {
     }
   };
 
-  const openTask = async (task: TaskMeta) => {
+  const openTask = async (row: ConversationRow) => {
     try {
-      const loaded = await cmd.historyOpen(task.id);
+      const { entries: loaded, task: latest } = await openConversation(row.id);
       setState({
         entries: Array.isArray(loaded) ? loaded : [],
-        openTask: task,
+        openTask: latest,
         view: "chat",
         pendingCalls: [],
         taskId: null,
@@ -153,12 +163,12 @@ export function TasksPane() {
   const summary = summarizeExecutions(executions);
 
   return (
-    <section class="pane page-pane tasks-page" aria-label="Tasks">
+    <section class="pane page-pane tasks-page" aria-label={t("tasks.title")}>
       <header class="page-head">
         <div>
-          <div class="eyebrow">Workspace history</div>
-          <h2 class="page-title">Tasks</h2>
-          <p class="page-sub">Review task runs, execution steps, and tool activity.</p>
+          <div class="eyebrow">{t("tasks.workspaceHistory")}</div>
+          <h2 class="page-title">{t("tasks.title")}</h2>
+          <p class="page-sub">{t("tasks.reviewHint")}</p>
         </div>
         <div class="page-actions">
           <button class="btn-quiet" disabled={refreshing} onClick={() => void refresh()}>
@@ -171,53 +181,53 @@ export function TasksPane() {
         <div class="search-field">
           <Icon name="search" size={15} />
           <input
-            aria-label="Filter task history"
-            placeholder="Filter task history…"
+            aria-label={t("tasks.filterHistory")}
+            placeholder={t("tasks.filterHistoryPlaceholder")}
             value={query}
             onInput={(event: any) => setQuery(event.currentTarget.value)}
           />
         </div>
-        <select aria-label="Filter task status" value={status} onChange={(event: any) => setStatus(event.currentTarget.value)}>
+        <select aria-label={t("tasks.filterStatus")} value={status} onChange={(event: any) => setStatus(event.currentTarget.value)}>
           {STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </div>
 
       <div class="tasks-layout">
-        <aside class="card task-list" aria-label="Recent tasks">
+        <aside class="card task-list" aria-label={t("tasks.recentConversations")}>
           <div class="card-head">
-            <strong>Recent tasks</strong>
+            <strong>{t("tasks.recentConversations")}</strong>
             <span class="micro">{filtered.length} {filtered.length === 1 ? "result" : "results"}</span>
           </div>
           {tasks.length === 0 ? (
             <div class="page-empty">
               <div class="empty-icon"><Icon name="history" size={18} /></div>
-              <strong>No tasks yet</strong>
-              <p class="small muted">Start a task in chat and it will appear here.</p>
-              <button class="btn-quiet" onClick={() => setState({ view: "chat" })}>Start a task</button>
+              <strong>{t("tasks.noTasks")}</strong>
+              <p class="small muted">{t("tasks.startTaskHint")}</p>
+              <button class="btn-quiet" onClick={() => setState({ view: "chat" })}>{t("tasks.startTask")}</button>
             </div>
           ) : filtered.length === 0 ? (
             <div class="page-empty">
-              <strong>No matching tasks</strong>
-              <p class="small muted">Clear the filter or choose a different status.</p>
-              <button class="btn-quiet" onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</button>
+              <strong>{t("tasks.noMatching")}</strong>
+              <p class="small muted">{t("tasks.clearFilterHint")}</p>
+              <button class="btn-quiet" onClick={() => { setQuery(""); setStatus("all"); }}>{t("tasks.clearFilters")}</button>
             </div>
           ) : (
             <div class="task-list-rows">
-              {filtered.map((task) => {
-                const tone = taskStatusTone(task.status);
+              {filtered.map((row) => {
+                const tone = taskStatusTone(row.status);
                 return (
                   <button
-                    class={`task-list-row${selected?.id === task.id ? " active" : ""}`}
-                    key={task.id}
-                    onClick={() => setSelectedId(task.id)}
-                    aria-pressed={selected?.id === task.id}
+                    class={`task-list-row${selected?.id === row.id ? " active" : ""}`}
+                    key={row.id}
+                    onClick={() => setSelectedId(row.id)}
+                    aria-pressed={selected?.id === row.id}
                   >
                     <span class="task-list-main">
-                      <strong>{task.title}</strong>
-                      <span class="meta">{task.workspace || "No workspace"}</span>
+                      <strong>{row.title}</strong>
+                      <span class="meta">{row.workspace || "No workspace"}{row.tasks.length > 1 ? ` · ${row.tasks.length} runs` : ""}</span>
                     </span>
-                    <span class={`status-pill ${tone}`}>{taskStatusLabel(task.status)}</span>
-                    <span class="task-list-time">{relativeTime(task.started_ms)}</span>
+                    <span class={`status-pill ${tone}`}>{taskStatusLabel(row.status)}</span>
+                    <span class="task-list-time">{relativeTime(activityOf(row.task))}</span>
                   </button>
                 );
               })}
@@ -225,12 +235,12 @@ export function TasksPane() {
           )}
         </aside>
 
-        <section class="card task-detail" aria-label="Task detail">
+        <section class="card task-detail" aria-label={t("tasks.taskDetail")}>
           {!selected ? (
             <div class="page-empty task-detail-empty">
               <div class="empty-icon"><Icon name="layers" size={18} /></div>
-              <strong>Select a task</strong>
-              <p class="small muted">Choose a recent task to inspect its execution timeline.</p>
+              <strong>{t("tasks.selectTask")}</strong>
+              <p class="small muted">{t("tasks.chooseRecent")}</p>
             </div>
           ) : (
             <>
@@ -238,25 +248,25 @@ export function TasksPane() {
                 <div>
                   <div class="eyebrow">{selected.provider || "Provider not recorded"}</div>
                   <h3>{selected.title}</h3>
-                  <p class="meta">{selected.workspace || "No workspace"}</p>
+                  <p class="meta">{selected.workspace || "No workspace"}{selected.tasks.length > 1 ? ` · ${selected.tasks.length} runs in this conversation` : ""}</p>
                 </div>
                 <span class={`status-pill ${taskStatusTone(selected.status)}`}>{taskStatusLabel(selected.status)}</span>
               </div>
 
               <div class="detail-meta">
-                <div><span class="micro">Started</span><strong>{fullDate(selected.started_ms)}</strong></div>
-                <div><span class="micro">Duration</span><strong>{durationOf(selected)}</strong></div>
-                <div><span class="micro">Iterations</span><strong>{selected.iterations}</strong></div>
-                <div><span class="micro">Steps</span><strong>{summary.total}</strong></div>
+                <div><span class="micro">{t("tasks.started")}</span><strong>{fullDate(selected.head.started_ms)}</strong></div>
+                <div><span class="micro">{t("tasks.lastActivity")}</span><strong>{fullDate(activityOf(selected.task))}</strong></div>
+                <div><span class="micro">{t("tasks.latestRunDuration")}</span><strong>{durationOf(selected)}</strong></div>
+                <div><span class="micro">{t("tasks.steps")}</span><strong>{summary.total}</strong></div>
               </div>
 
               <div class="detail-actions">
-                <button class="btn-ok" onClick={() => void openTask(selected)}>Open task</button>
-                <span class="micro">Read-only preview · opening continues in chat</span>
+                <button class="btn-ok" onClick={() => void openTask(selected)}>{t("tasks.openConversation")}</button>
+                <span class="micro">{t("tasks.readonlyPreview")}</span>
               </div>
 
               <div class="timeline-head">
-                <strong>Execution timeline</strong>
+                <strong>{t("tasks.executionTimeline")}</strong>
                 <div class="exec-summary">
                   {summary.succeeded ? <span class="exec-count ok">{summary.succeeded} succeeded</span> : null}
                   {summary.failed ? <span class="exec-count error">{summary.failed} failed</span> : null}
@@ -269,7 +279,7 @@ export function TasksPane() {
               {loading ? (
                 <Loading class="task-detail-loading" label="Loading execution steps…" />
               ) : executions.length === 0 ? (
-                <p class="dim">No tool or command executions were recorded for this task.</p>
+                <p class="dim">{t("tasks.noExecutions")}</p>
               ) : (
                 <ol class="task-timeline">
                   {executions.map((item) => {

@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import {
   MAX_CARD_BACK,
   MAX_CARD_FRONT,
@@ -53,6 +53,7 @@ export function StudyLibrary({
 }) {
   const [newSubject, setNewSubject] = useState("");
   const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [newFront, setNewFront] = useState("");
@@ -282,7 +283,7 @@ export function StudyLibrary({
   return (
     <div class="study-scroll">
       <div class="study-shell">
-        <button class="study-back" type="button" onClick={() => onSelectSubject(null)}>← All subjects</button>
+        <button class="study-back" type="button" onClick={() => onSelectSubject(null)}><Icon name="arrow-left" size={13} class="study-back-icon" /> All subjects</button>
         <p class="mode-eyebrow">SUBJECT</p>
         <h1 id="study-mode-title">{activeSubject.name}</h1>
         <p class="study-lede">
@@ -326,11 +327,18 @@ export function StudyLibrary({
           </div>
           <div class="study-import-row">
             <input
+              ref={fileInputRef}
+              class="study-import-input"
               type="file"
               aria-label="Import study material"
               accept={STUDY_ACCEPT}
+              tabIndex={-1}
               onChange={(event: any) => void importFile(event.currentTarget.files?.[0] ?? null)}
             />
+            <button type="button" class="ghost" onClick={() => fileInputRef.current?.click()}>
+              <Icon name="folder" size={14} />
+              Choose file
+            </button>
             {importing ? <span class="dim" role="status">Reading the file…</span> : null}
           </div>
           <details class="study-paste">

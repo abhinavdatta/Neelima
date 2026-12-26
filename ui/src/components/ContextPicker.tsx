@@ -68,7 +68,7 @@ export function ContextPicker(props: Props) {
         {budgets ? (
           <span class="dim">
             Budget: {budgets.web_budget_tokens} tokens for browser providers, {budgets.local_budget_tokens} for
-            local models, up to {budgets.max_files} files. Change it in Settings → Local models.
+            local models, up to {budgets.max_files} files. Change it in Settings, under Local models.
           </span>
         ) : null}
       </div>

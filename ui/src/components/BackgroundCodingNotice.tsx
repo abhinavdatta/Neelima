@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 export function BackgroundCodingNotice({
   activity,
   onReturn,
@@ -6,10 +8,10 @@ export function BackgroundCodingNotice({
   onReturn: () => void;
 }) {
   return (
-    <aside class="background-coding-notice" role="status" aria-live="polite">
+    <div class="background-coding-notice" role="status" aria-live="polite">
       <span>{activity === "approval" ? "A Coding task needs your approval." : "A Coding task is still running."}</span>
-      <button type="button" onClick={onReturn}>Return to Coding</button>
-    </aside>
+      <button type="button" onClick={onReturn}>{t("home.returnToCoding")}</button>
+    </div>
   );
 }
 

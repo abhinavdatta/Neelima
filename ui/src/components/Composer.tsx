@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { t, BUNDLED_LOCALES, installedTags } from "../i18n";
 import { getState, refreshTasks, resetTask, setState, toast, useStore } from "../store";
+import { modelSlug } from "../modelRef";
 import { cmd } from "../tauri";
 import { Icon, type IconName } from "./Icon";
+import { StudyModelPicker } from "../study/StudyModelPicker";
 import { ConfirmDialog } from "./ui";
 import { contextPreviewRequestKey, formatBytes, type ContextPreview } from "../contextPreview";
 import { ContextPicker } from "./ContextPicker";
 import { extractAttachmentText, validateAttachment, type AttachmentFile } from "../attachments";
 import { isAgentRunning } from "../agentState";
 import type { DocRec } from "../editorTabs";
+import type { TranscriptEntry } from "../types";
 import { rememberUserImages } from "../userImageEcho";
 import { docDir, docDirty, docName } from "../editorTabs";
 import { workspaceName } from "../shell";
@@ -20,9 +24,15 @@ import {
   MAX_EDITOR_CONTEXT_ITEMS, addEditorContext, buildEditorContext, contextsForWorkspace,
   editorContextDetail, formatEditorContext, removeEditorContext,
 } from "../editorContext";
+import { setActiveChatLiveCoding, startLiveCoding, stopLiveCoding, getLiveSession } from "../liveCodingSession";
 
 type LocalAttachment = { id: string; file: File; status: string; promptText: string; preview?: string };
 type SlashState = { start: number; end: number; query: string };
+
+/** Session-local counter for optimistic echo ids. Echo entries are negative
+ *  (real transcript ids are strictly positive), so they can never collide
+ *  with a persisted entry or trip the id+ts dedupe in App.handleEvent. */
+let optimisticEchoSeq = 0;
 
 const MODE_LABEL: Record<string, string> = {
   ask_all: "Ask every time",
@@ -66,7 +76,11 @@ const MAX_FIELD_ROWS = 8;
 export function Composer() {
   const s = useStore();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [menu, setMenu] = useState<null | "provider" | "mode" | "editor" | "project" | "ideas">(null);
+  const [menu, setMenu] = useState<null | "mode" | "editor" | "project" | "ideas" | "replyLang">(null);
+  // Localization Phase 4: an explicit per-message reply-language request.
+  // Empty string means the saved preferences apply; a tag here overrides
+  // every mode for THIS message only and is never persisted.
+  const [replyLangOverride, setReplyLangOverride] = useState<string>("");
   const [skills, setSkills] = useState<Skill[]>([]);
   const [skillsError, setSkillsError] = useState<string | null>(null);
   // Persistent selection (Skills popover). Survives sends and workspace reloads.
@@ -86,6 +100,12 @@ export function Composer() {
   const attachmentsRef = useRef<LocalAttachment[]>([]);
   attachmentsRef.current = attachments;
   const fileInput = useRef<HTMLInputElement>(null);
+  // Re-entrancy lock for send(): set synchronously before the first await and
+  // cleared in `finally`. The `taskStartPending` store flag alone cannot guard
+  // the dialog/preview window between Enter and the invoke (it is set only
+  // right before the command), so a second Enter used to double-fire the task
+  // command and create two conversations from one message.
+  const sendLock = useRef(false);
   useEffect(() => () => {
     for (const item of attachmentsRef.current) {
       if (item.preview) { try { URL.revokeObjectURL(item.preview); } catch { /* ignore */ } }
@@ -278,7 +298,7 @@ export function Composer() {
   const addEditorDoc = (doc: DocRec) => {
     const current = getState();
     if (!current.activeWorkspacePath) {
-      toast("warn", "Choose a project folder before sharing editor context.");
+      toast("warn", t("composer.chooseFolderBeforeContext"));
       return;
     }
     const built = buildEditorContext({
@@ -407,7 +427,42 @@ export function Composer() {
     }
   };
 
+  // v1.2.0 attachment persistence: images reuse the echo data URLs (already
+  // in memory); documents are read once more. The backend store is
+  // digest-addressed, so re-sends deduplicate automatically.
+  const persistAttachments = async (taskId: string, list: LocalAttachment[], imageDataUrls: (string | "")[]) => {
+    let imageIndex = 0;
+    for (const attachment of list) {
+      try {
+        const isImage = attachment.file.type.startsWith("image/");
+        let bytesBase64: string;
+        const echoUrl = isImage ? imageDataUrls[imageIndex] : undefined;
+        if (isImage) imageIndex += 1;
+        if (echoUrl) {
+          bytesBase64 = echoUrl.slice(echoUrl.indexOf(",") + 1);
+        } else {
+          const bytes = new Uint8Array(await attachment.file.arrayBuffer());
+          let binary = "";
+          for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+          bytesBase64 = btoa(binary);
+        }
+        await cmd.attachmentStore({
+          taskId,
+          name: attachment.file.name,
+          mime: attachment.file.type || "application/octet-stream",
+          bytesBase64,
+        });
+      } catch (error) {
+        toast("warn", `${attachment.file.name} could not be archived: ${String(error)}`);
+      }
+    }
+  };
+
   const onComposerKeyDown = (event: KeyboardEvent) => {
+    // IME composition (CJK input): Enter confirms the in-flight conversion.
+    // Submitting here would send half-composed text and clear the composer
+    // (keyCode 229 is the legacy composing marker some browsers still send).
+    if (event.isComposing || event.keyCode === 229) return;
     if (slash) {
       if (event.key === "Escape") {
         event.preventDefault();
@@ -444,6 +499,27 @@ export function Composer() {
     const selectedEditorContexts = contextsForWorkspace(current.editorContexts ?? [], current.activeWorkspacePath);
     const text = currentText;
     if (!text && selectedAttachments.length === 0 && selectedEditorContexts.length === 0) return;
+    // Live-coding routing (v2.6.0): with the chat's Live-coding chip on, the
+    // chatbox prompts stream code from the API provider into THIS chat via the
+    // session engine — no agent task starts, so no approvals/conversation
+    // transcript are involved. The engine refuses a second concurrent stream.
+    if (current.liveCodingActive) {
+      if (isAgentRunning(current.agentState) || current.taskStartPending) {
+        toast("warn", t("composer.liveCodingBlocked"));
+        return;
+      }
+      if (!current.activeWorkspacePath) {
+        toast("warn", t("composer.chooseFolderLiveCoding"));
+        return;
+      }
+      if (selectedAttachments.length || selectedEditorContexts.length || mergeSkillSelection(selectedSkills, promptSkills).length) {
+        toast("info", t("composer.liveCodingHint"));
+        return;
+      }
+      const started = await startLiveCoding(text);
+      if (started) setState({ composerText: "" });
+      return;
+    }
     // Capture the exact outgoing selection once: the label, prompt and both
     // task commands must agree, and a later state change cannot alter it.
     const outgoingSkills = mergeSkillSelection(selectedSkills, promptSkills);
@@ -458,22 +534,37 @@ export function Composer() {
     const retainedEditorContexts = current.editorContexts ?? [];
     if (current.taskStartPending) return;
     if (isAgentRunning(current.agentState)) {
-      toast("warn", "A task is already running.");
+      toast("warn", t("composer.taskRunning"));
       return;
     }
     if (!current.activeWorkspacePath) {
-      toast("warn", "Choose a project folder with the + button before sending a task.");
+      toast("warn", t("composer.chooseFolderBeforeTask"));
       return;
     }
     const external = providerIsExternal(current.providerSelected);
+    // Re-entrancy guard: everything below can await (dialogs, context scan,
+    // OS consent). A second Enter must never reach the task commands.
+    if (sendLock.current) return;
+    sendLock.current = true;
+    try {
     if (outgoingSkills.length && external &&
         !(await ask("Send with skills?", "Selected SKILL.md contents will be included in the first task message sent to the selected AI provider. Continue?"))) return;
     if (selectedAttachments.length && external &&
         !(await ask("Send attachments?", "Extracted document text and image filenames/status notes will be sent to the selected AI provider as part of your prompt. Original files stay local; image pixels are not uploaded. Continue?"))) return;
     if (selectedEditorContexts.length && external &&
         !(await ask("Send editor context?", "The shared editor context (including any unsaved changes) will be sent to the selected AI provider as part of your prompt. Original files stay local. Continue?"))) return;
-    const currentBusy = current.taskStartPending || isAgentRunning(current.agentState);
-    const sourceTaskId = current.openTask?.id ?? (!currentBusy ? current.taskId : null);
+    // Re-read the store after the dialogs: Home/another task may have been
+    // opened while a dialog was up, and the decision of which conversation
+    // this message belongs to must match what the user sees NOW, not the
+    // pre-dialog snapshot.
+    const fresh = getState();
+    if (fresh.taskStartPending || isAgentRunning(fresh.agentState)) return;
+    if (!fresh.activeWorkspacePath) {
+      toast("warn", t("composer.chooseFolderBeforeTask"));
+      return;
+    }
+    const freshBusy = fresh.taskStartPending || isAgentRunning(fresh.agentState);
+    const sourceTaskId = fresh.openTask?.id ?? (!freshBusy ? fresh.taskId : null);
     const exclude = Array.from(new Set(contextExclude));
     const excludeEditor = Array.from(new Set(selectedEditorContexts.map((item) => item.path)));
     // SEC-002 Phase C: project context leaving the machine is authorized by a
@@ -486,8 +577,8 @@ export function Composer() {
       try {
         const requestKey = contextPreviewRequestKey({
           prompt: message,
-          provider: current.providerSelected,
-          workspace: current.activeWorkspacePath,
+          provider: fresh.providerSelected,
+          workspace: fresh.activeWorkspacePath,
           exclude,
           excludeEditor,
           taskId: sourceTaskId,
@@ -496,7 +587,7 @@ export function Composer() {
         let reviewed = contextPreview;
         if (!reviewed || contextPreviewKey !== requestKey) {
           setContextScanning(true);
-          reviewed = await cmd.contextPreview(message, current.providerSelected, exclude, sourceTaskId, true, excludeEditor);
+          reviewed = await cmd.contextPreview(message, fresh.providerSelected, exclude, sourceTaskId, true, excludeEditor);
           setContextPreview(reviewed);
           setContextPreviewKey(requestKey);
           setContextScanning(false);
@@ -526,8 +617,20 @@ export function Composer() {
     setState({ composerText: message, taskStartPending: true, taskStartRequestId: requestId });
     try {
       const taskId = sourceTaskId
-        ? await cmd.taskContinue(sourceTaskId, current.providerSelected, message, requestId, context, outgoingSkills, skillBudget)
-        : await cmd.taskStart(message, current.providerSelected, requestId, outgoingSkills, skillBudget, context);
+        ? await cmd.taskContinue(sourceTaskId, fresh.providerSelected, message, requestId, context, outgoingSkills, skillBudget, replyLangOverride || null)
+        : await cmd.taskStart(message, fresh.providerSelected, requestId, outgoingSkills, skillBudget, context, replyLangOverride || null);
+      // Optimistic echo: the user's message appears in the conversation the
+      // moment the start command resolves — never gated on the baseline
+      // snapshot or the AI response. The reconciler in App.handleEvent swaps
+      // this pending copy for the persisted entry when it streams in.
+      const echo: TranscriptEntry = {
+        id: -(++optimisticEchoSeq),
+        ts: Date.now(),
+        kind: "user_prompt",
+        text: message,
+        calls: [],
+        pending: true,
+      };
       setState((s2) => ({
         taskId,
         openTask: null,
@@ -536,13 +639,14 @@ export function Composer() {
         view: "chat",
         composerText: "",
         editorContexts: [],
+        entries: [...s2.entries, echo],
         // The invoke can resolve before the first agent-state event arrives.
         // Keep the composer locked for the accepted task during that gap.
         agentState: s2.agentState === "idle" ? "waiting_for_ai" : s2.agentState,
         taskStartedAt: s2.taskStartedAt ?? Date.now(),
       }));
-      // The backend created the task record before returning the id, so the
-      // sidebar can show this chat without a restart.
+      // The backend creates the task record synchronously inside the start
+      // command, so the sidebar refresh reads real data right away.
       void refreshTasks();
       // The next task starts with a clean veto list; the toggle keeps the user's
       // preference. The transcript entry is the authoritative included list.
@@ -560,6 +664,13 @@ export function Composer() {
           } catch { return ""; }
         }));
       rememberUserImages(message, pastedImages.filter(Boolean));
+      // v1.2.0 attachment persistence: the original bytes are stored under the
+      // accepted task id so they survive the session and travel inside future
+      // exports. Failures are reported but never block the send — the prompt
+      // text already carries the extracted content.
+      if (taskId && selectedAttachments.length) {
+        void persistAttachments(taskId, selectedAttachments, pastedImages);
+      }
       for (const attachment of attachmentsRef.current) {
         if (attachment.preview) { try { URL.revokeObjectURL(attachment.preview); } catch { /* ignore */ } }
       }
@@ -572,7 +683,7 @@ export function Composer() {
       // regenerated from the retained items on the next send, so the textarea
       // never fills with a copy of the context payload.
       setState({
-        taskId: sourceTaskId ?? current.taskId,
+        taskId: sourceTaskId ?? fresh.taskId,
         taskStartPending: false,
         taskStartRequestId: null,
         composerText: currentText,
@@ -581,13 +692,19 @@ export function Composer() {
       });
       toast("error", String(e));
     }
+    } finally {
+      sendLock.current = false;
+    }
   };
-
-  const label = providerLabel(s);
 
   return (
     <>
     <footer class="composer" onKeyDown={onMenuKeyDown}>
+      {/* Mandatory AI accuracy disclaimer (Conversational Interface 2.0, P5):
+          rendered once, at the bottom of the chat interface directly above
+          the composer. It is presentation, not a transcript entry: it is never
+          stored in history, never streamed, and never takes focus. */}
+      <p class="ai-disclaimer">AI can make mistakes. Treat responses as reference material, not verified facts. Verify important information independently.</p>
       <div class="composer-box">
         <div class="capsule-head">
           <div class="composer-menu-anchor">
@@ -603,23 +720,24 @@ export function Composer() {
               <Icon name="chevron" class="select-chevron" size={12} />
             </button>
             {menu === "project" ? (
-              <div class="menu capsule-menu capsule-menu-down" role="menu" aria-label="Project">
-                <div class="menu-head">Project</div>
-                {s.workspaces.length === 0 ? <div class="menu-note">No project folder yet.</div> : null}
+              <div class="menu capsule-menu capsule-menu-down" role="menu" aria-label={t("composer.project")}>
+                <div class="menu-head">{t("composer.project")}</div>
+                {s.workspaces.length === 0 ? <div class="menu-note">{t("composer.noProjectFolder")}</div> : null}
                 {s.workspaces.map((w) => (
                   <button
                     key={w.id}
                     role="menuitem"
-                    class={w.id === s.activeWorkspace ? "menu-checked" : undefined}
+                    class={`capsule-menu-item${w.id === s.activeWorkspace ? " menu-checked" : ""}`}
                     title={w.path}
                     onClick={() => void pickProject(w.id)}
                   >
+                    <Icon name="folder" size={14} />
                     <span class="menu-item-name">{w.name}</span>
-                    {w.id === s.activeWorkspace ? <Icon name="check" size={13} /> : null}
+                    {w.id === s.activeWorkspace ? <Icon name="check" size={14} /> : null}
                   </button>
                 ))}
-                <button role="menuitem" class="menu-cta" onClick={() => { setMenu(null); void addWorkspace(); }}>
-                  <Icon name="add" size={14} /> Add project folder…
+                <button role="menuitem" class="capsule-menu-item menu-cta capsule-menu-foot" onClick={() => { setMenu(null); void addWorkspace(); }}>
+                  <Icon name="add" size={14} /> <span class="menu-item-name">{t("composer.addProjectFolder")}</span>
                 </button>
               </div>
             ) : null}
@@ -637,9 +755,9 @@ export function Composer() {
                 return <label key={key}><input type="checkbox" checked={selectedSkills.includes(key)} onChange={(e: any) => { const checked = e.currentTarget.checked; setSelectedSkills((current) => checked ? [...current, key] : current.filter((id) => id !== key)); }} /> {skill.name} <small>{skill.location}</small></label>;
               })}
               {skillsError
-                ? <span class="dim">Could not load skills — <button class="ghost inline-link" onClick={() => void reloadSkills()}>retry</button></span>
-                : !skills.some((skill) => skill.enabled) ? <span class="dim">No enabled skills. Install or enable them in Marketplace.</span> : null}
-              <label class="task-skill-budget">Skill token budget (estimated)<input type="number" min="64" max="12000" step="256" value={skillBudget} onInput={(e: any) => setSkillBudget(Math.max(64, Math.min(12000, Number(e.currentTarget.value) || 64)))} /></label>
+                ? <span class="dim">{t("composer.skillsLoadError")}<button class="ghost inline-link" onClick={() => void reloadSkills()}>retry</button></span>
+                : !skills.some((skill) => skill.enabled) ? <span class="dim">{t("composer.noSkills")}</span> : null}
+              <label class="task-skill-budget">{t("composer.skillBudget")}<input type="number" min="64" max="12000" step="256" value={skillBudget} onInput={(e: any) => setSkillBudget(Math.max(64, Math.min(12000, Number(e.currentTarget.value) || 64)))} /></label>
             </div>
           </details>
           <ContextPicker
@@ -654,7 +772,7 @@ export function Composer() {
           />
         </div>
         {slash ? (
-          <div class="slash-skill-picker" role="listbox" aria-label="Skills for this message">
+          <div class="slash-skill-picker" role="listbox" aria-label={t("composer.skillsForMessage")}>
             {slashOptions.map((skill, index) => (
               <button
                 key={skillKey(skill)}
@@ -670,15 +788,15 @@ export function Composer() {
               </button>
             ))}
             {skillsError
-              ? <div class="slash-skill-note">Could not load skills — <button class="ghost inline-link" onClick={() => void reloadSkills()}>retry</button></div>
+              ? <div class="slash-skill-note">{t("composer.skillsLoadError")}<button class="ghost inline-link" onClick={() => void reloadSkills()}>retry</button></div>
               : slashOptions.length === 0
                 ? <div class="slash-skill-note">{skills.some((skill) => skill.enabled) ? "No matching skill." : "No enabled skills. Enable one in Settings first."}</div>
                 : null}
-            <div class="slash-skill-note">Adds a skill to this message only. The Skills checkbox selection is unchanged.</div>
+            <div class="slash-skill-note">{t("composer.skillsHint")}</div>
           </div>
         ) : null}
         {promptSkills.length ? (
-          <div class="prompt-skill-chips" aria-label="Skills for this message">
+          <div class="prompt-skill-chips" aria-label={t("composer.skillsForMessage")}>
             {promptSkills.map((key) => (
               <span class="prompt-skill-chip" key={key} data-prompt-skill={key}>
                 <Icon name="spark" size={11} />
@@ -715,16 +833,16 @@ export function Composer() {
             rows={1}
             value={s.composerText}
             placeholder={continuationLabel ? `Continue ${continuationLabel}…` : "Ask Neelima anything…"}
-            aria-label="Message Neelima"
+            aria-label={t("composer.messagePlaceholder")}
             disabled={readOnly}
             onInput={onComposerInput}
             onKeyDown={onComposerKeyDown}
           />
         </div>
-        {editorContexts.length || attachments.length ? <div class="attachment-list" aria-label="Attached context">
+        {editorContexts.length || attachments.length ? <div class="attachment-list" aria-label={t("composer.attachedContext")}>
           {editorContexts.map((item) => <div class="attachment-item editor-context-item" key={item.key} data-editor-context={item.key}>
             <span class="attachment-file" title={item.path}>{item.path}</span><small>{editorContextDetail(item)}</small>
-            <button class="ghost" aria-label={`Remove editor context ${item.path}`} onClick={() => removeEditorAttachment(item.key)}>Remove</button>
+            <button class="ghost" aria-label={`Remove editor context ${item.path}`} onClick={() => removeEditorAttachment(item.key)}>{t("composer.remove")}</button>
           </div>)}
           {attachments.map((attachment) => <div class={`attachment-item${attachment.preview ? " has-preview" : ""}`} key={attachment.id}>
             {attachment.preview ? <img class="attachment-thumb" src={attachment.preview} alt={`Preview of ${attachment.file.name}`} /> : null}
@@ -733,11 +851,11 @@ export function Composer() {
           </div>)}
         </div> : null}
         <div class="composer-input-row capsule-bar">
-          <button class="composer-plus" title="Attach local files" aria-label="Attach local files" onClick={() => fileInput.current?.click()}>
+          <button class="composer-plus" title={t("composer.attachFiles")} aria-label={t("composer.attachFiles")} onClick={() => fileInput.current?.click()}>
             <Icon name="add" size={18} />
           </button>
           <div class="composer-menu-anchor">
-            <button class="composer-plus" title="Add editor context" aria-label="Add editor context" aria-haspopup="menu"
+            <button class="composer-plus" title={t("composer.addEditorContext")} aria-label={t("composer.addEditorContext")} aria-haspopup="menu"
               aria-expanded={menu === "editor"} onClick={() => setMenu(menu === "editor" ? null : "editor")}>
               <Icon name="code" size={17} />
             </button>
@@ -749,43 +867,85 @@ export function Composer() {
               />
             ) : null}
           </div>
-          <input ref={fileInput} class="attachment-input" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,image/png,image/jpeg,image/gif,image/webp" aria-label="Choose files to attach" onChange={(event: any) => { void addAttachments(event.currentTarget.files); event.currentTarget.value = ""; }} />
+          <input ref={fileInput} class="attachment-input" type="file" multiple accept=".pdf,.docx,.txt,.md,.markdown,.csv,.json,.log,image/png,image/jpeg,image/gif,image/webp" aria-label={t("composer.chooseFiles")} onChange={(event: any) => { void addAttachments(event.currentTarget.files); event.currentTarget.value = ""; }} />
           <div class="composer-menu-anchor">
-            <button class="capsule-chip" title="Change permission mode" aria-haspopup="menu" aria-expanded={menu === "mode"} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
+            <button class="capsule-chip" title={t("composer.changePermissionMode")} aria-haspopup="menu" aria-expanded={menu === "mode"} onClick={() => setMenu(menu === "mode" ? null : "mode")}>
               <Icon name="layers" size={12} />
               <span class="capsule-chip-label">{s.settings ? MODE_LABEL[s.settings.permission_mode] : "Ask every time"}</span>
               <Icon name="chevron" class="select-chevron" size={11} />
             </button>
-            {menu === "mode" ? <ModeMenu onPick={async (mode) => { closeMenuAndRefocus(); await applyMode(mode, ask); }} /> : null}
+            {menu === "mode" ? <ModeMenu value={s.settings?.permission_mode} onPick={async (mode) => { closeMenuAndRefocus(); await applyMode(mode, ask); }} /> : null}
           </div>
           <div class="composer-menu-anchor">
-            <button class="capsule-chip" title="Prompt starters and templates" aria-haspopup="menu" aria-expanded={menu === "ideas"} onClick={() => setMenu(menu === "ideas" ? null : "ideas")}>
+            <button class="capsule-chip" title={t("composer.replyLanguage")} aria-haspopup="menu" aria-expanded={menu === "replyLang"} onClick={() => setMenu(menu === "replyLang" ? null : "replyLang")}>
+              <Icon name="compass" size={12} />
+              <span class="capsule-chip-label">{replyLangOverride ? replyLangLabel(replyLangOverride) : t("composer.replyLanguage.auto")}</span>
+              <Icon name="chevron" class="select-chevron" size={11} />
+            </button>
+            {menu === "replyLang" ? (
+              <div class="menu capsule-menu" role="menu" aria-label={t("composer.replyLanguage")}>
+                <div class="menu-head">{t("composer.replyLanguage")}</div>
+                <button type="button" role="menuitem" class={replyLangOverride === "" ? "active" : ""} onClick={() => { setReplyLangOverride(""); closeMenuAndRefocus(); }}>
+                  {t("composer.replyLanguage.auto")}
+                </button>
+                {[...BUNDLED_LOCALES.map((l) => ({ tag: l.tag, name: l.nativeName })), ...installedTags().map((tag) => ({ tag, name: tag }))].map((locale) => (
+                  <button type="button" role="menuitem" key={locale.tag} class={replyLangOverride === locale.tag ? "active" : ""} onClick={() => { setReplyLangOverride(locale.tag); closeMenuAndRefocus(); }}>
+                    {locale.name} <span class="dim">({locale.tag})</span>
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <div class="composer-menu-anchor">
+            <button class="capsule-chip" title={t("composer.promptStartersTemplates")} aria-haspopup="menu" aria-expanded={menu === "ideas"} onClick={() => setMenu(menu === "ideas" ? null : "ideas")}>
               <Icon name="spark" size={12} />
-              <span class="capsule-chip-label">Ideas</span>
+              <span class="capsule-chip-label">{t("composer.ideas")}</span>
               <Icon name="chevron" class="select-chevron" size={11} />
             </button>
             {menu === "ideas" ? <IdeasMenu onPick={useStarter} onBrowseFiles={() => { setMenu(null); setState({ view: "files" }); }} /> : null}
           </div>
-          <span class="capsule-grow" />
           <div class="composer-menu-anchor">
-            <button class="capsule-provider" title={`Provider: ${label}`} aria-haspopup="menu" aria-expanded={menu === "provider"} onClick={async () => { setMenu(menu === "provider" ? null : "provider"); await loadProviderMenu(); }}>
-              <span class="capsule-dot" aria-hidden="true" />
-              <span class="capsule-provider-name">{label}</span>
-              <Icon name="chevron" class="select-chevron" size={11} />
+            {/* Live coding is requested from the chatbox (v2.6.0): toggling it
+                scopes the session to THIS chat — sends stream code from the
+                API provider and the transcript embeds the session card. It has
+                no navigation entry anywhere. */}
+            <button
+              class={`capsule-chip capsule-chip-live${s.liveCodingActive ? " on" : ""}`}
+              title={s.liveCodingActive ? "Live coding on for this chat — sends stream code; click to end the session" : "Live coding — stream code changes from an API model into this chat"}
+              aria-pressed={s.liveCodingActive}
+              onClick={() => {
+                const next = !s.liveCodingActive;
+                setActiveChatLiveCoding(next);
+                setState({ liveCodingActive: next });
+              }}
+            >
+              <Icon name="terminal" size={12} />
+              <span class="capsule-chip-label">{t("composer.liveCoding")}</span>
+              {s.liveCodingActive ? <span class="live-chip-dot" aria-hidden="true" /> : null}
             </button>
-            {menu === "provider" ? <ProviderMenu onPick={(provider) => { closeMenuAndRefocus(); setState({ providerSelected: provider }); }} /> : null}
+            {s.liveCodingActive && getLiveSession().state === "streaming" ? (
+              <button class="capsule-chip capsule-chip-stop-live" title={t("composer.stopLiveCoding")} onClick={() => stopLiveCoding()}>{t("common.stop")}</button>
+            ) : null}
           </div>
+          <span class="capsule-grow" />
+          <StudyModelPicker
+            providers={codingProviderOptions(s.providers)}
+            value={s.providerSelected}
+            disabled={taskBusy}
+            onRefresh={loadProviderMenu}
+            onChange={(provider) => { closeMenuAndRefocus(); setState({ providerSelected: provider }); }}
+          />
           {taskBusy ? (
             <button
               class="send-btn capsule-stop"
-              title="Stop the running task"
-              aria-label="Stop task"
+              title={t("composer.stopRunningTask")}
+              aria-label={t("composer.stopTask")}
               onClick={() => { void cmd.taskStop().catch((e) => toast("error", String(e))); }}
             >
               <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1.6" /></svg>
             </button>
           ) : (
-            <button class="send-btn" title="Send task" aria-label="Send task" onClick={() => void send()} disabled={!hasText || readOnly}>
+            <button class="send-btn" title={t("composer.sendTask")} aria-label={t("composer.sendTask")} onClick={() => void send()} disabled={!hasText || readOnly}>
               <Icon name="send" size={17} />
             </button>
           )}
@@ -836,36 +996,51 @@ function providerIsExternal(id: string): boolean {
   return id.startsWith("web:") || id.startsWith("api:") || id === "manual";
 }
 
-function providerLabel(s: any): string {
-  const id = s.providerSelected as string;
-  if (id.startsWith("web:")) {
-    const p = s.providers?.web?.find((w: any) => w.id === id.slice(4));
-    return p ? p.name : "Web provider";
+function codingProviderOptions(list: any): any[] {
+  const options: any[] = [];
+  for (const api of Array.isArray(list?.api) ? list.api : []) {
+    if (!api || typeof api.id !== "string" || api.has_key !== true) continue;
+    const model = modelSlug(api, "coding");
+    if (!model) continue;
+    const name = typeof api.name === "string" && api.name.trim() ? api.name.trim() : "API provider";
+    options.push({ id: `api:${api.id}`, label: name, model });
   }
-  if (id.startsWith("api:")) {
-    const p = s.providers?.api?.find((a: any) => a.id === id.slice(4));
-    return p ? `${p.name}${p.model ? ` · ${p.model}` : ""}` : "API provider";
+  const adapters = Array.isArray(list?.adapters) ? list.adapters : [];
+  for (const web of Array.isArray(list?.web) ? list.web : []) {
+    if (!web || typeof web.id !== "string" || !web.id) continue;
+    const adapter = adapters.find((item: any) => item && item.id === web.adapter_id);
+    const label = typeof web.name === "string" && web.name.trim()
+      ? web.name.trim()
+      : typeof adapter?.name === "string" && adapter.name.trim()
+        ? adapter.name.trim()
+        : "Browser chat";
+    options.push({ id: `web:${web.id}`, label, model: "Browser chat" });
   }
-  if (id === "ollama") return `Ollama${s.settings?.providers?.ollama?.model ? ` · ${s.settings.providers.ollama.model}` : ""}`;
-  if (id === "lmstudio") return `LM Studio${s.settings?.providers?.lmstudio?.model ? ` · ${s.settings.providers.lmstudio.model}` : ""}`;
-  return "Manual relay";
+  for (const kind of ["ollama", "lmstudio"] as const) {
+    const cfg = list?.[kind];
+    const model = cfg ? modelSlug(cfg, "coding") : "";
+    if (!cfg || !model) continue;
+    options.push({ id: kind, label: kind === "ollama" ? "Ollama" : "LM Studio", model });
+  }
+  options.push({ id: "manual", label: "Manual relay", model: "Copy/paste" });
+  return options;
 }
 
 function IdeasMenu(props: { onPick: (text: string) => void; onBrowseFiles: () => void }) {
   return (
-    <div class="menu capsule-menu wide" role="menu" aria-label="Prompt starters">
+    <div class="menu capsule-menu wide" role="menu" aria-label={t("composer.promptStarters")}>
       {STARTER_GROUPS.map((group) => (
         <div key={group.head}>
           <div class="menu-head">{group.head}</div>
           {group.items.map((item) => (
-            <button role="menuitem" key={item.label} onClick={() => props.onPick(item.text)}>
-              <Icon name={item.icon} size={14} /> {item.label}
+            <button role="menuitem" key={item.label} class="capsule-menu-item" onClick={() => props.onPick(item.text)}>
+              <Icon name={item.icon} size={14} /> <span class="menu-item-name">{item.label}</span>
             </button>
           ))}
         </div>
       ))}
-      <button role="menuitem" class="menu-cta capsule-menu-foot" onClick={props.onBrowseFiles}>
-        <Icon name="folder" size={14} /> Browse project files
+      <button role="menuitem" class="capsule-menu-item menu-cta capsule-menu-foot" onClick={props.onBrowseFiles}>
+        <Icon name="folder" size={14} /> <span class="menu-item-name">{t("nav.browseProjectFiles")}</span>
       </button>
     </div>
   );
@@ -873,16 +1048,19 @@ function IdeasMenu(props: { onPick: (text: string) => void; onBrowseFiles: () =>
 
 function EditorContextMenu(props: { docs: DocRec[]; workspaceReady: boolean; onAdd: (doc: DocRec) => void }) {
   return (
-    <div class="menu capsule-menu editor-context-menu" role="menu" aria-label="Open editor files">
-      <div class="menu-head">Share editor context</div>
-      {!props.workspaceReady ? <div class="menu-note">Choose a project folder first.</div> : null}
+    <div class="menu capsule-menu editor-context-menu" role="menu" aria-label={t("composer.openEditorFiles")}>
+      <div class="menu-head">{t("composer.shareEditorContext")}</div>
+      {!props.workspaceReady ? <div class="menu-note">{t("composer.chooseFolderFirst")}</div> : null}
       {props.workspaceReady && props.docs.length === 0
-        ? <div class="menu-note">No editor documents open. Open a file in Files first.</div>
+        ? <div class="menu-note">{t("composer.noEditorDocuments")}</div>
         : null}
       {props.docs.map((doc) => (
-        <button role="menuitem" key={doc.path} title={doc.path} onClick={() => props.onAdd(doc)}>
-          <span class="editor-context-name">{docName(doc.path)}{docDirty(doc) ? " • unsaved" : ""}</span>
-          <small class="editor-context-dir">{docDir(doc.path) || "workspace root"}</small>
+        <button role="menuitem" class="capsule-menu-item" key={doc.path} title={doc.path} onClick={() => props.onAdd(doc)}>
+          <Icon name="file" size={14} />
+          <span class="menu-item-copy">
+            <span class="editor-context-name menu-item-name">{docName(doc.path)}{docDirty(doc) ? " • unsaved" : ""}</span>
+            <small class="editor-context-dir menu-item-hint">{docDir(doc.path) || "workspace root"}</small>
+          </span>
         </button>
       ))}
       {props.docs.length > 0 ? (
@@ -892,44 +1070,44 @@ function EditorContextMenu(props: { docs: DocRec[]; workspaceReady: boolean; onA
   );
 }
 
-function ModeMenu({ onPick }: { onPick: (mode: string) => void }) {
+const MODE_OPTIONS: { value: string; label: string; hint: string; icon: IconName }[] = [
+  { value: "ask_all", label: "Ask every time", hint: "safest", icon: "shield" },
+  { value: "ask_writes", label: "Auto-approve reads", hint: "ask for writes", icon: "edit" },
+  { value: "full_access", label: "Full access", hint: "inside workspace", icon: "lock" },
+];
+
+function ModeMenu({ value, onPick }: { value?: string; onPick: (mode: string) => void }) {
   return (
-    <div class="menu capsule-menu" role="menu" aria-label="Permission mode">
-      <button role="menuitem" onClick={() => onPick("ask_all")}>Ask every time (safest)</button>
-      <button role="menuitem" onClick={() => onPick("ask_writes")}>Auto-approve reads, ask for writes</button>
-      <button role="menuitem" onClick={() => onPick("full_access")}>Full access inside workspace</button>
+    <div class="menu capsule-menu" role="menu" aria-label={t("composer.permissionMode")}>
+      <div class="menu-head">{t("composer.permissionMode")}</div>
+      {MODE_OPTIONS.map((option) => {
+        const selected = option.value === value;
+        return (
+          <button
+            key={option.value}
+            role="menuitem"
+            class={`capsule-menu-item${selected ? " menu-checked" : ""}`}
+            aria-current={selected ? "true" : undefined}
+            onClick={() => onPick(option.value)}
+          >
+            <Icon name={option.icon} size={14} />
+            <span class="menu-item-copy">
+              <span class="menu-item-name">{option.label}</span>
+              <small class="menu-item-hint">{option.hint}</small>
+            </span>
+            {selected ? <Icon name="check" size={14} /> : null}
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function ProviderMenu({ onPick }: { onPick: (provider: string) => void }) {
-  const s = useStore();
-  const webs: any[] = s.providers?.web ?? [];
-  const apis: any[] = s.providers?.api ?? [];
-  return (
-    <div class="menu wide capsule-menu" role="menu" aria-label="Provider">
-      <div class="menu-head">API providers</div>
-      {apis.length === 0 ? <div class="menu-note">None yet — add an official API key in Settings → Providers → API providers.</div> : null}
-      {apis.map((provider) => (
-        <button
-          role="menuitem"
-          key={provider.id}
-          disabled={!provider.has_key}
-          title={provider.has_key ? undefined : "Add an API key in Settings → Providers → API providers"}
-          onClick={() => onPick(`api:${provider.id}`)}
-        >{provider.name}{provider.model ? ` · ${provider.model}` : ""}{provider.has_key ? "" : " — key required"}</button>
-      ))}
-      <div class="menu-head">Browser sign-in adapters</div>
-      {webs.length === 0 ? <div class="menu-note">None yet — add one in Settings.</div> : null}
-      {webs.map((provider) => <button role="menuitem" key={provider.id} onClick={() => onPick(`web:${provider.id}`)}>{provider.name}</button>)}
-      <div class="menu-head">Local models</div>
-      <button role="menuitem" onClick={() => onPick("ollama")}>Ollama {s.settings?.providers?.ollama ? "" : "(not configured)"}</button>
-      <button role="menuitem" onClick={() => onPick("lmstudio")}>LM Studio {s.settings?.providers?.lmstudio ? "" : "(not configured)"}</button>
-      <div class="menu-head">Fallback</div>
-      <button role="menuitem" onClick={() => onPick("manual")}>Manual relay (copy/paste)</button>
-      <button role="menuitem" class="menu-cta" onClick={() => setState({ settingsOpen: true })}>Open Settings…</button>
-    </div>
-  );
-}
 
 export default Composer;
+
+
+/** Native name for a reply-language override tag (bundled or pack). */
+function replyLangLabel(tag: string): string {
+  return BUNDLED_LOCALES.find((l) => l.tag === tag)?.nativeName ?? tag;
+}

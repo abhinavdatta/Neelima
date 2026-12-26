@@ -8,7 +8,7 @@ export interface StudyProviderOption {
   id: string;
   /** Provider name shown in the picker. */
   label: string;
-  /** Model the provider is configured with, or "Browser chat". */
+  /** Model the provider resolves to for Study, or "Browser chat". */
   model: string;
 }
 
@@ -16,6 +16,8 @@ export interface StudyTurn {
   role: "user" | "assistant";
   content: string;
 }
+
+import { modelSlug } from "../modelRef";
 
 /** True when a Study provider is a configured browser chat. */
 export function isWebProvider(providerId: string): boolean {
@@ -35,7 +37,9 @@ export function studyProviderOptions(list: any): StudyProviderOption[] {
   const options: StudyProviderOption[] = [];
   for (const api of Array.isArray(list?.api) ? list.api : []) {
     if (!api || typeof api.id !== "string" || api.has_key !== true) continue;
-    const model = typeof api.model === "string" ? api.model.trim() : "";
+    // Study resolves through the per-mode models map (Rust's dispatch falls
+    // back the same way); the legacy `model` string is only a last resort.
+    const model = modelSlug(api, "study");
     if (!model) continue;
     const name = typeof api.name === "string" && api.name.trim() ? api.name.trim() : "API provider";
     options.push({ id: `api:${api.id}`, label: name, model });
@@ -53,7 +57,7 @@ export function studyProviderOptions(list: any): StudyProviderOption[] {
   }
   for (const kind of ["ollama", "lmstudio"] as const) {
     const cfg = list?.[kind];
-    const model = typeof cfg?.model === "string" ? cfg.model.trim() : "";
+    const model = modelSlug(cfg, "study");
     if (!cfg || !model) continue;
     options.push({ id: kind, label: kind === "ollama" ? "Ollama" : "LM Studio", model });
   }

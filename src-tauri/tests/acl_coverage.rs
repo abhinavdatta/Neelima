@@ -10,7 +10,11 @@ fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {path}: {e}"))
 }
 
-/// `ui_*` command names from the invoke_handler block of lib.rs.
+/// `ui_*` command names from the invoke_handler block of lib.rs. Commands
+/// live in several modules (`ui::`, `screenshot::`, `commands_data::`), so
+/// every `module::name` token is collected where the name is a UI command;
+/// `native_host_pipe_path` is the one deliberate exemption (it is called by
+/// the browser extension host, not the UI webview).
 fn registered_app_commands() -> BTreeSet<String> {
     let src = read(concat!(env!("CARGO_MANIFEST_DIR"), "/src/lib.rs"));
     let start = src
@@ -21,11 +25,11 @@ fn registered_app_commands() -> BTreeSet<String> {
     let mut set = BTreeSet::new();
     for token in block[..end].split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == ':'))
     {
-        if let Some(name) = token.strip_prefix("ui::") {
-            if name.starts_with("ui_") || name.starts_with("browser_bridge_") {
-                set.insert(name.to_string());
-            }
-        } else if let Some(name) = token.strip_prefix("browser_bridge::") {
+        let Some((module, name)) = token.split_once("::") else { continue };
+        if module == "native_host" || module.is_empty() || name.is_empty() {
+            continue;
+        }
+        if name.starts_with("ui_") || name.starts_with("browser_bridge_") {
             set.insert(name.to_string());
         }
     }

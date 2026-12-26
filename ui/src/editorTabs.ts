@@ -65,8 +65,6 @@ export const MAX_DOCS = 12;
 export const MAX_TAB_GROUPS = 8;
 export const MAX_TAB_NAME = 40;
 export const MAX_GROUP_NAME = 32;
-export const TAB_PREVIEW_LINES = 8;
-export const TAB_PREVIEW_CHARS = 480;
 
 /** The label shown on a tab: the custom tab name when set, else the file name. */
 export function tabDisplayName(doc: DocRec): string {
@@ -183,14 +181,6 @@ export function removeTabGroup(groups: TabGroup[], docs: DocRec[], id: string): 
     groups: groups.filter((g) => g.id !== id),
     docs: docs.map((d) => (d.groupId === id ? { ...d, groupId: null } : d)),
   };
-}
-
-/** First lines of the draft for the tab hover preview card. */
-export function tabPreviewText(doc: Pick<DocRec, "draft">): string {
-  const draft = String(doc.draft ?? "").replace(/\r\n?/g, "\n");
-  if (!draft.trim()) return "";
-  const firstLines = draft.split("\n").slice(0, TAB_PREVIEW_LINES).join("\n");
-  return firstLines.length > TAB_PREVIEW_CHARS ? firstLines.slice(0, TAB_PREVIEW_CHARS) : firstLines;
 }
 
 export function docDirty(doc: DocRec): boolean {

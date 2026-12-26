@@ -43,7 +43,11 @@ test("the aurora paints three animated waves behind the main panel", () => {
 
   const base = rule("#app .aurora-glow");
   assert.ok(base, "the shared glow rule exists");
-  assert.match(base, /filter:\s*blur\(52px\)/, "each glow is a heavily blurred ellipse");
+  // The glow background is already a soft radial gradient fading to
+  // transparent, so no filter: blur() may remain on it — a large blur pass
+  // forces Chromium to keep a full-size intermediate raster per layer, which
+  // was the single largest GPU-process memory cost in the app.
+  assert.doesNotMatch(base, /filter:\s*blur/, "a smooth gradient must never pay for a blur pass");
   assert.match(base, /will-change:\s*transform, opacity/, "movement stays on the GPU");
 
   for (const n of [1, 2, 3]) {
@@ -152,12 +156,12 @@ test("Settings can switch the aurora off, and App emits the switch", () => {
 });
 
 test("the Settings picker offers the aurora on/off choice and wave speed", () => {
-  assert.match(settingsModal, /aria-label="Aurora background"/, "the group is labeled");
+  assert.match(settingsModal, /aria-label=\{t\("appearance\.auroraBackground"\)\}/, "the group is labeled");
   assert.match(settingsModal, /chooseAurora\(true\)/, "On saves the enabled flag");
   assert.match(settingsModal, /chooseAurora\(false\)/, "Off saves the disabled flag");
   assert.match(settingsModal, /withAurora\(/, "the choice routes through the pure withAurora helper");
   assert.match(settingsModal, /--theme-aurora-1/, "the note points custom-theme users at the tokens");
-  assert.match(settingsModal, /aria-label="Aurora wave speed"/, "the speed group is labeled");
+  assert.match(settingsModal, /aria-label=\{t\("appearance\.auroraWaveSpeed"\)\}/, "the speed group is labeled");
   assert.match(settingsModal, /chooseAuroraSpeed\(/, "speed saves through the pure withAuroraSpeed helper");
   assert.match(settingsModal, /withAuroraSpeed\(/, "the helper is imported");
   assert.match(settingsModal, /AURORA_SPEEDS/, "the three speeds come from one table");
@@ -169,11 +173,11 @@ test("Appearance has an Aurora subsection that holds the aurora settings", () =>
   assert.match(settingsModal, /appearanceSubTab === "aurora"/, "the Aurora subsection renders its own panel");
   // The on/off and speed controls live inside the subsection, not the main panel.
   const auroraPanel = settingsModal.slice(settingsModal.indexOf('appearanceSubTab === "aurora"'));
-  assert.match(auroraPanel, /aria-label="Aurora background"/, "on/off lives in the Aurora subsection");
-  assert.match(auroraPanel, /aria-label="Aurora wave speed"/, "speed lives in the Aurora subsection");
-  const mainPanel = settingsModal.slice(0, settingsModal.indexOf('<div class="settings-block">\n            <div class="settings-copy"><h4>Aurora background</h4>'));
-  assert.doesNotMatch(mainPanel, /aria-label="Aurora wave speed"/, "speed is not duplicated in the main Appearance panel");
-  assert.match(settingsModal, /Open Aurora settings/, "the main panel links into the subsection");
+  assert.match(auroraPanel, /aria-label=\{t\("appearance\.auroraBackground"\)\}/, "on/off lives in the Aurora subsection");
+  assert.match(auroraPanel, /aria-label=\{t\("appearance\.auroraWaveSpeed"\)\}/, "speed lives in the Aurora subsection");
+  const mainPanel = settingsModal.slice(0, settingsModal.indexOf('<div class="opt-card-copy"><h4>{t("appearance.auroraBackground")}</h4><p>Animated waves'));
+  assert.doesNotMatch(mainPanel, /aria-label=\{t\("appearance\.auroraWaveSpeed"\)\}/, "speed is not duplicated in the main Appearance panel");
+  assert.match(settingsModal, /appearance\.openAuroraSettings/, "the main panel links into the subsection");
 });
 
 test("the bloom style pulses centered orbs with rings, on the shared speed and brightness", () => {
@@ -200,10 +204,11 @@ test("the bloom style pulses centered orbs with rings, on the shared speed and b
     assert.match(aurora, new RegExp(`@keyframes aurora-ripple-${n}`), `ring ${n} keyframes exist`);
   }
 
-  // The shared bloom restyle: rounder blur, one-pixel aspect.
+  // The shared bloom restyle: rounder shape, one-pixel aspect — and, like the
+  // waves style, no blur pass on top of an already-smooth gradient.
   const bloomBase = rule(':root[data-aurora-style="bloom"] #app .aurora-glow');
   assert.ok(bloomBase, "the bloom base restyle exists");
-  assert.match(bloomBase, /filter:\s*blur\(64px\)/);
+  assert.doesNotMatch(bloomBase, /filter:\s*blur/);
   assert.match(bloomBase, /aspect-ratio:\s*1/);
 
   // Rings are invisible outside bloom style and under the off switch.
@@ -224,17 +229,17 @@ test("the bloom style pulses centered orbs with rings, on the shared speed and b
 
   // The Settings pickers: style and brightness join on/off and speed in the
   // Aurora subsection, each saved through its pure helper.
-  assert.match(settingsModal, /aria-label="Aurora style"/, "the style group is labeled");
+  assert.match(settingsModal, /aria-label=\{t\("appearance\.auroraStyle"\)\}/, "the style group is labeled");
   assert.match(settingsModal, /chooseAuroraStyle\(/, "style saves through the pure withAuroraStyle helper");
   assert.match(settingsModal, /withAuroraStyle\(/, "the style helper is imported");
   assert.match(settingsModal, /AURORA_STYLES/, "the two styles come from one table");
-  assert.match(settingsModal, /aria-label="Aurora brightness"/, "the brightness group is labeled");
+  assert.match(settingsModal, /aria-label=\{t\("appearance\.auroraBrightness"\)\}/, "the brightness group is labeled");
   assert.match(settingsModal, /chooseAuroraBrightness\(/, "brightness saves through the pure withAuroraBrightness helper");
   assert.match(settingsModal, /withAuroraBrightness\(/, "the brightness helper is imported");
   assert.match(settingsModal, /AURORA_BRIGHTNESSES/, "the three brightnesses come from one table");
   const auroraPanel = settingsModal.slice(settingsModal.indexOf('appearanceSubTab === "aurora"'));
-  assert.match(auroraPanel, /aria-label="Aurora style"/, "style lives in the Aurora subsection");
-  assert.match(auroraPanel, /aria-label="Aurora brightness"/, "brightness lives in the Aurora subsection");
+  assert.match(auroraPanel, /aria-label=\{t\("appearance\.auroraStyle"\)\}/, "style lives in the Aurora subsection");
+  assert.match(auroraPanel, /aria-label=\{t\("appearance\.auroraBrightness"\)\}/, "brightness lives in the Aurora subsection");
 });
 
 test("the brightness setting scales every aurora alpha, waves and bloom alike", () => {
@@ -360,7 +365,7 @@ test("a custom theme can recolour the aurora from the Custom palette editor", ()
   assert.match(themeSource, /JSON\.parse\(source\.trim\(\)\)/, "a JSON theme keeps its shape");
   assert.match(themeSource, /const declaration = new RegExp/, "a CSS theme is edited in place");
 
-  assert.match(settingsModal, /aria-label="Aurora colors"/, "the pickers form one labelled group");
+  assert.match(settingsModal, /aria-label=\{t\("appearance\.auroraColors"\)\}/, "the pickers form one labelled group");
   for (const token of ["--theme-aurora-1", "--theme-aurora-2", "--theme-aurora-3"]) {
     assert.ok(settingsModal.includes(token), `the editor offers ${token}`);
   }
@@ -373,4 +378,18 @@ test("a custom theme can recolour the aurora from the Custom palette editor", ()
   // Every aurora layer reads the custom tokens.
   assert.match(aurora, /--petal-c: color-mix\(in srgb, var\(--theme-aurora-1, var\(--aurora-hue-1\)\)/, "the flower petals follow the custom hues");
   assert.match(aurora, /var\(--theme-aurora-2, var\(--aurora-hue-2\)\)/, "the second hue follows too");
+});
+
+test("the aurora pauses every animation while the window is hidden", () => {
+  // A hidden or minimized window must not keep the compositor animating an
+  // off-screen decorative background. aurora.ts owns the flag on visibilitychange.
+  assert.match(
+    aurora,
+    /:root\[data-aurora-paused="1"\] #app \[class\*="aurora-"\] \{\s*animation-play-state:\s*paused !important;/,
+    "the pause rule targets every aurora layer"
+  );
+  const auroraTs = readFileSync(join(here, "..", "src", "aurora.ts"), "utf8");
+  assert.match(auroraTs, /addEventListener\("visibilitychange", onVisibility\)/, "the flag follows document visibility");
+  assert.match(auroraTs, /dataset\.auroraPaused = "1"/, "hidden sets the pause flag");
+  assert.match(auroraTs, /delete root\.dataset\.auroraPaused/, "visible clears it, cleanup removes the listener");
 });

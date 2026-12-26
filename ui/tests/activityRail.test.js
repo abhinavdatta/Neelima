@@ -83,7 +83,11 @@ test("Editor Settings persists editor-scoped preferences through the settings co
 });
 
 test("the active activity, hover and focus treatments are styled and restrained", () => {
-  assert.match(workspaceCss, /#app \.fw-rail-btn\.active \{ background: var\(--v-mint\); color: var\(--v-ink\); \}/);
+  // v2.8.2: the active accent outlines the whole button (inset ring); the
+  // old 2px bar painted outside the row is gone, per the owner's rule that
+  // accent marks belong to the entire border everywhere.
+  assert.match(workspaceCss, /#app \.fw-rail-btn\.active \{ background: var\(--v-mint\); color: var\(--v-ink\); box-shadow: inset 0 0 0 1px var\(--v-accent\); \}/);
+  assert.doesNotMatch(workspaceCss, /#app \.fw-rail-btn\.active::before/);
   assert.match(workspaceCss, /#app \.fw-rail-btn:focus-visible \{ outline: 2px solid var\(--v-accent\); outline-offset: 2px; \}/);
   assert.match(workspaceCss, /#app \.fw-rail-btn:hover \{ background: var\(--v-surface\)/);
   assert.match(workspaceCss, /#app \.fw-rail \{[\s\S]*?flex: 0 0 44px;[\s\S]*?width: 44px;/);

@@ -1,0 +1,8 @@
+{"schema":"neelima-verification-report","finished_at_ms":"1797862361780","verdict":"FAIL","summary":{"pass":4,"fail":2,"skipped":1,"blocked":2,"not_run":2},"app_version":"1.0.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797862483294","verdict":"FAIL","summary":{"pass":5,"fail":1,"skipped":1,"blocked":2,"not_run":2},"app_version":"1.0.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797862553310","verdict":"FAIL","summary":{"pass":5,"fail":1,"skipped":1,"blocked":2,"not_run":2},"app_version":"1.0.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797862614748","verdict":"FAIL","summary":{"pass":5,"fail":1,"skipped":1,"blocked":2,"not_run":2},"app_version":"1.0.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797862676133","verdict":"FAIL","summary":{"pass":5,"fail":1,"skipped":1,"blocked":2,"not_run":2},"app_version":"1.0.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797862813565","verdict":"PASS","summary":{"pass":6,"fail":0,"skipped":1,"blocked":2,"not_run":2},"app_version":"1.0.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797946002778","verdict":"FAIL","summary":{"pass":0,"fail":8,"skipped":0,"blocked":2,"not_run":2},"app_version":"2.4.0"}
+{"schema":"neelima-verification-report","finished_at_ms":"1797946407639","verdict":"FAIL","summary":{"pass":7,"fail":1,"skipped":0,"blocked":2,"not_run":2},"app_version":"2.4.0"}

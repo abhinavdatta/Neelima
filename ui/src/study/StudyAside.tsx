@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../components/Icon";
-import { ChatMarkdown } from "../components/ChatMarkdown";
+import { RichMessage } from "../rich/RichMessage";
 import { StudyModelPicker } from "./StudyModelPicker";
 import { MAX_DOCUMENT_NOTES } from "./studyData";
 import type { StudyConversation, StudyData, StudyDocument } from "./studyData";
@@ -11,6 +11,8 @@ import type { StudyMenuAction } from "./StudyContextMenu";
 import { cardMenuActions, messageMenuActions } from "./studyMenu";
 import type { StudyMenuDeps } from "./studyMenu";
 import { CONTEXT_MODE_LABELS, contextSizeLabel, selectionPreview, type StudyContextMode, type StudySelection } from "./studySelection";
+import { describeScreenshot } from "../screenshot/meta";
+import type { ScreenshotDraft } from "../screenshot/types";
 
 export type StudyRightTab = "ask" | "notes" | "details" | "related" | "annotations";
 
@@ -49,7 +51,6 @@ export function StudyAside({
   contextChars,
   onClearSelection,
   onContextMode,
-  seed,
   onAsk,
   onStop,
   onNotes,
@@ -62,6 +63,8 @@ export function StudyAside({
   onNotice,
   webProviderName,
   onOpenWebWindow,
+  screenshots = [],
+  onRemoveScreenshot,
 }: {
   data: StudyData;
   document: StudyDocument | null;
@@ -80,7 +83,6 @@ export function StudyAside({
   contextChars: number;
   onClearSelection: () => void;
   onContextMode: (mode: StudyContextMode) => void;
-  seed?: { text: string; token: number } | null;
   onAsk: (question: string) => void;
   onStop: () => void;
   onNotes: (notes: string) => void;
@@ -94,6 +96,9 @@ export function StudyAside({
   /** Set when the chosen provider is a browser chat (ChatGPT, Claude…). */
   webProviderName: string;
   onOpenWebWindow?: () => void;
+  /** Screenshots captured in Study Mode, shown as a preview until sent. */
+  screenshots?: ScreenshotDraft[];
+  onRemoveScreenshot?: (id: string) => void;
 }) {
   const [question, setQuestion] = useState("");
   const menu = useStudyMenu();
@@ -113,13 +118,6 @@ export function StudyAside({
     setQuestion("");
   }, [conversation?.id]);
 
-  // A context-menu action can seed the composer without sending it.
-  useEffect(() => {
-    if (!seed) return;
-    setQuestion(seed.text);
-    queueMicrotask(() => textareaRef.current?.focus());
-  }, [seed?.token]);
-
   const addNote = (text: string) => {
     if (!document) return;
     const quote = text.trim();
@@ -130,11 +128,13 @@ export function StudyAside({
     onNotice("Added to the document notes.");
   };
 
+  const hasShots = screenshots.length > 0;
+
   const submit = () => {
     const text = question.trim();
-    if (!text || sending) return;
+    if ((!text && !hasShots) || sending) return;
     if (!providerId) return;
-    onAsk(text);
+    onAsk(text || "Explain the attached screenshot.");
     setQuestion("");
   };
 
@@ -267,7 +267,7 @@ export function StudyAside({
                         <p>{message.text}</p>
                       </div>
                     ) : (
-                      <ChatMarkdown text={message.text} />
+                      <RichMessage text={message.text} messageId={`study-${message.id}`} source="assistant" />
                     )}
                   </div>
                 );
@@ -281,6 +281,10 @@ export function StudyAside({
             ) : null}
           </div>
 
+          {/* Mandatory AI accuracy disclaimer (Conversational Interface 2.0, P5):
+              once, directly above the composer; presentation only — never a
+              transcript entry, never stored, never focused. */}
+          <p class="ai-disclaimer">AI can make mistakes. Treat responses as reference material, not verified facts. Verify important information independently.</p>
           <form
             class="composer-box study-composer"
             onSubmit={(event: Event) => {
@@ -335,11 +339,34 @@ export function StudyAside({
                 </button>
               </div>
             ) : null}
+            {hasShots ? (
+              <div class="study-shot-strip" role="group" aria-label="Attached screenshots">
+                {screenshots.map((shot) => {
+                  const label = describeScreenshot(shot.meta);
+                  return (
+                    <div class="study-shot-chip" key={shot.id}>
+                      <img src={shot.dataUrl} alt={label} />
+                      <span class="study-shot-label" title={label}>{label}</span>
+                      {onRemoveScreenshot ? (
+                        <button
+                          type="button"
+                          aria-label="Remove screenshot"
+                          title="Remove screenshot"
+                          onClick={() => onRemoveScreenshot(shot.id)}
+                        >
+                          <Icon name="close" size={11} />
+                        </button>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : null}
             <textarea
               ref={textareaRef}
               rows={2}
               aria-label="Ask a question"
-              placeholder={activeSelection ? "Ask about the selected content…" : attached ? "Ask about files in view…" : "Ask anything…"}
+              placeholder={hasShots ? "Ask about the screenshots, or leave empty for an explanation…" : activeSelection ? "Ask about the selected content…" : attached ? "Ask about files in view…" : "Ask anything…"}
               value={question}
               disabled={sending}
               maxLength={8_000}
@@ -400,7 +427,7 @@ export function StudyAside({
                 <button
                   type="submit"
                   class="send-btn study-send"
-                  disabled={!question.trim() || !providerId}
+                  disabled={(!question.trim() && !hasShots) || !providerId}
                   aria-label="Send question"
                   title="Send question"
                 >

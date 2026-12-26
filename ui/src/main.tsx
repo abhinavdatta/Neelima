@@ -12,4 +12,4 @@ installDiagnosticsCapture((record) => cmd.diagnosticsLog(record));
 // so startup failures are visible in the panel. No data leaves the process.
 installDiagnostics();
 render(<App />, document.getElementById("root")!);
-initEasterEggs(); // 🥚 cosmetic only — see easterEggs.ts
+initEasterEggs(); // cosmetic only — see easterEggs.ts

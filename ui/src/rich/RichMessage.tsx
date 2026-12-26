@@ -22,6 +22,9 @@ import {
   type RichChartBlock,
 } from "./types";
 import { sanitizeSvg } from "./sanitize";
+import { highlightCode } from "./highlight";
+import { cmd } from "../tauri";
+import { Icon } from "../components/Icon";
 
 export interface RichMessageProps {
   text?: string;
@@ -46,8 +49,83 @@ export function RichMessage(props: RichMessageProps) {
   }, [props.message, props.text, props.images, props.messageId, props.conversationId, props.role, props.source]);
   return (
     <div class={`rich-message ${props.class ?? ""}`} data-rich-schema={message.schemaVersion} data-message-id={message.id}>
-      {message.blocks.map((block) => <RichBlockView key={block.id} block={block} streaming={props.streaming} />)}
+      {groupImageRuns(message.blocks).map((node) => "kind" in node && node.kind === "gallery"
+        ? <RichImageGalleryView key={node.id} images={node.images} />
+        : <RichBlockView key={(node as RichBlock).id} block={node as RichBlock} streaming={props.streaming} />)}
       {props.streaming && <span class="rich-stream-caret" aria-hidden="true" />}
+    </div>
+  );
+}
+
+/** A run of two or more consecutive image blocks in one message renders as a
+ *  bounded gallery grid, and the lightbox opens with the whole run so the
+ *  arrow keys navigate every image in the group (v1.1.0 image galleries).
+ *  Markdown paragraphs that are exactly one loadable image count as image
+ *  blocks too, so `![a](…) ![b](…)` sequences group the same way. */
+interface RichImageGalleryGroup { kind: "gallery"; id: string; images: RichImageBlock[] }
+type RichRenderNode = RichBlock | RichImageGalleryGroup;
+
+function soleMarkdownImage(block: RichBlock): RichImageBlock | null {
+  if (block.type !== "markdown" || block.ast.type !== "paragraph") return null;
+  if (block.ast.children.length !== 1) return null;
+  const node = block.ast.children[0];
+  if (node.type !== "image" || !node.destination) return null;
+  const safe = safeUrl(node.destination);
+  if (!safe || isRemoteImageUrl(safe)) return null;
+  return {
+    id: block.id,
+    type: "image",
+    src: safe,
+    alt: node.alt || "Image",
+    source: block.source,
+    status: block.status,
+    messageId: block.messageId,
+  };
+}
+
+function groupImageRuns(blocks: RichBlock[]): RichRenderNode[] {
+  const out: RichRenderNode[] = [];
+  let run: RichImageBlock[] = [];
+  const flush = () => {
+    if (run.length >= 2) out.push({ kind: "gallery", id: `${run[0].id}-gallery`, images: run });
+    else out.push(...run);
+    run = [];
+  };
+  for (const block of blocks) {
+    const imageLike = (block.type === "image" && block.status !== "error" && block.src)
+      ? block
+      : soleMarkdownImage(block);
+    if (imageLike) run.push(imageLike);
+    else { flush(); out.push(block); }
+  }
+  flush();
+  return out;
+}
+
+function RichImageGalleryView({ images }: { images: RichImageBlock[] }) {
+  const valid = images.filter((block) => !!block.src && !!safeUrl(block.src));
+  const entries = valid.map((block) => {
+    const safe = safeUrl(block.src) as string;
+    return { src: safe, alt: block.alt, width: block.width, height: block.height };
+  });
+  if (valid.length < 2) {
+    // A run collapsed by filtering (broken sources) falls back to plain views.
+    return <>{valid.map((block) => <RichImageBlockView key={block.id} block={block} />)}</>;
+  }
+  return (
+    <div class="rich-image-gallery" role="group" aria-label={`Image gallery, ${entries.length} images`}>
+      {entries.map((entry, index) => (
+        <button
+          key={entry.src.slice(0, 64) + index}
+          type="button"
+          class="rich-image-gallery-item"
+          aria-label={`Open gallery image ${index + 1} of ${entries.length}: ${entry.alt}`}
+          onClick={() => openLightbox(entries, index)}
+        >
+          <img src={entry.src} alt={entry.alt} loading="lazy" decoding="async" />
+        </button>
+      ))}
+      <span class="rich-image-gallery-count" aria-hidden="true">{entries.length} images</span>
     </div>
   );
 }
@@ -89,7 +167,7 @@ function RichMarkdownBlockView({ ast, streaming }: { ast: MarkdownBlock; streami
     case "paragraph":
       return <p class="rich-paragraph"><RichInline nodes={ast.children} streaming={streaming} /></p>;
     case "heading": {
-      const Tag = `h${Math.min(6, Math.max(1, ast.level))}` as keyof JSX.IntrinsicElements;
+      const Tag = `h${Math.min(6, Math.max(1, ast.level))}` as "h1" | "h2" | "h3" | "h4" | "h5" | "h6";
       return <Tag class={`rich-heading rich-h${ast.level}`}><RichInline nodes={ast.children} streaming={streaming} /></Tag>;
     }
     case "list": {
@@ -393,18 +471,26 @@ export function MathView({ tex, display }: { tex: string; display: boolean }) {
 function RichCodeBlockView({ block }: { block: Extract<RichBlock, { type: "code" }> }) {
   const lang = (block.lang || "").toLowerCase();
   const isHtml = lang === "html" || lang === "htm" || lang === "xhtml";
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"idle" | "copied" | "failed">("idle");
   const [preview, setPreview] = useState(false);
+  const copy = () => {
+    void (async () => {
+      const ok = await copyText(block.text);
+      setCopied(ok ? "copied" : "failed");
+      setTimeout(() => setCopied("idle"), 1500);
+    })();
+  };
+  const tokens = useMemo(() => highlightCode(block.text, lang), [block.text, lang]);
   return (
     <div class="rich-code-block" data-lang={lang}>
       <div class="rich-code-head">
         <span class="rich-code-lang">{block.lang || "code"}</span>
         <span class="rich-code-actions">
           {isHtml && <button type="button" class="rich-mini-btn" aria-expanded={preview} onClick={() => setPreview((value) => !value)}>{preview ? "Hide safe preview" : "Preview safely"}</button>}
-          <button type="button" class="rich-mini-btn" onClick={() => { copyText(block.text); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>
+          <button type="button" class="rich-mini-btn" aria-label={`Copy code${copied === "failed" ? " — copy failed" : ""}`} onClick={copy}>{copied === "copied" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}</button>
         </span>
       </div>
-      <pre class="rich-code-pre"><code>{block.text}</code></pre>
+      <pre class="rich-code-pre"><code>{tokens.map((token, index) => token.type === "plain" ? token.text : <span key={index} class={`hl-${token.type}`}>{token.text}</span>)}</code></pre>
       {isHtml && preview && (
         <SafeHtmlFrame html={block.text} title="Safe HTML preview (scripts disabled)" mode="static" height={300} />
       )}
@@ -624,7 +710,7 @@ export function ImageLightboxHost() {
     a.click();
   };
   return (
-    <div class="rich-lightbox" role="dialog" aria-modal="true" aria-label={`Image viewer: ${image.alt}`} ref={dialogRef} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <div class="rich-lightbox" role="dialog" aria-modal="true" aria-label={`Image viewer: ${image.alt}`} data-lightbox-state={JSON.stringify(state)} ref={dialogRef} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
       <div class="rich-lightbox-bar">
         <span class="rich-lightbox-title">{image.alt || "Image"} <span class="rich-lightbox-count">{state.index + 1} / {state.images.length}</span></span>
         <span class="rich-lightbox-actions">
@@ -648,7 +734,7 @@ export function ImageLightboxHost() {
       <div class="rich-lightbox-foot">
         {image.width && image.height ? `${image.width} × ${image.height} px · ` : ""}
         {image.src.startsWith("data:") ? (/^data:([^;,]+)/.exec(image.src)?.[1] || "image") : image.src.startsWith("blob:") ? "Image" : "Local image"}
-        {state.images.length > 1 ? " · Use ← → to switch images" : ""}
+        {state.images.length > 1 ? " · Use the left and right arrow keys to switch images" : ""}
       </div>
     </div>
   );
@@ -691,7 +777,7 @@ function InlineImage({ src, alt }: { src: string; alt: string }) {
 function RemoteImageCard({ url, alt }: { url: string; alt: string }) {
   return (
     <span class="rich-remote-image-card">
-      <span class="rich-remote-image-icon" aria-hidden="true">🖼</span>
+      <span class="rich-remote-image-icon" aria-hidden="true"><Icon name="image" size={16} /></span>
       <span class="rich-remote-image-body">
         <span class="rich-remote-image-title">{alt}</span>
         <span class="rich-remote-image-note">Remote images cannot load in the app because of the content security policy. Open the link in your browser instead.</span>
@@ -737,19 +823,55 @@ function RichImageBlockView({ block }: { block: RichImageBlock }) {
 
 /* ----------------------------- Link preview ----------------------------- */
 
+/** On-demand metadata cache for link cards. Nothing is fetched until the user
+ *  clicks "Load preview" — Neelima never contacts a linked site by itself,
+ *  and the fetch runs through the SSRF-guarded Rust command, not the
+ *  webview. Results are cached per URL for the app session. */
+const linkPreviewCache = new Map<string, { title?: string; site?: string; description?: string; image?: string }>();
+
 function RichLinkCard({ block }: { block: RichLinkBlock }) {
   const url = safeUrl(block.url);
-  const preview = block.preview ?? {};
+  const [preview, setPreview] = useState(block.preview ?? linkPreviewCache.get(block.url));
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const host = (() => { try { return new URL(block.url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
   if (!url) return <div class="rich-link-card is-blocked" role="note">Blocked link: {block.label || block.url}</div>;
+  const loadPreview = async () => {
+    if (loading) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const metadata = await cmd.linkPreview(block.url);
+      // A null/undefined response (backend absent or refusing) must degrade
+      // to "no metadata", never crash the renderer from an async handler.
+      const next = metadata
+        ? { title: metadata.title || undefined, site: metadata.site || undefined, description: metadata.description || undefined, image: metadata.image || undefined }
+        : {};
+      if (next.title || next.description || next.site) {
+        linkPreviewCache.set(block.url, next);
+        setPreview(next);
+      } else {
+        setError("The site returned no preview metadata.");
+      }
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setLoading(false);
+    }
+  };
   return (
     <div class="rich-link-card">
+      {preview?.image && /^data:image\//i.test(preview.image) ? (
+        <img class="rich-link-card-image" src={preview.image} alt="" loading="lazy" />
+      ) : null}
       <div class="rich-link-card-body">
-        <div class="rich-link-card-site">{(preview.site || host || "Link").slice(0, 80)}</div>
-        <div class="rich-link-card-title">{preview.title || block.label || url}</div>
-        {preview.description && <div class="rich-link-card-desc">{preview.description.slice(0, 240)}</div>}
+        <div class="rich-link-card-site">{(preview?.site || host || "Link").slice(0, 80)}</div>
+        <div class="rich-link-card-title">{preview?.title || block.label || url}</div>
+        {preview?.description && <div class="rich-link-card-desc">{preview.description.slice(0, 240)}</div>}
+        {error && <div class="rich-link-card-error" role="note">Preview unavailable: {error}</div>}
       </div>
       <div class="rich-link-card-actions">
+        {!preview?.title ? <button type="button" class="rich-mini-btn" disabled={loading} onClick={() => void loadPreview()}>{loading ? "Loading…" : "Load preview"}</button> : null}
         <a class="rich-mini-btn" href={url} target="_blank" rel="noopener noreferrer nofollow" onClick={(event) => handleLinkClick(event, url)}>Open</a>
         <button type="button" class="rich-mini-btn" onClick={() => copyText(url)}>Copy</button>
       </div>
@@ -924,7 +1046,7 @@ function ScatterChart({ spec }: { spec: ChartSpec }) {
     <g>
       <line x1={left} x2={right} y1={bottom} y2={bottom} class="rich-chart-axis-line" />
       <line x1={left} x2={left} y1={top} y2={bottom} class="rich-chart-axis-line" />
-      {points.map((p, i) => <circle key={i} cx={x(p.x)} cy={y(p.y)} r="4.5" fill={CHART_COLORS[i % CHART_COLORS.length]}><title>{p.label ? `${p.label}: ` : ""}${p.x}, ${p.y}</title></circle>)}
+      {points.map((p, i) => <circle key={i} cx={x(p.x)} cy={y(p.y)} r="4.5" fill={CHART_COLORS[i % CHART_COLORS.length]}><title>{p.label ? `${p.label}: ` : ""}{p.x}, {p.y}</title></circle>)}
       {spec.xLabel && <text x={(left + right) / 2} y={252} text-anchor="middle" class="rich-chart-axis-label">{spec.xLabel}</text>}
       {spec.yLabel && <text x={12} y={(top + bottom) / 2} text-anchor="middle" transform={`rotate(-90 12 ${(top + bottom) / 2})`} class="rich-chart-axis-label">{spec.yLabel}</text>}
     </g>
@@ -961,7 +1083,7 @@ function RichAttachmentView({ name, mime, size, url }: { name: string; mime: str
   const safe = url ? safeUrl(url) : null;
   return (
     <div class="rich-attachment">
-      <span class="rich-attachment-icon" aria-hidden="true">📎</span>
+      <span class="rich-attachment-icon" aria-hidden="true"><Icon name="paperclip" size={16} /></span>
       <span class="rich-attachment-body">
         <span class="rich-attachment-name">{name}</span>
         <span class="rich-attachment-meta">{mime}{typeof size === "number" ? ` · ${formatBytes(size)}` : ""}</span>

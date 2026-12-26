@@ -1397,8 +1397,10 @@ liquid-glass.liquid-glass-layer { display: none; }
   border-color: color-mix(in srgb, var(--v-accent) 54%, var(--v-line));
   color: var(--v-ink);
 }
-:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .rail-button.active,
-:root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .settings-nav button.active,
+/* Rail and Settings nav are excluded here since v2.6.3: their active fill is
+   painted by the sliding selection box (.motion-selection-box, motion.css) so
+   the highlight moves between rows. Study nav and the sub-tab strips keep the
+   static tinted fill (no sliding box on those surfaces). */
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .study-nav-item.active,
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .settings-subtabs button.active,
 :root:is([data-style="material_you"], [data-style="expressive_you"], [data-style="material_ui"]) #app .appearance-subtabs button.active {

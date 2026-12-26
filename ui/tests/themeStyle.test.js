@@ -78,8 +78,8 @@ test("theme styles are scoped and each non-default theme defines component styli
 test("Appearance keeps Mode and palette controls but offers no Themes tab", () => {
   const settings = readFileSync(join(here, "../src/components/SettingsModal.tsx"), "utf8");
   assert.match(settings, /<section class="appearance-settings">/);
-  assert.match(settings, /<h4>Mode<\/h4>/);
-  assert.match(settings, /aria-label="Theme mode"/);
+  assert.match(settings, /<h4>\{t\("settings\.mode"\)\}<\/h4>/);
+  assert.match(settings, /aria-label=\{t\("appearance\.themeMode"\)\}/);
   assert.match(settings, /palette-option-refreshed/);
   assert.doesNotMatch(settings, />Themes<\/button>/);
   assert.doesNotMatch(settings, /theme_style: style/);

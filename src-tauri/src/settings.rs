@@ -8,6 +8,8 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::translation::TranslationSettings;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppMode {
@@ -58,6 +60,11 @@ pub const MIN_NAV_AUTOHIDE_DELAY_MS: u32 = 1000;
 pub const MAX_NAV_AUTOHIDE_DELAY_MS: u32 = 60_000;
 /// Terminal docking: remembered height of the bottom drawer (CSS pixels).
 pub const DEFAULT_TERMINAL_HEIGHT: u32 = 220;
+/// Automatic log expiry: diagnostic logs and local error reports older than
+/// this many days are deleted at startup and hourly afterwards. 0 keeps them
+/// until the user deletes them in Settings → Data Controls → Logs.
+pub use crate::app_log::DEFAULT_LOG_RETENTION_DAYS;
+pub use crate::app_log::MAX_LOG_RETENTION_DAYS;
 /// Absolute schema bounds for a persisted drawer height. The UI additionally
 /// clamps to the live window (leaving workspace room above the drawer).
 pub const MIN_TERMINAL_HEIGHT: u32 = 120;
@@ -67,6 +74,21 @@ pub const MAX_TERMINAL_HEIGHT: u32 = 800;
 pub const MIN_CONTEXT_TOKENS: usize = 256;
 pub const MAX_CONTEXT_TOKENS: usize = 32_000;
 pub const MAX_CONTEXT_FILES: usize = 24;
+
+/// Optimizations: motion/animation level. "full" is the shipped experience;
+/// "reduced" and "off" drive the same attribute the reduced-motion media query
+/// honours (`data-motion-reduced`), so the whole motion contract collapses to
+/// near-instant without a per-component switch. Stored as a plain string so an
+/// older settings file never fails to load.
+pub const MOTION_LEVELS: [&str; 3] = ["full", "reduced", "off"];
+pub const DEFAULT_MOTION_LEVEL: &str = "full";
+/// Optimizations: the streaming-reply preview keeps the newest tail of a long
+/// reply so the transcript stays cheap while a provider streams. The UI clamps
+/// its input; these bounds stop a hand-edited file from asking for a 1 GB
+/// preview or a 1-character one.
+pub const DEFAULT_STREAM_PREVIEW_CHARS: u32 = 6_000;
+pub const MIN_STREAM_PREVIEW_CHARS: u32 = 1_000;
+pub const MAX_STREAM_PREVIEW_CHARS: u32 = 50_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -308,11 +330,16 @@ impl Default for AppearanceSettings {
 
 /// Chat events that can play a sound. These ids are the only keys the settings
 /// validator accepts, so a hand-edited file cannot grow the map without bound.
-pub const SOUND_EVENT_IDS: [&str; 4] = [
+/// `timer_alarm` fires when a Study countdown expires (StudyMode stopwatch);
+/// it must stay in this list because the factory defaults and the settings
+/// saved by the UI both carry it (BUG-0039: leaving it out rejected every
+/// settings save with "unknown event timer_alarm").
+pub const SOUND_EVENT_IDS: [&str; 5] = [
     "task_complete",
     "task_failed",
     "task_stopped",
     "approval_required",
+    "timer_alarm",
 ];
 
 /// Built-in tones the UI synthesizes locally (no audio files ship with the
@@ -337,10 +364,17 @@ pub struct SoundEffectsSettings {
 impl Default for SoundEffectsSettings {
     fn default() -> Self {
         let mut events = BTreeMap::new();
-        events.insert("task_complete".into(), "builtin:chime".into());
-        events.insert("approval_required".into(), "builtin:double".into());
-        events.insert("task_stopped".into(), "builtin:single".into());
-        events.insert("task_failed".into(), "builtin:low".into());
+        // Defaults are the WAV files bundled under resources/sounds and seeded
+        // into the sound-effects folder at startup. Validation accepts plain
+        // folder file names, so a settings file written before the seed ran
+        // is still accepted and the sound plays once the folder is populated.
+        // Existing settings files carry their own stored choices and are
+        // unaffected by these defaults.
+        events.insert("task_complete".into(), "Bright chime.wav".into());
+        events.insert("approval_required".into(), "Doorbell.wav".into());
+        events.insert("task_stopped".into(), "Soft note.wav".into());
+        events.insert("task_failed".into(), "Gentle alert.wav".into());
+        events.insert("timer_alarm".into(), "Wake up alarm.wav".into());
         Self {
             enabled: true,
             volume: DEFAULT_SOUND_VOLUME,
@@ -407,11 +441,28 @@ pub struct WebProfile {
     pub url: Option<String>,
 }
 
+/// A per-mode model choice. The key is the mode name (`coding`, `study`);
+/// `thinking` is an optional profile/hint forwarded to the provider where
+/// supported.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub struct ModelRef {
+    pub slug: String,
+    pub thinking: Option<String>,
+}
+
+impl Default for ModelRef {
+    fn default() -> Self {
+        ModelRef { slug: String::new(), thinking: None }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalProvider {
     pub url: String,
+    /// Per-mode model choice keyed by mode name (`coding`, `study`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub models: BTreeMap<String, ModelRef>,
     #[serde(default)]
     pub context_chars: Option<usize>,
     #[serde(default)]
@@ -439,8 +490,9 @@ pub struct ApiProviderCfg {
     /// catalog URL; only `custom` accepts a user-supplied value.
     #[serde(default)]
     pub base_url: Option<String>,
+    /// Per-mode model choice keyed by mode name (`coding`, `study`).
     #[serde(default)]
-    pub model: Option<String>,
+    pub models: BTreeMap<String, ModelRef>,
     #[serde(default)]
     pub max_tokens: Option<u32>,
     #[serde(default)]
@@ -534,6 +586,136 @@ pub struct WorkspaceEntry {
     pub path: String,
 }
 
+/// Localization (Phase 1): the application interface language. A BCP-47
+/// locale tag; "en-US" is the guaranteed factory fallback. Custom language
+/// packs (Phase 2) may introduce more tags, so validation is by SYNTAX, not
+/// by a fixed membership list — a legitimate future pack can never be
+/// rejected here (the BUG-0039 whitelist lesson, applied in reverse: strict
+/// membership only where the set is genuinely closed).
+pub const DEFAULT_LANGUAGE: &str = "en-US";
+
+/// The three AI response-language modes (owner localization spec §8). The
+/// interface language and the AI response language are deliberately
+/// independent preferences.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum AiResponseMode {
+    /// Detect the language of the user's latest message and request the
+    /// response in it. Script-based detection; an undetectable message
+    /// (Latin-script languages) gets no instruction at all, so today's
+    /// behaviour is preserved byte-for-byte. The least disruptive default.
+    #[default]
+    MatchMessage,
+    /// Always request AI responses in the selected application language.
+    ApplicationLanguage,
+    /// Always request AI responses in the separately chosen preferred
+    /// language, independent of the interface language.
+    Preferred,
+}
+
+/// How a translated AI response should be displayed once the translation
+/// engine (Phase 3) exists. The original is never destructively replaced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TranslationDisplay {
+    /// Show the original response (today's behaviour).
+    #[default]
+    Original,
+    /// Show the translated response when a translation is available.
+    Translated,
+    /// Show both, original and translated.
+    Both,
+}
+
+/// Lenient enum loads: an unknown value from an older/newer build falls back
+/// to the default instead of hard-failing the whole settings file (the same
+/// contract `deserialize_theme_style` already provides).
+fn deserialize_ai_response_mode<'de, D>(deserializer: D) -> Result<AiResponseMode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("match_message") => AiResponseMode::MatchMessage,
+        Some("application_language") => AiResponseMode::ApplicationLanguage,
+        Some("preferred") => AiResponseMode::Preferred,
+        _ => AiResponseMode::default(),
+    })
+}
+
+fn deserialize_translation_display<'de, D>(deserializer: D) -> Result<TranslationDisplay, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value.as_str() {
+        Some("original") => TranslationDisplay::Original,
+        Some("translated") => TranslationDisplay::Translated,
+        Some("both") => TranslationDisplay::Both,
+        _ => TranslationDisplay::default(),
+    })
+}
+
+/// AI response-language and translation preferences — independent from the
+/// interface language. The mode drives the AI Language Instruction Layer
+/// (ai_language.rs) today; the translation toggles persist now and are
+/// honoured by the translation engine when it lands in a later phase.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AiLanguageSettings {
+    #[serde(default, deserialize_with = "deserialize_ai_response_mode")]
+    pub response_mode: AiResponseMode,
+    pub preferred_response_language: String,
+    /// Translate the user's incoming prompts before they reach the provider.
+    pub translate_incoming_prompts: bool,
+    /// Translate the AI's outgoing responses before display.
+    pub translate_outgoing_responses: bool,
+    /// Keep the original response recoverable alongside any translation.
+    pub preserve_original_response: bool,
+    #[serde(default, deserialize_with = "deserialize_translation_display")]
+    pub translation_display: TranslationDisplay,
+}
+
+impl Default for AiLanguageSettings {
+    fn default() -> Self {
+        AiLanguageSettings {
+            response_mode: AiResponseMode::MatchMessage,
+            preferred_response_language: DEFAULT_LANGUAGE.into(),
+            translate_incoming_prompts: false,
+            translate_outgoing_responses: false,
+            preserve_original_response: true,
+            translation_display: TranslationDisplay::Original,
+        }
+    }
+}
+
+/// BCP-47-lite syntax check for locale tags: a 2-8 letter language subtag,
+/// then alphanumeric subtags (script, region, variants), capped at 35
+/// characters. Not a full BCP-47 grammar — enough to reject junk while
+/// accepting every tag a language pack can legitimately carry.
+pub fn is_valid_locale_tag(tag: &str) -> bool {
+    if tag.is_empty() || tag.len() > 35 {
+        return false;
+    }
+    let mut subtags = tag.split('-');
+    let language = match subtags.next() {
+        Some(language) if !language.is_empty() => language,
+        _ => return false,
+    };
+    if !(2..=8).contains(&language.len()) || !language.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
+    for subtag in subtags {
+        if subtag.is_empty()
+            || subtag.len() > 8
+            || !subtag.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return false;
+        }
+    }
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -598,6 +780,32 @@ pub struct Settings {
     /// Explicit opt-in placeholder. Neelima ships with no update checker; this
     /// flag changes nothing unless a future opt-in build implements one.
     pub update_check_opt_in: bool,
+    /// Log retention: diagnostic logs (application log incl. console output,
+    /// rotated archive) and local error reports older than this many days are
+    /// deleted automatically at startup and hourly afterwards. 0 keeps them
+    /// until the user deletes them in Data Controls. Owned by the Logs card
+    /// in Settings → Safety & Data → Data controls.
+    pub log_retention_days: u32,
+    /// Optimizations: motion level for the whole application — "full" (shipped
+    /// animations), "reduced" (essential transitions only) or "off" (no
+    /// motion). Applied through the same root attribute the OS-level
+    /// reduced-motion preference drives, so the motion contract stays single.
+    pub motion_level: String,
+    /// Optimizations: newest-tail length (characters) of the live streaming
+    /// reply preview. Smaller keeps long file-writing replies cheaper; larger
+    /// shows more context. The persisted transcript is never truncated by this.
+    pub stream_preview_chars: u32,
+    /// Optimizations: reduce transparency — lowers blur/refraction strength
+    /// and ambient glow opacity on surfaces that opt into the attribute, for
+    /// readability and GPU headroom. Does not change layout or content.
+    pub reduce_transparency: bool,
+    /// Localization: application language (BCP-47 tag, default en-US).
+    /// English is the guaranteed fallback whenever a string is missing.
+    pub language: String,
+    /// Localization: AI response-language and translation preferences.
+    pub ai_language: AiLanguageSettings,
+    /// LOC-3: translation engine preferences (routing, consent, cache).
+    pub translation: TranslationSettings,
 }
 
 impl Default for Settings {
@@ -629,6 +837,13 @@ impl Default for Settings {
             command_deny: Vec::new(),
             browser_bridge_enabled: false,
             update_check_opt_in: false,
+            log_retention_days: DEFAULT_LOG_RETENTION_DAYS,
+            motion_level: DEFAULT_MOTION_LEVEL.into(),
+            stream_preview_chars: DEFAULT_STREAM_PREVIEW_CHARS,
+            reduce_transparency: false,
+            language: DEFAULT_LANGUAGE.into(),
+            ai_language: AiLanguageSettings::default(),
+            translation: crate::translation::TranslationSettings::default(),
         }
     }
 }
@@ -860,6 +1075,27 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
             "terminal_height must be {MIN_TERMINAL_HEIGHT}..={MAX_TERMINAL_HEIGHT} pixels"
         ));
     }
+    // Log retention: 0 is the explicit "keep until deleted" choice; every
+    // other value must stay a sane expiry window, not an absurd age.
+    if next.log_retention_days > MAX_LOG_RETENTION_DAYS {
+        return Err(format!(
+            "log_retention_days must be 0 (keep until deleted) or 1..={MAX_LOG_RETENTION_DAYS} days"
+        ));
+    }
+    // Optimizations: the motion level must be a known choice, and the stream
+    // preview tail a usable length — a hand-edited file must not disable the
+    // preview entirely or ask for an unbounded render surface.
+    if !MOTION_LEVELS.contains(&next.motion_level.as_str()) {
+        return Err(format!(
+            "motion_level must be one of: {}",
+            MOTION_LEVELS.join(", ")
+        ));
+    }
+    if !(MIN_STREAM_PREVIEW_CHARS..=MAX_STREAM_PREVIEW_CHARS).contains(&next.stream_preview_chars) {
+        return Err(format!(
+            "stream_preview_chars must be {MIN_STREAM_PREVIEW_CHARS}..={MAX_STREAM_PREVIEW_CHARS} characters"
+        ));
+    }
     // API provider entries are non-secret config, but a hand-edited file must
     // not smuggle in an unknown kind, an unsafe ID or a plain-HTTP custom host.
     if next.providers.api.len() > crate::api_providers::MAX_API_PROVIDERS {
@@ -939,6 +1175,21 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
             }
         }
     }
+    if !is_valid_locale_tag(&next.language) {
+        return Err(format!(
+            "language must be a BCP-47 locale tag like \"en-US\" or \"hi-IN\", got \"{}\"",
+            next.language
+        ));
+    }
+    if !is_valid_locale_tag(&next.ai_language.preferred_response_language) {
+        return Err(
+            "ai_language.preferred_response_language must be a BCP-47 locale tag".into(),
+        );
+    }
+    // LOC-3: routing/consent/cache bounds. Consent and availability are
+    // enforced per request (translation.rs), not here, so a cloud routing
+    // configuration can be saved before consent is granted.
+    crate::translation::validate_translation_settings(&next.translation)?;
     Ok(())
 }
 
@@ -1111,19 +1362,49 @@ mod tests {
     }
 
     #[test]
-    fn sound_effects_default_to_builtin_tones_and_survive_old_files() {
+    fn sound_effects_default_to_bundled_files_and_survive_old_files() {
         let settings: Settings =
             serde_json::from_value(serde_json::json!({ "theme": "light" })).unwrap();
         assert!(settings.sound_effects.enabled);
         assert_eq!(settings.sound_effects.volume, DEFAULT_SOUND_VOLUME);
+        // Defaults name the bundled WAVs seeded into the sound-effects folder
+        // at startup; the names must satisfy the same file-name rules the
+        // validator applies to user choices.
         assert_eq!(
             settings.sound_effects.events.get("task_complete").map(String::as_str),
-            Some("builtin:chime")
+            Some("Bright chime.wav")
         );
         assert_eq!(
-            settings.sound_effects.events.get("approval_required").map(String::as_str),
-            Some("builtin:double")
+            settings.sound_effects.events.get("timer_alarm").map(String::as_str),
+            Some("Wake up alarm.wav")
         );
+        assert!(crate::sound::is_sound_file_name(settings.sound_effects.events["task_complete"].as_str()));
+        assert!(validate_settings(&settings).is_ok());
+    }
+
+    #[test]
+    fn every_factory_default_sound_event_is_in_the_validator_whitelist() {
+        // BUG-0039 regression: `timer_alarm` was added to the factory defaults
+        // but not to SOUND_EVENT_IDS, so every settings save was rejected with
+        // "unknown event timer_alarm". The defaults and the whitelist must
+        // never drift apart again: each default key must be whitelisted, and
+        // validation of the factory defaults must stay green.
+        let defaults = SoundEffectsSettings::default();
+        assert!(!defaults.events.is_empty(), "the factory defaults must define at least one event");
+        for (event, choice) in &defaults.events {
+            assert!(
+                SOUND_EVENT_IDS.contains(&event.as_str()),
+                "factory default event \"{event}\" is missing from SOUND_EVENT_IDS"
+            );
+            assert!(
+                choice == "off"
+                    || choice.starts_with("builtin:")
+                    || crate::sound::is_sound_file_name(choice),
+                "factory default choice for \"{event}\" is not a valid sound choice"
+            );
+        }
+        let mut settings = Settings::default();
+        settings.sound_effects = defaults;
         assert!(validate_settings(&settings).is_ok());
     }
 
@@ -1217,7 +1498,7 @@ mod tests {
         let mut settings = Settings::default();
         settings.providers.ollama = Some(LocalProvider {
             url: "http://localhost:11434".into(),
-            model: None,
+            models: BTreeMap::new(),
             context_chars: None,
             temperature: Some(0.7),
             num_ctx: Some(0),
@@ -1595,6 +1876,134 @@ mod tests {
             assert!(persisted.contains(style_json));
             assert!(persisted.contains(brightness_json));
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn optimizations_fields_load_and_validate() {
+        // An older settings.json without the Optimizations fields loads as the
+        // shipped defaults (full motion, 6000-character preview, no reduction).
+        let legacy = r#"{ "permission_mode": "ask_all" }"#;
+        let loaded: Settings = serde_json::from_str(legacy).unwrap();
+        assert_eq!(loaded.motion_level, DEFAULT_MOTION_LEVEL);
+        assert_eq!(loaded.stream_preview_chars, DEFAULT_STREAM_PREVIEW_CHARS);
+        assert!(!loaded.reduce_transparency);
+
+        // The documented levels and a custom preview length validate and persist.
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-settings-optimizations-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+        for level in MOTION_LEVELS {
+            let mut next = store.get();
+            next.motion_level = level.to_string();
+            assert!(store.set(next).is_ok(), "level {level} must validate");
+        }
+        let mut next = store.get();
+        next.stream_preview_chars = 12_000;
+        assert!(store.set(next).is_ok());
+        assert_eq!(store.get().stream_preview_chars, 12_000);
+        let mut next = store.get();
+        next.reduce_transparency = true;
+        assert!(store.set(next).is_ok());
+        assert!(store.get().reduce_transparency);
+
+        // A hand-edited file cannot smuggle in an unknown motion level or an
+        // out-of-bounds preview length.
+        let mut next = store.get();
+        next.motion_level = "bouncy".into();
+        assert!(store.set(next).is_err());
+        let mut next = store.get();
+        next.stream_preview_chars = 0;
+        assert!(store.set(next).is_err());
+        let mut next = store.get();
+        next.stream_preview_chars = MAX_STREAM_PREVIEW_CHARS + 1;
+        assert!(store.set(next).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn language_defaults_to_english_for_old_settings_files() {
+        let old_settings = serde_json::json!({ "permission_mode": "ask_all" });
+        let settings: Settings = serde_json::from_value(old_settings).unwrap();
+        assert_eq!(settings.language, DEFAULT_LANGUAGE);
+        let ai = settings.ai_language;
+        // Match My Message mirrors what models already do when they echo the
+        // user's language — the least disruptive default for existing users.
+        assert_eq!(ai.response_mode, AiResponseMode::MatchMessage);
+        assert_eq!(ai.preferred_response_language, DEFAULT_LANGUAGE);
+        assert!(!ai.translate_incoming_prompts);
+        assert!(!ai.translate_outgoing_responses);
+        assert!(ai.preserve_original_response);
+        assert_eq!(ai.translation_display, TranslationDisplay::Original);
+    }
+
+    #[test]
+    fn language_and_ai_language_settings_round_trip() {
+        let settings = serde_json::json!({
+            "language": "hi-IN",
+            "ai_language": {
+                "response_mode": "preferred",
+                "preferred_response_language": "ja-JP",
+                "translate_incoming_prompts": true,
+                "translate_outgoing_responses": true,
+                "preserve_original_response": false,
+                "translation_display": "both"
+            }
+        });
+        let parsed: Settings = serde_json::from_value(settings).unwrap();
+        assert_eq!(parsed.language, "hi-IN");
+        assert_eq!(parsed.ai_language.response_mode, AiResponseMode::Preferred);
+        assert_eq!(parsed.ai_language.preferred_response_language, "ja-JP");
+        assert!(parsed.ai_language.translate_incoming_prompts);
+        assert!(parsed.ai_language.translate_outgoing_responses);
+        assert!(!parsed.ai_language.preserve_original_response);
+        assert_eq!(parsed.ai_language.translation_display, TranslationDisplay::Both);
+    }
+
+    #[test]
+    fn unknown_ai_language_values_fall_back_instead_of_failing_the_file() {
+        let settings = serde_json::json!({
+            "ai_language": {
+                "response_mode": "auto_dubbed_hyperspace",
+                "translation_display": "karaoke"
+            }
+        });
+        let parsed: Settings = serde_json::from_value(settings).unwrap();
+        assert_eq!(parsed.ai_language.response_mode, AiResponseMode::MatchMessage);
+        assert_eq!(parsed.ai_language.translation_display, TranslationDisplay::Original);
+        assert_eq!(parsed.ai_language.preferred_response_language, DEFAULT_LANGUAGE);
+    }
+
+    #[test]
+    fn locale_tag_validation_accepts_real_tags_and_rejects_junk() {
+        for tag in ["en-US", "hi-IN", "zh-CN", "pt-BR", "de", "es-419", "sr-Latn-RS"] {
+            assert!(is_valid_locale_tag(tag), "{tag} must be accepted");
+        }
+        for tag in ["", "e", "en_US", "has space", "en-", "-US", "en--US", "123", "&!?", "en-US-_THIS_IS_FAR_TOO_LONG_FOR_ANY_TAG"] {
+            assert!(!is_valid_locale_tag(tag), "{tag} must be rejected");
+        }
+    }
+
+    #[test]
+    fn settings_set_refuses_malformed_language_tags() {
+        let dir = std::env::temp_dir().join(format!("neelima-language-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+        let mut next = store.get();
+        next.language = "not a locale!".into();
+        assert!(store.set(next.clone()).is_err());
+        next.language = DEFAULT_LANGUAGE.into();
+        next.ai_language.preferred_response_language = "".into();
+        assert!(store.set(next).is_err());
+        let mut next = store.get();
+        next.language = "hi-IN".into();
+        next.ai_language.response_mode = AiResponseMode::Preferred;
+        next.ai_language.preferred_response_language = "ja-JP".into();
+        assert!(store.set(next).is_ok(), "valid tags must save");
+        assert_eq!(store.get().language, "hi-IN");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

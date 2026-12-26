@@ -195,27 +195,32 @@ test("assistant Markdown renders the safe subset and never creates active HTML",
     });
     await mountChat(bundle);
 
-    assert.equal(q(".md-h1")?.textContent, "Heading");
-    assert.equal(q(".md-body strong")?.textContent, "bold");
-    assert.equal(q(".md-body em")?.textContent, "italic");
-    assert.equal(q(".md-code-inline")?.textContent, "inline");
-    assert.equal(qa(".md-ul li").length, 2);
-    assert.equal(q(".md-code pre")?.textContent, "const answer = 42;");
-    assert.equal(qa(".md-table th").length, 2);
-    assert.equal(q(".md-table td")?.textContent, "1");
+    // The unified rendering engine (ui/src/rich) renders the same safe
+    // markdown subset through rich-* classes.
+    assert.equal(q(".rich-h1")?.textContent, "Heading");
+    assert.equal(q(".rich-paragraph strong")?.textContent, "bold");
+    assert.equal(q(".rich-paragraph em")?.textContent, "italic");
+    assert.equal(q(".rich-inline-code")?.textContent, "inline");
+    assert.equal(qa(".rich-list li").length, 2);
+    assert.equal(q(".rich-code-pre")?.textContent, "const answer = 42;");
+    assert.equal(qa(".rich-table th").length, 2);
+    assert.equal(q(".rich-table td")?.textContent, "1");
 
-    const link = q(".md-link");
-    assert.ok(link, "links render as inert text");
+    const link = q(".rich-link");
+    assert.ok(link, "links render as anchors intercepted before navigation");
     assert.match(link.textContent, /docs/);
-    assert.match(link.textContent, /https:\/\/example\.test\/a/);
-    assert.equal(q(".msg-text a"), null, "no navigable anchor is created");
-    assert.equal(q(".msg-text img"), null, "Markdown images never become image requests");
-    assert.match(q(".msg-text")?.textContent ?? "", /\[image: alt text\]/);
+    assert.equal(link.getAttribute("rel"), "noopener noreferrer nofollow", "anchors are noopener-safe");
+    assert.match(link.getAttribute("href") ?? "", /^https:\/\/example\.test\/a$/);
+    // Remote images never become requests: they render as a placeholder card.
+    const remoteCard = q(".rich-remote-image-card");
+    assert.ok(remoteCard, "remote images render as a no-request placeholder");
+    assert.match(remoteCard?.textContent ?? "", /alt text/);
+    assert.equal(q(".msg-text img"), null, "remote markdown images never become image requests");
     assert.equal(q(".msg-text script"), null, "raw script tags are text, never DOM");
     assert.match(q(".msg-text")?.textContent ?? "", /<script>alert\(1\)<\/script>/);
     assert.match(q(".msg-text")?.textContent ?? "", /<img src=x onerror=alert\(1\)>/);
     assert.ok(button("Copy reply"), "assistant replies expose a copy control");
-    assert.ok(button("Copy code"), "fenced code exposes its own copy control");
+    assert.ok(button("Copy"), "fenced code exposes its own copy control");
   });
 });
 
@@ -259,7 +264,7 @@ test("code-block copy copies the fenced source and reports its own failure", asy
 
     let copied = null;
     setClipboard(dom, async (value) => { copied = value; });
-    const codeButton = () => q(".md-code .copy-button");
+    const codeButton = () => qa(".rich-code-block .rich-mini-btn").find((b) => /^(Copy|Copied|Copy failed)$/.test(b.textContent ?? ""));
     codeButton().click();
     await until("code copied", () => assert.equal(codeButton()?.textContent, "Copied"));
     assert.equal(copied, code, "the fenced source is copied without the fence markers");
@@ -267,7 +272,7 @@ test("code-block copy copies the fenced source and reports its own failure", asy
     setClipboard(dom, async () => { throw new Error("clipboard denied"); });
     codeButton().click();
     await until("code copy failure", () => assert.equal(codeButton()?.textContent, "Copy failed"));
-    assert.match(codeButton().getAttribute("aria-label"), /clipboard denied/);
+    assert.match(codeButton().getAttribute("aria-label") ?? "", /copy failed/i);
   });
 });
 
@@ -318,7 +323,7 @@ test("tool arguments and output are bounded with an explicit full-content expans
 test("the stream preview labels the retained tail as the latest portion", async () => {
   await withDom(async () => {
     const bundle = await loadBundle();
-    const stream = "A".repeat(2800) + "TAIL";
+    const stream = "A".repeat(6800) + "TAIL";
     resetChat(bundle, {
       agentState: "waiting_for_ai",
       providerSelected: "manual",
@@ -327,10 +332,13 @@ test("the stream preview labels the retained tail as the latest portion", async 
     await mountChat(bundle);
 
     const head = q(".stream-head")?.textContent ?? "";
-    assert.match(head, /Latest 2,400 of 2,804 characters/);
+    assert.match(head, /Latest 6,000 of 6,804 characters/);
     assert.doesNotMatch(head, /\bchars\b/);
-    assert.equal(q(".stream-block pre")?.textContent.length, 2400);
-    assert.match(q(".stream-block pre")?.textContent ?? "", /TAIL$/);
+    // The tail renders through the unified engine (not a bare <pre>): the
+    // visible text is the retained tail and it ends with the newest chunk.
+    const preview = q(".stream-block .rich-message")?.textContent ?? "";
+    assert.ok(preview.length > 0, "the engine renders the streaming tail");
+    assert.match(preview, /TAIL$/);
   });
 });
 

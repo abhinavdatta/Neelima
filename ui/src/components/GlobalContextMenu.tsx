@@ -49,6 +49,8 @@ export function GlobalContextMenu({ children }: { children: ComponentChildren })
         { id: "console-logs", label: "Console Logs", section: "Diagnostics", icon: <Icon name="terminal" size={15} />, onSelect: () => { setPosition(null); setState({ view: "console-logs" }); } },
         { id: "browser", label: "Browser", icon: <Icon name="compass" size={15} />, onSelect: () => { setPosition(null); setState({ view: "provider", providerAuthOpen: false }); } },
         { id: "search", label: "Search", icon: <Icon name="search" size={15} />, onSelect: () => { setPosition(null); setState({ view: "search" }); } },
+        // v2.6.0: no Checkpoints item here — checkpoints are chat-specific and
+        // live inside each chat's transcript, not in global navigation.
         { id: "tools", label: "Tools & marketplace", section: "Workspace", icon: <Icon name="grid" size={15} />, onSelect: () => { setPosition(null); setState({ view: "marketplace" }); } },
         { id: "settings", label: "Settings", icon: <Icon name="settings" size={15} />, onSelect: () => { setPosition(null); setState({ settingsOpen: true }); } },
       ]}

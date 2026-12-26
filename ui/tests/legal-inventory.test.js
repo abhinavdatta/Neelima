@@ -63,7 +63,7 @@ test("every legal page has a bundled document except the generated inventory", (
 });
 
 test("inventory lists distributed packages only, in both ecosystems", () => {
-  assert.equal(LEGAL_SUMMARY.cargo, 525);
+  assert.equal(LEGAL_SUMMARY.cargo, 498);
   assert.equal(LEGAL_SUMMARY.npm, 71);
   assert.equal(LEGAL_INVENTORY.length, LEGAL_SUMMARY.cargo + LEGAL_SUMMARY.npm);
   assert.equal(LEGAL_SUMMARY.needsReview, 0, "every listed package resolved to a bundled licence text");

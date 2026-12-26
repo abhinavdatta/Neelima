@@ -96,3 +96,12 @@ test("settings subsections and appearance use the shared segmented tab treatment
   assert.match(styles, /#app \.settings-subtabs button\.active::after\s*\{\s*content: none/);
   assert.match(styles, /\.appearance-subtabs \{[\s\S]*?border-radius/);
 });
+
+test("marketplace tab panels stay hidden when the hidden attribute is set", () => {
+  const verde = readFileSync(new URL("../src/verde.css", import.meta.url), "utf8");
+  assert.match(
+    verde,
+    /#app \.marketplace-pane \[role="tabpanel"\]\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/,
+    "the hidden tab panel must override the .page-stack display rule",
+  );
+});

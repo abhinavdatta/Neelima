@@ -3,6 +3,8 @@ import { BackgroundCodingNotice } from "./BackgroundCodingNotice";
 import ModeWindowControls from "./ModeWindowControls";
 import { AuroraFlower } from "./AuroraFlower";
 import { Icon } from "./Icon";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { ScreenshotCapture } from "./ScreenshotCapture";
 import { setState, useStore } from "../store";
 import { cmd, listen } from "../tauri";
 import { readStudyData, writeStudyData } from "../study/studyStore";
@@ -31,17 +33,24 @@ import { StudyWebWindow } from "../study/StudyWebWindow";
 import {
   MAX_DOCUMENT_NOTES,
   appendConversationMessage,
+  assignDocumentsToTabGroup,
   cardStats,
   createConversation,
+  createTabGroup,
   elapsedSeconds,
+  expireTimer,
+  setTabGroupCollapsed as setTabGroupCollapsedState,
   startTimer,
   setDocumentNotes,
   setDocumentPages,
 } from "../study/studyData";
+import { onTick } from "../tick";
+import { playSoundEvent } from "../soundEffects";
+import { buildTabStripEntries, estimateTabMemoryBytes, formatBytesLabel, tabPreviewSnippet } from "../study/tabStrip";
 import type { StudyData, StudyDocument } from "../study/studyData";
 import { StudyMenuProvider, StudyMenuTrigger, useStudyMenu } from "../study/StudyContextMenu";
 import type { StudyMenuAction } from "../study/StudyContextMenu";
-import { cardMenuActions, conversationMenuActions, documentMenuActions, documentViewerMenuActions } from "../study/studyMenu";
+import { cardMenuActions, conversationMenuActions, documentMenuActions, documentViewerMenuActions, tabGroupMenuActions } from "../study/studyMenu";
 import type { StudyMenuDeps } from "../study/studyMenu";
 import {
   buildStudyContext,
@@ -55,6 +64,16 @@ import {
   type StudySelection,
 } from "../study/studySelection";
 import { extractPdfPageTexts } from "../study/studyPdfText";
+import { describeScreenshot } from "../screenshot/meta";
+import type { ScreenshotDraft } from "../screenshot/types";
+import {
+  STUDY_CENTER_MIN,
+  clampPanelWidth,
+  clampPanelWidths,
+  dragPanelWidth,
+  panelWidthStyle,
+} from "../study/studyLayout";
+import { defaultReaderMode, readerModeLabel, type StudyReaderMode } from "../study/studyReader";
 
 /** Study routes that are not the reader. The reader itself is chosen by the
  *  active document. Coding keeps its own route and never shares this state. */
@@ -66,6 +85,8 @@ interface DocViewState {
   page: number;
   zoom: number;
   sheetIndex: number;
+  /** "scroll" shows the continuous document; "pages" shows one page at a time. */
+  readerMode?: StudyReaderMode;
 }
 
 const FRESH_VIEW: DocViewState = { page: 1, zoom: 1, sheetIndex: 0 };
@@ -251,6 +272,61 @@ function SearchResults({
   );
 }
 
+/** --- Header tab strip: groups, hover previews and memory estimates --- */
+
+export function StudyTabPreviewCard(props: {
+  document: StudyDocument;
+  anchor: HTMLElement;
+  extractedPages?: Record<number, string>;
+  subjectName: string | null;
+  groupName: string | null;
+  pageCount: number;
+}) {
+  const { document: doc, anchor } = props;
+  const rect = typeof anchor.getBoundingClientRect === "function" ? anchor.getBoundingClientRect() : null;
+  const cardWidth = 248;
+  const margin = 12;
+  const left = rect
+    ? Math.max(margin, Math.min(rect.left, (globalThis.innerWidth ?? 1200) - cardWidth - margin))
+    : margin;
+  const top = rect ? Math.min(rect.bottom + 8, (globalThis.innerHeight ?? 800) - 190) : 48;
+  const memory = estimateTabMemoryBytes(doc, props.extractedPages);
+  const snippet = tabPreviewSnippet(doc);
+  const format = formatLabel(documentFormat(doc));
+  const sizeRow = doc.sourceSize
+    ? { label: "File size", value: formatBytesLabel(doc.sourceSize) }
+    : null;
+  return (
+    <div
+      class="study-tab-preview"
+      role="group"
+      aria-label={`Preview of ${doc.title}`}
+      style={{ left: `${Math.round(left)}px`, top: `${Math.round(top)}px`, width: `${cardWidth}px` }}
+    >
+      <div class="study-tab-preview-title">
+        <Icon name={formatIcon(documentFormat(doc))} size={13} />
+        <span>{doc.title}</span>
+      </div>
+      <div class="study-tab-preview-meta">
+        <span>{format}</span>
+        {props.pageCount > 0 ? <span>{props.pageCount} {documentFormat(doc) === "pdf" ? "pages" : "slides"}</span> : null}
+        {sizeRow ? <span>{sizeRow.label} {sizeRow.value}</span> : null}
+      </div>
+      {props.subjectName ? (
+        <div class="study-tab-preview-row"><span class="study-tab-preview-key">Subject</span><span>{props.subjectName}</span></div>
+      ) : null}
+      {props.groupName ? (
+        <div class="study-tab-preview-row"><span class="study-tab-preview-key">Group</span><span>{props.groupName}</span></div>
+      ) : null}
+      {snippet ? <p class="study-tab-preview-snippet">{snippet}</p> : null}
+      <div class="study-tab-preview-memory" title="Estimate: cached material text, notes, extracted page text and the rendered view. The WebView does not report exact allocations.">
+        <Icon name="activity" size={12} />
+        <span>≈ {formatBytesLabel(memory)} estimated</span>
+      </div>
+    </div>
+  );
+}
+
 export function StudyMode(props: {
   onChangeMode: () => void;
   onReturnToCoding: () => void;
@@ -300,6 +376,7 @@ function StudyModeSurface({
   const [activeConversationId, setActiveConversationId] = useState<string | null>(() => data.conversations[0]?.id ?? null);
   const [leftTab, setLeftTab] = useState<"files" | "chats">("files");
   const [rightTab, setRightTab] = useState<StudyRightTab>("ask");
+  const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [scopeSubjectId, setScopeSubjectId] = useState<string | null>(null);
   const [librarySubjectId, setLibrarySubjectId] = useState<string | null>(null);
@@ -330,12 +407,12 @@ function StudyModeSurface({
   const setZoom = (value: number | ((current: number) => number)) =>
     patchActiveView((view) => ({ ...view, zoom: typeof value === "function" ? value(view.zoom) : value }));
   const setSheetIndex = (value: number) => patchActiveView((view) => ({ ...view, sheetIndex: value }));
+  const setReaderMode = (mode: StudyReaderMode) => patchActiveView({ readerMode: mode });
   const [tabFade, setTabFade] = useState({ left: false, right: false });
   const tabsRef = useRef<HTMLDivElement | null>(null);
   const [includeDocument, setIncludeDocument] = useState(true);
   const [selection, setSelection] = useState<StudySelection | null>(null);
   const [pageTexts, setPageTexts] = useState<Record<string, Record<number, string>>>({});
-  const [composerSeed, setComposerSeed] = useState<{ text: string; token: number } | null>(null);
   const [rangeOpen, setRangeOpen] = useState(false);
   const [rangeFrom, setRangeFrom] = useState("");
   const [rangeTo, setRangeTo] = useState("");
@@ -354,6 +431,36 @@ function StudyModeSurface({
   const stopRequestedRef = useRef(false);
   useMobileVisualViewport(mobileRootRef);
 
+  const highlighterSetting = store.settings?.highlighter ?? false;
+  const [highlighterEnabled, setHighlighterEnabled] = useState(highlighterSetting);
+  const readerRef = useRef<HTMLDivElement | null>(null);
+  const [screenshotOpen, setScreenshotOpen] = useState(false);
+  const [pendingShots, setPendingShots] = useState<ScreenshotDraft[]>([]);
+
+  // PDFs render through pdf.js inside the capture dialog. Other formats capture
+  // the visible rendered document view. Screenshots stay in memory until the
+  // person sends or saves them.
+  const openScreenshot = () => {
+    if (!activeDocument) return;
+    setScreenshotOpen(true);
+  };
+  const captureReaderElement = () =>
+    readerRef.current?.querySelector<HTMLElement>("[data-study-capture]") ?? null;
+
+  const onScreenshotAttach = (drafts: ScreenshotDraft[]) => {
+    if (drafts.length === 0) return;
+    setPendingShots((current) => [...current, ...drafts].slice(0, 4));
+    setIncludeDocument(false);
+    setScreenshotOpen(false);
+    setRightOpen(true);
+    setRightTab("ask");
+    say(
+      drafts.length === 1
+        ? "Screenshot attached. It is sent only when you send the question."
+        : `${drafts.length} screenshots attached. They are sent only when you send the question.`,
+    );
+  };
+
   // The browser profile behind the current picker choice, when it is one.
   const webProfileId = webProfileIdOf(providerId);
   const webProviderName = providers.find((option) => option.id === providerId)?.label ?? "Browser chat";
@@ -364,13 +471,14 @@ function StudyModeSurface({
 
   const activeDocument = data.documents.find((document) => document.id === activeDocumentId) ?? null;
   const activeFormat = activeDocument ? documentFormat(activeDocument) : null;
+  const readerMode: StudyReaderMode = activeView.readerMode ?? defaultReaderMode(activeFormat);
   const activeIsDeck = activeFormat === "pptx" || activeFormat === "odp";
   const activePageCount = activeDocument
     ? activeFormat === "pdf"
       ? activeDocument.pages
-      : activeIsDeck
-        ? slideCounts[activeDocument.id] ?? 0
-        : 0
+      : activeFormat === "image"
+        ? 1
+        : slideCounts[activeDocument.id] ?? 0
     : 0;
   const mobileDocument = mobileDocumentId
     ? data.documents.find((document) => document.id === mobileDocumentId) ?? null
@@ -386,6 +494,45 @@ function StudyModeSurface({
   const say = (text: string, tone: "ok" | "warn" = "ok") => setNotice({ tone, text });
   noticeSink.current = say;
 
+  // One countdown check serves Home, Practice, Library and mobile focus. When
+  // the timer reaches its target it pauses at the target once and rings the
+  // configured timer alarm (global Sounds On/Off and Volume still apply).
+  const latestDataRef = useRef(data);
+  latestDataRef.current = data;
+  const alarmFiredRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (data.timer.startedAt === null || data.timer.targetSeconds <= 0) return;
+    const check = (now: number) => {
+      const current = latestDataRef.current;
+      const timer = current.timer;
+      if (timer.startedAt === null || timer.targetSeconds <= 0) return;
+      if (elapsedSeconds(timer, now) < timer.targetSeconds) return;
+      if (alarmFiredRef.current === timer.startedAt) return;
+      alarmFiredRef.current = timer.startedAt;
+      update(expireTimer(current));
+      void playSoundEvent("timer_alarm");
+      say("Countdown finished. The timer is paused.");
+    };
+    check(Date.now());
+    return onTick(check);
+  }, [data.timer.startedAt, data.timer.targetSeconds]);
+
+  // Auto-heal: if restored panel widths squeeze the reading pane below its
+  // minimum while both panels are open, reset the widths once and say so.
+  const widthHealedRef = useRef(false);
+  useEffect(() => {
+    if (widthHealedRef.current || !leftOpen || !rightOpen) return;
+    if (panelWidths.left === undefined && panelWidths.right === undefined) return;
+    const center = workspaceRef.current?.querySelector<HTMLElement>(".study-center");
+    if (!center) return;
+    const width = center.getBoundingClientRect().width;
+    if (width > 0 && width < STUDY_CENTER_MIN) {
+      widthHealedRef.current = true;
+      setPanelWidths({});
+      say("The reading area was too narrow, so the panel widths were reset.");
+    }
+  }, [panelWidths, leftOpen, rightOpen]);
+
   const activeSelection = activeDocument && selection && selection.documentId === activeDocument.id ? selection : null;
   const selectionContext = activeDocument && activeSelection
     ? buildStudyContext(activeDocument, activeSelection, pageTexts[activeDocument.id] ?? {})
@@ -398,12 +545,6 @@ function StudyModeSurface({
 
   const setContextMode = (mode: StudyContextMode) => {
     setSelection((current) => (current ? { ...current, contextMode: mode } : current));
-  };
-
-  const seedComposer = (text: string) => {
-    setRightTab("ask");
-    setRightOpen(true);
-    setComposerSeed({ text, token: Date.now() + Math.random() });
   };
 
   const selectPageForContext = (pageNumber: number) => {
@@ -468,7 +609,7 @@ function StudyModeSurface({
 
   const captureTextSelection = () => {
     if (!activeDocument) return;
-    const selected = globalThis.getSelection?.();
+    const selected = globalThis.getSelection?.() ?? globalThis.window?.getSelection?.();
     const text = selected?.toString().trim() ?? "";
     if (!text) return;
     const node: any = selected?.anchorNode;
@@ -477,6 +618,62 @@ function StudyModeSurface({
     const next = selectionFromText(activeDocument, text, activeFormat === "pdf" || activeIsDeck ? page : undefined);
     if (activeSelection) next.contextMode = activeSelection.contextMode;
     setSelection(next);
+  };
+
+  // Keep the reader highlighter toggle in sync with the saved setting.
+  useEffect(() => {
+    setHighlighterEnabled(highlighterSetting);
+  }, [highlighterSetting]);
+
+  const toggleHighlighter = () => {
+    const next = !highlighterEnabled;
+    setHighlighterEnabled(next);
+    if (!store.settings) return;
+    // Persist the single shared highlighter setting through the same
+    // ui_settings_set path Debug Mode uses. Update the store from the saved
+    // reply so the two surfaces agree; roll back if the save fails.
+    void cmd.settingsSet?.({ ...store.settings, highlighter: next })
+      .then((saved) => {
+        if (saved) setState({ settings: saved });
+      })
+      .catch(() => setHighlighterEnabled(!next));
+  };
+
+  // Debug Mode can ask for Study features (screenshot dialog, highlighter) from
+  // its own panel through one event, using the same handlers as the toolbar.
+  const devToolRef = useRef<(action: string) => void>(() => {});
+  devToolRef.current = (action) => {
+    if (action === "screenshot") openScreenshot();
+    else if (action === "toggle-highlighter") toggleHighlighter();
+  };
+  useEffect(() => {
+    const onDevTool = (event: Event) => {
+      const action = (event as CustomEvent<{ action?: string }>).detail?.action;
+      if (action) devToolRef.current(action);
+    };
+    window.addEventListener("neelima:study-devtool", onDevTool);
+    return () => window.removeEventListener("neelima:study-devtool", onDevTool);
+  }, []);
+
+  /** Highlight the current text selection, but only inside a document reader.
+   *  The closest check keeps the highlighter from touching anything outside
+   *  study documents (home, library, search, the composer, etc.). */
+  const highlightSelection = () => {
+    if (!highlighterEnabled) return;
+    const selection = globalThis.getSelection?.();
+    if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
+    const node = selection.anchorNode;
+    const element: Element | null = node instanceof Element ? node : node?.parentElement ?? null;
+    if (!element?.closest(".study-reader")) return;
+    const range = selection.getRangeAt(0);
+    const mark = globalThis.document.createElement("mark");
+    mark.className = "study-highlight";
+    try {
+      range.surroundContents(mark);
+      selection.removeAllRanges();
+    } catch {
+      // surroundContents fails on partial nodes; the selection simply isn't wrapped.
+    }
   };
 
   // A selection belongs to one document. Switching tabs or closing the file
@@ -635,13 +832,14 @@ function StudyModeSurface({
     const otherWidth = side === "left"
       ? aside?.getBoundingClientRect().width ?? 0
       : sidebar?.getBoundingClientRect().width ?? 0;
-    const minWidth = side === "left" ? 180 : 288;
-    const maxWidth = Math.max(minWidth, Math.min(side === "left" ? 340 : 520, rect.width - otherWidth - 380));
     const move = (ev: any) => {
       const delta = (Number(ev.clientX) || 0) - startX;
       const raw = side === "left" ? startWidth + delta : startWidth - delta;
-      const width = Math.round(Math.max(minWidth, Math.min(maxWidth, raw)));
-      setPanelWidths((current) => (current[side] === width ? current : { ...current, [side]: width }));
+      const width = dragPanelWidth(side, raw, rect.width, otherWidth);
+      setPanelWidths((current) => {
+        const next = clampPanelWidths({ ...current, [side]: width });
+        return next[side] === current[side] ? current : next;
+      });
     };
     const stop = () => {
       globalThis.removeEventListener("pointermove", move);
@@ -660,8 +858,9 @@ function StudyModeSurface({
     const current = side === "left"
       ? workspace.querySelector<HTMLElement>(".study-sidebar")?.getBoundingClientRect().width ?? 232
       : workspace.querySelector<HTMLElement>(".study-aside")?.getBoundingClientRect().width ?? 384;
-    const width = Math.round(Math.max(side === "left" ? 180 : 288, Math.min(side === "left" ? 340 : 520, current + delta)));
-    setPanelWidths((widths) => ({ ...widths, [side]: width }));
+    const width = clampPanelWidth(side, current + delta);
+    if (width === undefined) return;
+    setPanelWidths((widths) => clampPanelWidths({ ...widths, [side]: width }));
   };
   const closeTab = (documentId: string) => {
     setOpenTabs((tabs) => {
@@ -800,7 +999,7 @@ function StudyModeSurface({
     return true;
   };
 
-  const ask = async (question: string) => {
+  const ask = async (question: string, selectionOverride?: StudySelection | null) => {
     if (sending) return;
     if (!providerId) {
       say("Set up a browser chat, an API provider or a local model in Settings first.", "warn");
@@ -826,15 +1025,19 @@ function StudyModeSurface({
     }
     const conversationId = conversation.id;
     const history = studyTurns(conversation.messages);
+    const requestedSelection = selectionOverride === undefined ? selection : selectionOverride;
+    const hasExplicitSelection = Boolean(
+      requestedSelection && activeDocument && requestedSelection.documentId === activeDocument.id,
+    );
     const attachmentDocument = mobile
       ? mobileDocument
-      : activeDocument && includeDocument
+      : activeDocument && (includeDocument || hasExplicitSelection || selectionOverride !== undefined)
         ? activeDocument
         : null;
     let payload: { title: string; text: string } | null = null;
     if (attachmentDocument) {
       const docFormat = documentFormat(attachmentDocument);
-      const selected = selection && selection.documentId === attachmentDocument.id ? selection : null;
+      const selected = requestedSelection && requestedSelection.documentId === attachmentDocument.id ? requestedSelection : null;
       if (selected) {
         let texts = pageTexts[attachmentDocument.id] ?? {};
         if (docFormat === "pdf" && (selected.kind === "pages" || selected.kind === "slide")) {
@@ -872,11 +1075,23 @@ function StudyModeSurface({
         payload = { title: attachmentDocument.title, text };
       }
     }
+    const shotPayload = pendingShots.map((shot) => ({
+      dataUrl: shot.dataUrl,
+      label: describeScreenshot(shot.meta),
+    }));
     if (!addMessage(conversationId, { role: "user", text: question })) return;
     stopRequestedRef.current = false;
     setSending(true);
     try {
-      const answer = await cmd.studyAsk({ providerId, conversationId, question, document: payload, history });
+      const answer = await cmd.studyAsk({
+        providerId,
+        conversationId,
+        question,
+        document: payload,
+        history,
+        screenshots: shotPayload,
+      });
+      if (shotPayload.length) setPendingShots([]);
       if (stopRequestedRef.current) {
         say("Answer stopped.");
         return;
@@ -897,6 +1112,16 @@ function StudyModeSurface({
       stopRequestedRef.current = false;
       setSending(false);
     }
+  };
+
+  const askFromViewer = (prompt: string, contextSelection?: StudySelection | null) => {
+    if (!activeDocument) return;
+    setRightTab("ask");
+    setRightOpen(true);
+    setIncludeDocument(true);
+    if (contextSelection && contextSelection.documentId === activeDocument.id) setSelection(contextSelection);
+    const question = prompt.trim() || (contextSelection ? "Explain this selection." : "Explain this document.");
+    void ask(question, contextSelection ?? null);
   };
 
   const openWebWindow = () => {
@@ -972,6 +1197,72 @@ function StudyModeSurface({
     setActiveDocumentId(documentId);
     setView("reader");
   };
+  const closeGroupTabs = (documentIds: string[]) => {
+    setOpenTabs((tabs) => {
+      const remaining = tabs.filter((id) => !documentIds.includes(id));
+      if (activeDocumentId && documentIds.includes(activeDocumentId)) {
+        setActiveDocumentId(remaining[0] ?? null);
+      }
+      return remaining;
+    });
+    for (const documentId of documentIds) {
+      setDocViews((views) => {
+        if (!(documentId in views)) return views;
+        const next = { ...views };
+        delete next[documentId];
+        return next;
+      });
+      setSlideCounts((counts) => {
+        if (!(documentId in counts)) return counts;
+        const next = { ...counts };
+        delete next[documentId];
+        return next;
+      });
+    }
+  };
+
+  // --- Header tab grouping (Chromium-style) + hover preview card ---
+  const toggleGroupCollapse = (groupId: string) => {
+    const group = data.tabGroups.find((item) => item.id === groupId);
+    if (group) update((latest) => setTabGroupCollapsedState(latest, groupId, !group.collapsed));
+  };
+  const assignTabGroup = (documentId: string, groupId: string | null) => {
+    update((latest) => assignDocumentsToTabGroup(latest, groupId, [documentId]));
+    if (groupId === null) say("Tab removed from its group.");
+    else {
+      const group = data.tabGroups.find((item) => item.id === groupId);
+      if (group) say(`Moved to “${group.name}”.`);
+    }
+  };
+  const createTabGroupFromTab = (documentId: string, name: string) => {
+    if (!name.trim()) {
+      say("Enter a name for the group.", "warn");
+      return;
+    }
+    let groupName = name.trim();
+    update((latest) => {
+      const change = createTabGroup(latest, groupName);
+      if (!change.ok || !change.value) return latest;
+      groupName = change.value.name;
+      return assignDocumentsToTabGroup(change.data, change.value.id, [documentId]);
+    });
+    say(`Group “${groupName}” created.`);
+  };
+  // Hover preview: one card, opened after a short dwell like browser tab
+  // hover cards. The card shows what the tab holds and its memory estimate.
+  const [tabPreview, setTabPreview] = useState<{ documentId: string; anchor: HTMLElement } | null>(null);
+  const previewTimer = useRef<number | null>(null);
+  const scheduleTabPreview = (documentId: string, anchor: HTMLElement) => {
+    cancelTabPreview();
+    previewTimer.current = globalThis.setTimeout(() => setTabPreview({ documentId, anchor }), 380);
+  };
+  const cancelTabPreview = () => {
+    if (previewTimer.current !== null) {
+      globalThis.clearTimeout(previewTimer.current);
+      previewTimer.current = null;
+    }
+    setTabPreview((current) => (current ? null : current));
+  };
   const clearActiveConversation = (conversationId: string) => {
     setActiveConversationId((current) => (current === conversationId ? null : current));
   };
@@ -991,6 +1282,9 @@ function StudyModeSurface({
     openPractice,
     onCloseTab: closeTab,
     onCloseOtherTabs: closeOtherTabs,
+    onAssignTabGroup: assignTabGroup,
+    onCreateTabGroupFromTab: createTabGroupFromTab,
+    onCloseGroupTabs: closeGroupTabs,
     onSubjectRemoved: handleSubjectRemoved,
     onDocumentRemoved: closeTab,
     onConversationRemoved: clearActiveConversation,
@@ -1008,7 +1302,7 @@ function StudyModeSurface({
     event.preventDefault();
     event.stopPropagation();
     captureTextSelection();
-    const selectedNow = globalThis.getSelection?.()?.toString().trim() ?? "";
+    const selectedNow = (globalThis.getSelection?.() ?? globalThis.window?.getSelection?.())?.toString().trim() ?? "";
     const effectiveSelection = selectedNow
       ? selectionFromText(activeDocument, selectedNow, activeFormat === "pdf" || activeIsDeck ? page : undefined)
       : activeSelection;
@@ -1019,7 +1313,7 @@ function StudyModeSurface({
     const actions = documentViewerMenuActions(menuDeps, activeDocument, {
       page,
       selection: effectiveSelection,
-      onAsk: (prompt) => seedComposer(prompt),
+      onAsk: askFromViewer,
       onSelectPage: selectPageForContext,
       onSelectSheet: selectSheetForContext,
       onClearSelection: clearSelection,
@@ -1052,6 +1346,8 @@ function StudyModeSurface({
         zoom={zoom}
         page={page}
         sheetIndex={sheetIndex}
+        readerMode={readerMode}
+        onReaderMode={setReaderMode}
         onPage={setPage}
         onPages={handleDocumentPages}
         onSheetIndex={setSheetIndex}
@@ -1235,7 +1531,7 @@ function StudyModeSurface({
               </div>
             </header>
             <div class="study-m-subscroll">
-              <div class="study-search-bar" style={{ margin: "14px 16px 4px" }}>
+              <div class="study-search-bar">
                 <Icon name="search" size={16} />
                 <input
                   aria-label="Search study space"
@@ -1322,46 +1618,95 @@ function StudyModeSurface({
         >
           {view === "reader" ? (
             <>
-              {openDocuments.map((document) => {
-                const actions = documentMenuActions(menuDeps, document, {
-                  inTab: true,
-                  openTabCount: openDocuments.length,
-                });
-                const menuKey = `tab:${document.id}`;
-                return (
-                  <div
-                    class={`study-doc-tab study-menu-row${document.id === activeDocumentId ? " active" : ""}`}
-                    key={document.id}
-                    onContextMenu={(event: any) => openContext(event, menuKey, document.title, actions)}
-                    onKeyDown={(event: any) => onRowKey(event, menuKey, document.title, actions)}
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={document.id === activeDocumentId}
-                      title={`${document.title} · ${formatLabel(documentFormat(document))}`}
-                      onClick={() => setActiveDocumentId(document.id)}
+              {(() => {
+                // Chromium-style strip: named groups first, then ungrouped
+                // tabs. One renderTab closure keeps markup identical for
+                // grouped and ungrouped tabs.
+                const renderTab = (document: StudyDocument, insideGroup: boolean) => {
+                  const actions = documentMenuActions(menuDeps, document, {
+                    inTab: true,
+                    openTabCount: openDocuments.length,
+                  });
+                  const menuKey = `tab:${document.id}`;
+                  return (
+                    <div
+                      class={`study-doc-tab study-menu-row${document.id === activeDocumentId ? " active" : ""}${insideGroup ? " in-group" : ""}`}
+                      key={document.id}
+                      onContextMenu={(event: any) => openContext(event, menuKey, document.title, actions)}
+                      onKeyDown={(event: any) => onRowKey(event, menuKey, document.title, actions)}
+                      onMouseEnter={(event: any) => scheduleTabPreview(document.id, event.currentTarget as HTMLElement)}
+                      onMouseLeave={cancelTabPreview}
+                      onFocusIn={(event: any) => scheduleTabPreview(document.id, event.currentTarget as HTMLElement)}
+                      onFocusOut={cancelTabPreview}
                     >
-                      <Icon name={formatIcon(documentFormat(document))} size={13} />
-                      <span>{document.title}</span>
-                    </button>
-                    <button
-                      type="button"
-                      class="study-doc-tab-close"
-                      aria-label={`Close ${document.title}`}
-                      onClick={() => closeTab(document.id)}
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={document.id === activeDocumentId}
+                        title={`${document.title} · ${formatLabel(documentFormat(document))}`}
+                        onClick={() => setActiveDocumentId(document.id)}
+                      >
+                        <Icon name={formatIcon(documentFormat(document))} size={13} />
+                        <span>{document.title}</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="study-doc-tab-close"
+                        aria-label={`Close ${document.title}`}
+                        onClick={() => closeTab(document.id)}
+                      >
+                        <Icon name="close" size={11} />
+                      </button>
+                      <StudyMenuTrigger
+                        menuKey={menuKey}
+                        label={`${document.title} tab`}
+                        getRequest={() => ({ title: document.title, actions })}
+                        class="study-tab-menu-trigger"
+                      />
+                    </div>
+                  );
+                };
+                const stripEntries = buildTabStripEntries(openDocuments, data.tabGroups);
+                return stripEntries.map((entry) =>
+                  entry.kind === "doc" ? renderTab(entry.doc, false) : (
+                    <div
+                      class={`study-tab-group${entry.group.collapsed ? " collapsed" : ""}`}
+                      key={entry.group.id}
                     >
-                      <Icon name="close" size={11} />
-                    </button>
-                    <StudyMenuTrigger
-                      menuKey={menuKey}
-                      label={`${document.title} tab`}
-                      getRequest={() => ({ title: document.title, actions })}
-                      class="study-tab-menu-trigger"
-                    />
-                  </div>
+                      <div
+                        class="study-tab-group-head study-menu-row"
+                        onContextMenu={(event: any) =>
+                          openContext(event, `tabgroup:${entry.group.id}`, entry.group.name, tabGroupMenuActions(menuDeps, entry.group))
+                        }
+                        onKeyDown={(event: any) =>
+                          onRowKey(event, `tabgroup:${entry.group.id}`, entry.group.name, tabGroupMenuActions(menuDeps, entry.group))
+                        }
+                      >
+                        <button
+                          type="button"
+                          class="study-tab-group-toggle"
+                          aria-expanded={!entry.group.collapsed}
+                          aria-label={`${entry.group.collapsed ? "Expand" : "Collapse"} group ${entry.group.name}`}
+                          title={entry.group.name}
+                          onClick={() => toggleGroupCollapse(entry.group.id)}
+                        >
+                          <span class="study-tab-group-dot" style={{ background: entry.group.color }} aria-hidden="true" />
+                          <span class="study-tab-group-name">{entry.group.name}</span>
+                          <span class="study-tab-group-count">{entry.docs.length}</span>
+                          <Icon name={entry.group.collapsed ? "chevron-right" : "chevron"} size={12} />
+                        </button>
+                        <StudyMenuTrigger
+                          menuKey={`tabgroup:${entry.group.id}`}
+                          label={`${entry.group.name} group`}
+                          getRequest={() => ({ title: entry.group.name, actions: tabGroupMenuActions(menuDeps, entry.group) })}
+                          class="study-tab-menu-trigger"
+                        />
+                      </div>
+                      {entry.group.collapsed ? null : entry.docs.map((doc) => renderTab(doc, true))}
+                    </div>
+                  ),
                 );
-              })}
+              })()}
               <button class="study-doc-tab-add" type="button" aria-label="Add a document in Library" title="Add a document in Library" onClick={() => setView("library")}>
                 <Icon name="add" size={15} />
               </button>
@@ -1374,16 +1719,37 @@ function StudyModeSurface({
         </div>
       </header>
 
+      {tabPreview ? (() => {
+        const previewDocument = data.documents.find((document) => document.id === tabPreview.documentId) ?? null;
+        if (!previewDocument) return null;
+        const previewGroup = data.tabGroups.find((group) => group.memberIds.includes(previewDocument.id)) ?? null;
+        const previewSubject = data.subjects.find((subject) => subject.id === previewDocument.subjectId) ?? null;
+        const previewFormat = documentFormat(previewDocument);
+        const previewPageCount = previewFormat === "pdf"
+          ? previewDocument.pages
+          : previewFormat === "image"
+            ? 1
+            : slideCounts[previewDocument.id] ?? 0;
+        return (
+          <StudyTabPreviewCard
+            document={previewDocument}
+            anchor={tabPreview.anchor}
+            extractedPages={pageTexts[previewDocument.id]}
+            subjectName={previewSubject?.name ?? null}
+            groupName={previewGroup?.name ?? null}
+            pageCount={previewPageCount}
+          />
+        );
+      })() : null}
+
       <div
         ref={workspaceRef}
-        class={`study-workspace${rightOpen ? "" : " aside-closed"}`}
-        style={{
-          ...(panelWidths.left !== undefined ? { "--study-sidebar-w": `${panelWidths.left}px` } : {}),
-          ...(panelWidths.right !== undefined ? { "--study-aside-w": `${panelWidths.right}px` } : {}),
-        } as any}
+        class={`study-workspace${leftOpen ? "" : " nav-closed"}${rightOpen ? "" : " aside-closed"}`}
+        style={panelWidthStyle(panelWidths) as any}
       >
-        <StudySidebar
-          data={data}
+        {leftOpen ? (
+          <StudySidebar
+            data={data}
           view={view}
           leftTab={leftTab}
           activeDocumentId={activeDocumentId}
@@ -1402,26 +1768,30 @@ function StudyModeSurface({
           onChange={update}
           onNotice={say}
           onConversationRemoved={clearActiveConversation}
-          onSubjectRemoved={handleSubjectRemoved}
-          onOpenSettings={() => setState({ settingsOpen: true })}
-        />
+            onSubjectRemoved={handleSubjectRemoved}
+            onOpenSettings={() => setState({ settingsOpen: true })}
+            onHide={() => setLeftOpen(false)}
+          />
+        ) : null}
 
-        <div
-          class="study-resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize navigation panel"
-          title="Drag to resize · double-click to reset"
-          tabIndex={0}
-          onPointerDown={(event: any) => startPanelResize("left", event)}
-          onDblClick={() => setPanelWidths((widths) => ({ ...widths, left: undefined }))}
-          onKeyDown={(event: any) => {
-            if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-              event.preventDefault();
-              nudgePanel("left", event.key === "ArrowRight" ? 16 : -16);
-            }
-          }}
-        />
+        {leftOpen ? (
+          <div
+            class="study-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize navigation panel"
+            title="Drag to resize · double-click to reset"
+            tabIndex={0}
+            onPointerDown={(event: any) => startPanelResize("left", event)}
+            onDblClick={() => setPanelWidths((widths) => ({ ...widths, left: undefined }))}
+            onKeyDown={(event: any) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                nudgePanel("left", event.key === "ArrowRight" ? 16 : -16);
+              }
+            }}
+          />
+        ) : null}
 
         <section class="study-center" aria-label="Study workspace">
           {/* The same ambient aurora as the Coding main panel. No spot carriers:
@@ -1439,6 +1809,19 @@ function StudyModeSurface({
             <span class="aurora-wash aurora-wash-3" />
             <AuroraFlower />
           </div>
+          {view !== "reader" && !leftOpen ? (
+            <button
+              type="button"
+              class="study-nav-toggle study-nav-reopen"
+              aria-label="Show navigation"
+              aria-controls="study-navigation"
+              aria-pressed={false}
+              title="Show navigation"
+              onClick={() => setLeftOpen(true)}
+            >
+              <Icon name="panel-left-open" size={17} />
+            </button>
+          ) : null}
           {notice ? (
             <p class={`study-notice study-notice-${notice.tone}`} role="status">
               {notice.text}
@@ -1495,21 +1878,52 @@ function StudyModeSurface({
 
           {view === "reader" ? (
             <div
+              ref={readerRef}
               class="study-reader"
               onContextMenu={openDocumentContext}
-              onMouseUp={captureTextSelection}
+              onMouseUp={() => { captureTextSelection(); highlightSelection(); }}
               onKeyUp={captureTextSelection}
             >
               {activeDocument ? (
                 <>
                   <div class="study-reader-bar">
+                    <button
+                      type="button"
+                      class="study-nav-toggle"
+                      aria-label={leftOpen ? "Hide navigation" : "Show navigation"}
+                      aria-controls="study-navigation"
+                      aria-pressed={leftOpen}
+                      title={leftOpen ? "Hide navigation" : "Show navigation"}
+                      onClick={() => setLeftOpen((value) => !value)}
+                    >
+                      <Icon name={leftOpen ? "panel-left-close" : "panel-left-open"} size={17} />
+                    </button>
                     <div class="study-zoom-group" role="group" aria-label="Zoom">
                       <button type="button" aria-label="Zoom out" onClick={() => setZoom((value) => Math.max(0.5, Math.round((value - 0.1) * 10) / 10))}>−</button>
                       <span class="study-zoom" aria-live="polite">{Math.round(zoom * 100)}%</span>
                       <button type="button" aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(2.5, Math.round((value + 0.1) * 10) / 10))}>+</button>
                     </div>
                     <span class="study-reader-title" title={activeDocument.title}>{activeDocument.title}</span>
-                    {activeFormat ? <span class="study-reader-format">{formatBadge(activeFormat)}</span> : null}
+                    {activeFormat ? (
+                      <span
+                        class="study-reader-format"
+                        title={activeFormat === "docx"
+                          ? "Word documents show headings, paragraphs, lists, tables and images. Text boxes, headers and footers, footnotes and comments are not shown."
+                          : undefined}
+                      >
+                        {formatBadge(activeFormat)}
+                      </span>
+                    ) : null}
+                    <SegmentedControl
+                      options={[
+                        { value: "scroll", label: "Scroll" },
+                        { value: "pages", label: "Pages" },
+                      ]}
+                      value={readerMode}
+                      onChange={(value) => setReaderMode(value as StudyReaderMode)}
+                      ariaLabel="Reading mode"
+                      class="study-reader-mode"
+                    />
                     {activePageCount > 0 ? (
                       <div class="study-pager" role="group" aria-label={activeIsDeck ? "Slides" : "Pages"}>
                         <button
@@ -1598,6 +2012,25 @@ function StudyModeSurface({
                     ) : null}
                     <button
                       type="button"
+                      class={`study-reader-highlighter ${highlighterEnabled ? "on" : "off"}`}
+                      aria-label={highlighterEnabled ? "Highlighter on" : "Highlighter off"}
+                      aria-pressed={highlighterEnabled}
+                      title={highlighterEnabled ? "Highlighter on" : "Highlighter off"}
+                      onClick={toggleHighlighter}
+                    >
+                      <Icon name="edit" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      class="study-reader-highlighter"
+                      aria-label="Screenshot"
+                      title="Screenshot"
+                      onClick={openScreenshot}
+                    >
+                      <Icon name="camera" size={15} />
+                    </button>
+                    <button
+                      type="button"
                       class="study-reader-panel-toggle"
                       aria-label={rightOpen ? "Hide the study panel" : "Show the study panel"}
                       aria-pressed={rightOpen}
@@ -1654,9 +2087,10 @@ function StudyModeSurface({
             contextChars={selectionContext?.chars ?? 0}
             onClearSelection={clearSelection}
             onContextMode={setContextMode}
-            seed={composerSeed}
             onAsk={(question) => void ask(question)}
             onStop={stopAnswer}
+            screenshots={pendingShots}
+            onRemoveScreenshot={(id) => setPendingShots((current) => current.filter((shot) => shot.id !== id))}
             onNotes={(notes) => {
               if (activeDocument) update((latest) => setDocumentNotes(latest, activeDocument.id, notes));
             }}
@@ -1697,6 +2131,19 @@ function StudyModeSurface({
       {webWindowOpen && webProfileId ? (
         <StudyWebWindow profileId={webProfileId} name={webProviderName} onClose={closeWebWindow} />
       ) : null}
+
+      <ScreenshotCapture
+        open={screenshotOpen && Boolean(activeDocument)}
+        documentId={activeDocument?.id ?? ""}
+        documentTitle={activeDocument?.title ?? ""}
+        page={page}
+        pageCount={activePageCount || 1}
+        zoom={zoom}
+        format={activeFormat ?? "pdf"}
+        captureTarget={captureReaderElement}
+        onClose={() => setScreenshotOpen(false)}
+        onAttach={onScreenshotAttach}
+      />
     </main>
   );
 }

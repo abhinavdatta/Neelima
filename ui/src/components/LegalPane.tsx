@@ -108,6 +108,40 @@ function LicenceInventory() {
         listed because they are not shipped. Full licence texts are bundled with
         the application.
       </p>
+      <section class="legal-sources" aria-label="Screenshot engine sources">
+        <h4>Screenshot engine sources</h4>
+        <p class="legal-inventory-summary">
+          The Study screenshot engine is Neelima's own code. Two open-source
+          projects were studied as references:
+        </p>
+        <div class="legal-sources-list">
+          <article class="legal-package">
+            <div class="legal-package-head">
+              <strong>simov/screenshot-capture</strong>
+              <span class="legal-chip">MIT</span>
+              <span class="legal-chip">adapted ideas</span>
+            </div>
+            <p class="legal-package-meta">
+              Canvas crop scaled by device pixel ratio, binary clipboard image
+              writes and PNG/JPG export techniques were adapted for the
+              screenshot engine.
+            </p>
+            <p class="legal-package-meta legal-repo">https://github.com/simov/screenshot-capture</p>
+          </article>
+          <article class="legal-package">
+            <div class="legal-package-head">
+              <strong>Flameshot</strong>
+              <span class="legal-chip">GPL-3.0-or-later</span>
+              <span class="legal-chip">reference only</span>
+            </div>
+            <p class="legal-package-meta">
+              Studied as a design reference for region selection, annotation
+              tools and the toolbar. No code is copied, adapted or bundled.
+            </p>
+            <p class="legal-package-meta legal-repo">https://github.com/flameshot-org/flameshot</p>
+          </article>
+        </div>
+      </section>
       <div class="legal-inventory-controls">
         <input
           type="search"

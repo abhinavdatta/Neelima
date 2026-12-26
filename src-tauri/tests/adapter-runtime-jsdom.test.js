@@ -1357,3 +1357,113 @@ test('a hidden provider page with suspended rAF cannot stall the send chain in p
   assert.ok(r2 || pushed2, 'the second send proceeds');
   window.close();
 });
+
+// v1.6.0 human-verification gate: a consent wall parks the send (nothing
+// typed, nothing clicked), the runtime pushes `human_verification_required`,
+// and `resume_after_verification` re-runs the SAME prompt once the page is
+// clear — the task never loses its prompt.
+test("a consent wall parks the send; resume runs the parked prompt", async () => {
+  const { window, document, posted } = makeWindow();
+  const { composer, send, main } = buildChat(document);
+  let clicks = 0;
+  send.addEventListener("click", () => {
+    clicks += 1;
+    const fresh = document.createElement("main");
+    document.body.appendChild(fresh); main.remove();
+    const u = makeTurn(document, "user", "reply ready");
+    const a = makeTurn(document, "assistant", "READY");
+    fresh.appendChild(u); fresh.appendChild(a);
+  });
+
+  // A cookie-consent wall (matches the runtime's consent text heuristics).
+  const wall = document.createElement("button");
+  wall.textContent = "Accept all";
+  Object.defineProperty(wall, "getClientRects", { value: () => [{}] });
+  document.body.appendChild(wall);
+
+  window.__LB__.call("send_message", JSON.stringify({ text: "reply ready", quiet_ms: 150, timeout_ms: 5000 }), "gate1", "jsdom-nonce");
+  await sleep(400);
+  assert.equal(clicks, 0, "nothing is clicked while a consent wall is up");
+  const notices = posted.filter((m) => m.t === "human_verification_required");
+  assert.equal(notices.length, 1, "the runtime reports the wall honestly");
+  assert.equal(notices[0].kind, "consent");
+
+  // The user clears the wall and resumes.
+  wall.remove();
+  window.__LB__.call("resume_after_verification", "null", "resume1", "jsdom-nonce");
+  const resumeDeadline = Date.now() + 3000;
+  let resumeValue = null;
+  while (Date.now() < resumeDeadline) {
+    await sleep(40);
+    const result = posted.find((m) => m.t === "rpc_result" && m.id === "resume1");
+    if (result) { resumeValue = JSON.parse(result.v); break; }
+  }
+  assert.ok(resumeValue && resumeValue.ok && resumeValue.value && resumeValue.value.resumed === true, "the parked prompt is resumed");
+  const deadline = Date.now() + 3000;
+  while (Date.now() < deadline && !posted.some((m) => m.t === "assistant_message")) await sleep(50);
+  assert.equal(clicks, 1, "exactly one submission after resume");
+  const pushes = posted.filter((m) => m.t === "assistant_message");
+  assert.equal(pushes.length, 1, "the reply is captured once after resume");
+  assert.equal(pushes[0].text, "READY");
+  window.close();
+});
+
+// v1.5.0 attachments: images ride through the provider's file input and the
+// upload is VERIFIED before the prompt is submitted; a missing input aborts
+// the send BEFORE anything is submitted.
+test("images stage through the file input and verify before submission; no input fails honestly", async () => {
+  const { window, document, posted } = makeWindow();
+  const { composer, send, main } = buildChat(document);
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+  // 1. No upload control: honest pre-click failure.
+  window.__LB__.call("send_message", JSON.stringify({ text: "no input here", images: [png], quiet_ms: 150, timeout_ms: 5000, budget_ms: 9000 }), "att1", "jsdom-nonce");
+  await sleep(400);
+  const failed = posted.find((m) => m.t === "rpc_result" && m.id === "att1");
+  assert.ok(failed, "the send resolves");
+  const value1 = JSON.parse(failed.v);
+  assert.equal(value1.ok, true, "the send resolves (the contract is values, not rejections)");
+  assert.equal(value1.value && value1.value.error_type, "attachment_upload_failed", "a send without an upload control fails honestly");
+  assert.match((value1.value && value1.value.error) || "", /no file upload control|not sent/);
+
+  // 2. With a file input whose files stick (jsdom: pinned property), the
+  // attachment registers and the send completes. jsdom has no DataTransfer,
+  // so the test supplies the same kind of host stub the harness already uses
+  // for execCommand.
+  window.DataTransfer = class {
+    constructor() {
+      this.files = [];
+      const self = this;
+      this.items = { add(file) { self.files.push(file); } };
+    }
+  };
+  const input = document.createElement("input");
+  input.type = "file";
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    set(list) { this.__files = Array.from(list || []); },
+    get() { return this.__files || []; },
+  });
+  document.body.appendChild(input);
+  send.addEventListener("click", () => {
+    const reply = makeTurn(document, "assistant", "READY WITH IMAGE");
+    main.appendChild(reply);
+  });
+  window.__LB__.call("send_message", JSON.stringify({ text: "here it is", images: [png], quiet_ms: 150, timeout_ms: 5000, budget_ms: 9000 }), "att2", "jsdom-nonce");
+  const okDeadline = Date.now() + 12000;
+  let ok = null;
+  while (Date.now() < okDeadline) {
+    await sleep(60);
+    ok = posted.find((m) => m.t === "rpc_result" && m.id === "att2");
+    if (ok) break;
+  }
+  assert.ok(ok, "the send with a working input resolves");
+  const value2 = JSON.parse(ok.v);
+  assert.equal(value2.ok, true, "the send succeeds with the staged attachment");
+  const progress = posted.filter((m) => m.t === "attachment_progress");
+  assert.equal(progress.length, 1, "one attachment, one progress push");
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline && !posted.some((m) => m.t === "assistant_message" && /IMAGE/.test(m.text || ""))) await sleep(50);
+  assert.ok(posted.some((m) => m.t === "assistant_message" && /IMAGE/.test(m.text || "")), "the reply arrives after the verified upload");
+  window.close();
+});

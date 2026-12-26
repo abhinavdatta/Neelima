@@ -1,18 +1,23 @@
 import { useEffect, useState } from "preact/hooks";
+import { onTick } from "../tick";
 import {
   MIN_SESSION_SECONDS,
   cardStats,
   elapsedSeconds,
   finishTimer,
-  formatClock,
   formatStudyDuration,
   pauseTimer,
   resetTimer,
   resumeTimer,
+  setTimerTarget,
   startTimer,
   studyStats,
+  timerRemaining,
 } from "./studyData";
 import type { StudyData, StudyKind } from "./studyData";
+import { StudyStopwatch } from "./Stopwatch";
+import { TimerLengthField } from "./TimerLengthField";
+import { isActivatableTarget, isTypingTarget } from "./keyboard";
 import { StudyMenuTrigger, useStudyMenu } from "./StudyContextMenu";
 import type { StudyMenuAction } from "./StudyContextMenu";
 import { sessionMenuActions, subjectMenuActions } from "./studyMenu";
@@ -70,13 +75,16 @@ export function StudyHome({
   const timer = data.timer;
   const running = timer.startedAt !== null;
   const elapsed = elapsedSeconds(timer, now);
+  const remaining = timerRemaining(timer, now);
+  const countdownDone = timer.targetSeconds > 0 && elapsed >= timer.targetSeconds;
   const stats = studyStats(data, now);
   const cards = cardStats(data, now);
 
   useEffect(() => {
     if (!running) return;
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    // Shared 1 s tick (ui/src/tick.ts): one interval serves every clock
+    // surface and pauses while the window is hidden.
+    return onTick((now) => setNow(now));
   }, [running]);
 
   const beginTimer = () => {
@@ -93,6 +101,27 @@ export function StudyHome({
     }
     setNotes("");
     onNotice(`Saved ${formatStudyDuration(saved.value?.seconds ?? 0)} of study time.`);
+  };
+
+  // Stopwatch keyboard controls, scoped to the timer card so typing in the
+  // notes field and normal button activation are never hijacked.
+  const toggleTimer = () => {
+    if (running) onChange(pauseTimer(data, Date.now()));
+    else if (elapsed > 0 && !countdownDone) onChange(resumeTimer(data, Date.now()));
+    else beginTimer();
+    setNow(Date.now());
+  };
+  const onTimerCardKey = (event: any) => {
+    if (event.ctrlKey || event.altKey || event.metaKey) return;
+    if (isTypingTarget(event.target) || isActivatableTarget(event.target)) return;
+    if (event.key === " " || event.key === "Spacebar") {
+      event.preventDefault();
+      toggleTimer();
+    } else if (event.key === "d" || event.key === "D") {
+      if (elapsed > 0) { event.preventDefault(); onChange(resetTimer(data)); }
+    } else if (event.key === "s" || event.key === "S") {
+      if (elapsed >= MIN_SESSION_SECONDS) { event.preventDefault(); stopAndSave(); }
+    }
   };
 
   return (
@@ -124,16 +153,28 @@ export function StudyHome({
           </div>
         </div>
 
-        <section class="study-card study-timer-card" aria-labelledby="study-timer-title">
+        <section
+          class="study-card study-timer-card"
+          aria-labelledby="study-timer-title"
+          tabIndex={0}
+          onKeyDown={onTimerCardKey}
+        >
           <div class="study-card-head">
             <div>
               <h2 id="study-timer-title">Focus timer</h2>
-              <p>Time counts only while the timer runs. Leaving Study Mode pauses it, and nothing is saved until you stop.</p>
+              <p>Set a timer length to count down, or leave 00:00 to count up. Leaving Study Mode pauses it, and nothing is saved until you stop.</p>
             </div>
-            <div class={`study-timer-clock${running ? " running" : ""}`} role="timer" aria-live="off">
-              {formatClock(elapsed)}
-            </div>
+            <StudyStopwatch
+              seconds={remaining ?? elapsed}
+              running={running}
+              size={104}
+              label={remaining !== null ? "Focus timer countdown" : "Focus timer"}
+              totalSeconds={remaining !== null ? timer.targetSeconds : undefined}
+            />
           </div>
+          <p class="study-kbd-hint" aria-hidden="true">
+            <kbd>Space</kbd> start / pause / resume · <kbd>D</kbd> discard · <kbd>S</kbd> save
+          </p>
           <div class="study-timer-controls">
             <label class="study-field">
               <span>Subject</span>
@@ -159,11 +200,23 @@ export function StudyHome({
                 <option value="review">Review</option>
               </select>
             </label>
+            <TimerLengthField
+              value={timer.targetSeconds}
+              disabled={running}
+              onChange={(seconds) => {
+                onChange((current) => setTimerTarget(current, seconds));
+                setNow(Date.now());
+              }}
+            />
             {running ? (
               <button class="study-primary" type="button" onClick={() => onChange(pauseTimer(data, Date.now()))}>Pause</button>
             ) : (
-              <button class="study-primary" type="button" onClick={elapsed > 0 ? () => onChange(resumeTimer(data, Date.now())) : beginTimer}>
-                {elapsed > 0 ? "Resume" : "Start"}
+              <button
+                class="study-primary"
+                type="button"
+                onClick={elapsed > 0 && !countdownDone ? () => onChange(resumeTimer(data, Date.now())) : beginTimer}
+              >
+                {elapsed > 0 ? (countdownDone ? "Start again" : "Resume") : "Start"}
               </button>
             )}
             <button class="ghost" type="button" disabled={elapsed === 0} onClick={() => onChange(resetTimer(data))}>

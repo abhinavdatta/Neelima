@@ -6,6 +6,7 @@
 
 export type DeveloperTab =
   | "overview"
+  | "features"
   | "diagnostics"
   | "events"
   | "inspector"

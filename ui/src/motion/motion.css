@@ -467,6 +467,30 @@
   border-color: transparent;
 }
 
+/* Settings nav adopts the same measured selection rectangle (v2.6.3): the
+ * fill and hairline live on the box, so choosing a category slides it up or
+ * down the rail instead of blinking from one row to the next. The rows keep
+ * their text state (verde.css), which stays readable with motion reduced or
+ * off; the slide itself collapses to near-instant under the same contract. */
+#app .settings-nav { position: relative; }
+#app .settings-nav > button { position: relative; z-index: 1; }
+#app .settings-nav > .motion-selection-box {
+  z-index: 0;
+  border-radius: 8px;
+  border-color: var(--v-mint-line, color-mix(in srgb, var(--motion-focus) 34%, transparent));
+  background: var(--v-mint, color-mix(in srgb, var(--motion-focus) 12%, transparent));
+}
+#app .settings-nav > button.active {
+  background: transparent;
+  border-color: transparent;
+}
+/* The available style pack rounds active nav rows more; the box follows the
+ * row shape so the sliding rectangle and the row read as one element. */
+:root[data-style="material_you"] #app .rail-nav > .motion-selection-box,
+:root[data-style="material_you"] #app .settings-nav > .motion-selection-box {
+  border-radius: 18px;
+}
+
 .motion-selection-box {
   position: absolute;
   left: 0;
@@ -576,7 +600,7 @@
 
 #root .menu.capsule-menu-down {
   animation: nf-menu-in var(--motion-fast) var(--motion-ease);
-  transform-origin: top left;
+  transform-origin: bottom left;
 }
 
 #root .slash-skill-picker,
@@ -718,4 +742,88 @@
 :root[data-motion-reduced="true"] #root button:not(:disabled):active {
   transform: none;
   filter: none;
+}
+
+/* ------------------------------------------------- CI-2 core motion wave (2026-12-22)
+ * The chat-remake essentials ride the same contract: a shared pulse for live
+ * indicators, entrance for every content pane switch, stagger for grouped
+ * rows. Everything below is killed by the reduced-motion rules above (the OS
+ * preference stays authoritative) and by the Optimizations motion level:
+ *   data-motion-ambient="off"  → continuous/looping motion stops, entrances keep
+ *   data-motion-reduced="true" → everything near-instant (set by "Off" and by
+ *                                 the motion lab's simulation)
+ */
+
+@keyframes nf-soft-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.18); }
+}
+
+#root .dot.running,
+#root .activity-dot.pulse,
+#root .stream-dot {
+  animation: nf-soft-pulse 1.4s ease-in-out infinite;
+}
+
+/* Pane entrance: each main-content surface mounts on view switch, so one rule
+ * gives every navigation the same quiet arrival. The shell (rail, titlebar,
+ * status bar) never re-animates; only the surface that actually changed does.
+ * .fw-explorer keeps its own slide (it animates with the explorer drawer). */
+#root .content > * {
+  animation: nf-panel-in var(--motion-normal) var(--motion-ease);
+}
+
+/* Grouped rows arrive with a small stagger; rows are keyed so this runs once
+ * per row on insertion and never replays on updates. */
+@media (prefers-reduced-motion: no-preference) {
+  #root .chat-checkpoints[open] .chat-cp-row,
+  #root .live-coding-checkpoints[open] .chat-cp-row {
+    animation: nf-panel-in var(--motion-fast) var(--motion-ease) backwards;
+  }
+  #root .chat-checkpoints[open] .chat-cp-row:nth-child(2),
+  #root .live-coding-checkpoints[open] .chat-cp-row:nth-child(2) { animation-delay: 30ms; }
+  #root .chat-checkpoints[open] .chat-cp-row:nth-child(3),
+  #root .live-coding-checkpoints[open] .chat-cp-row:nth-child(3) { animation-delay: 60ms; }
+  #root .chat-checkpoints[open] .chat-cp-row:nth-child(n+4),
+  #root .live-coding-checkpoints[open] .chat-cp-row:nth-child(n+4) { animation-delay: 90ms; }
+}
+
+/* ---- ambient motion stop (Optimizations → motion level "Reduced") ----
+ * Looping/continuous motion pauses in place; entrances and hover feedback
+ * keep their short timings so the interface still answers the user. */
+:root[data-motion-ambient="off"] #app [class^="aurora-"],
+:root[data-motion-ambient="off"] #app [class*=" aurora-"],
+:root[data-motion-ambient="off"] #app .aurora-wx,
+:root[data-motion-ambient="off"] #app .aurora-wy {
+  animation-play-state: paused !important;
+}
+
+:root[data-motion-ambient="off"] #root .motion-skeleton::after,
+:root[data-motion-ambient="off"] #root .dot.running,
+:root[data-motion-ambient="off"] #root .activity-dot.pulse,
+:root[data-motion-ambient="off"] #root .stream-dot {
+  animation: none !important;
+}
+
+/* ---- reduce transparency (Optimizations) ----
+ * The glass materials and backdrops weaken; layout, geometry and content are
+ * untouched. !important is deliberate: these must win over the per-theme blur
+ * declarations without touching their cascade order. */
+:root[data-reduce-transparency="true"] #app .main-panel,
+:root[data-reduce-transparency="true"] #app .window-shell {
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+}
+
+:root[data-reduce-transparency="true"] #root .modal-backdrop,
+:root[data-reduce-transparency="true"] #root .modal-head,
+:root[data-reduce-transparency="true"] #root .settings-actions,
+:root[data-reduce-transparency="true"] #root .file-preview-backdrop {
+  backdrop-filter: blur(2px) !important;
+  -webkit-backdrop-filter: blur(2px) !important;
+}
+
+:root[data-reduce-transparency="true"] #root .aurora-glow,
+:root[data-reduce-transparency="true"] #root .aurora-wash {
+  opacity: 0.55 !important;
 }

@@ -3,8 +3,8 @@ title: Third-Party Services and Credits
 version: 1.0-draft.1
 status: Draft — pending legal review
 effective: Not yet in force
-updated: 2026-12-02
-changes: Initial draft (2026-12-02).
+updated: 2026-12-19
+changes: Initial draft (2026-12-02); added screenshot engine references (2026-12-19).
 ---
 
 # Third-Party Services and Credits
@@ -93,7 +93,7 @@ Neelima and not redistributed with it.
 
 Neelima bundles open-source libraries, web fonts and an icon set. Required
 notices and full licence texts ship with the application in the installed
-`licenses` directory and are also shown in Settings → Legal & Open Source → Open
+`licenses` directory and are also shown in Settings › Legal & Open Source › Open
 Source Licenses.
 
 | Component group | Licence | Notice |
@@ -107,7 +107,20 @@ Source Licenses.
 The generated inventory records each distributed package's version, licence
 expression, selected licence, upstream repository and full licence text.
 
-## 8. Not integrated
+## 8. Screenshot engine references
+
+The Study Mode screenshot engine in `ui/src/screenshot/` is Neelima's own code.
+Its design studied two open-source projects:
+
+| Project | Licence | How it is used |
+| --- | --- | --- |
+| simov/screenshot-capture (https://github.com/simov/screenshot-capture) | MIT | Its canvas crop scaled by device pixel ratio, binary clipboard image write and PNG/JPG export techniques were adapted for the screenshot engine. |
+| Flameshot (https://github.com/flameshot-org/flameshot) | GPL-3.0-or-later | Design and algorithm reference only for region selection, annotation tools and the toolbar. No Flameshot code is copied, adapted or bundled, and Flameshot is not distributed with Neelima. |
+
+Neelima does not bundle Flameshot, does not install the simov/screenshot-capture
+browser extension and does not ship code from either project as a package.
+
+## 9. Not integrated
 
 **SkillsClaude is not integrated into Neelima.** It was investigated as a
 possible catalogue provider and abandoned: its published rules do not permit

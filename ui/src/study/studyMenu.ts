@@ -3,7 +3,10 @@ import {
   MAX_CONVERSATION_TITLE,
   MAX_DOCUMENT_TITLE,
   MAX_SUBJECT_NAME,
+  MAX_TAB_GROUP_NAME,
   SUBJECT_COLORS,
+  assignDocumentsToTabGroup,
+  createTabGroup,
   deleteConversation,
   duplicateCard,
   moveCard,
@@ -13,10 +16,14 @@ import {
   removeDocument,
   removeSession,
   removeSubject,
+  removeTabGroup,
   renameConversation,
   renameDocument,
   renameSubject,
+  renameTabGroup,
   setSubjectColor,
+  setTabGroupCollapsed,
+  setTabGroupColor,
   updateCard,
 } from "./studyData";
 import type {
@@ -28,9 +35,11 @@ import type {
   StudyMessage,
   StudySessionRecord,
   StudySubject,
+  StudyTabGroup,
 } from "./studyData";
 import { deleteStudyFile } from "./studyFiles";
 import { documentFormat, formatLabel } from "./studyFormats";
+import { selectionFromPages, selectionFromSheet, splitSheets } from "./studySelection";
 import type { StudySelection } from "./studySelection";
 
 const COLOR_NAMES: Record<string, string> = {
@@ -61,13 +70,14 @@ export interface StudyMenuDeps {
   /** Reader tab actions. */
   onCloseTab?: (documentId: string) => void;
   onCloseOtherTabs?: (documentId: string) => void;
+  /** Tab strip grouping (Chromium-style groups in the header). */
+  onAssignTabGroup?: (documentId: string, groupId: string | null) => void;
+  onCreateTabGroupFromTab?: (documentId: string, name: string) => void;
+  onCloseGroupTabs?: (documentIds: string[]) => void;
   /** Called after a destructive action changes the selected item. */
   onSubjectRemoved?: (subjectId: string) => void;
   onDocumentRemoved?: (documentId: string) => void;
   onConversationRemoved?: (conversationId: string) => void;
-  /** Selection-aware AI actions. `onAskWithContext` opens the Ask composer
-   *  with the current selection attached; it does not send by itself. */
-  onAskWithContext?: (prompt: string) => void;
   onSelectPage?: (page: number) => void;
   onSelectSheet?: (sheet: string) => void;
   onClearSelection?: () => void;
@@ -229,6 +239,126 @@ export function subjectMenuActions(deps: StudyMenuDeps, subject: StudySubject): 
   ];
 }
 
+/** Tab-group actions appended to a document tab's context menu. Shown only
+ *  when the surface wired the group callbacks, so Library/search menus are
+ *  unaffected. */
+function tabGroupMenuChoices(
+  deps: StudyMenuDeps,
+  document: StudyDocument,
+): StudyMenuAction[] {
+  const { data, menu } = deps;
+  if (!deps.onAssignTabGroup) return [];
+  const currentGroup = data.tabGroups.find((group) => group.memberIds.includes(document.id)) ?? null;
+  const otherGroups = data.tabGroups.filter((group) => group.id !== currentGroup?.id);
+  const actions: StudyMenuAction[] = [
+    {
+      id: "tab-group-new",
+      label: "Add to new group…",
+      icon: "add",
+      onSelect: () =>
+        menu.prompt({
+          title: "New tab group",
+          label: "Group name",
+          initialValue: "",
+          maxLength: MAX_TAB_GROUP_NAME,
+          confirmLabel: "Create group",
+          onConfirm: (value) => {
+            if (deps.onCreateTabGroupFromTab) deps.onCreateTabGroupFromTab(document.id, value);
+          },
+        }),
+    },
+  ];
+  if (otherGroups.length > 0) {
+    actions.push({
+      id: "tab-group-move",
+      label: "Move to group",
+      icon: "move",
+      children: otherGroups.map((group) => ({
+        id: `tab-group-move-${group.id}`,
+        label: group.name,
+        icon: "folder",
+        onSelect: () => deps.onAssignTabGroup?.(document.id, group.id),
+      })),
+    });
+  }
+  if (currentGroup) {
+    actions.push({
+      id: "tab-group-remove",
+      label: `Remove from “${short(currentGroup.name, 30)}”`,
+      icon: "close",
+      onSelect: () => deps.onAssignTabGroup?.(document.id, null),
+    });
+  }
+  return actions.length > 0 ? [{ ...actions[0], separatorBefore: true }, ...actions.slice(1)] : [];
+}
+
+/** Menu for a tab-group chip in the Study header strip: rename, recolor,
+ *  collapse, close every tab in the group, or dissolve the group (its tabs
+ *  stay open, ungrouped). */
+export function tabGroupMenuActions(deps: StudyMenuDeps, group: StudyTabGroup): StudyMenuAction[] {
+  const { data, menu } = deps;
+  const memberTabs = group.memberIds.filter((id) => data.documents.some((document) => document.id === id));
+  const actions: StudyMenuAction[] = [
+    {
+      id: "group-collapse",
+      label: group.collapsed ? "Expand group" : "Collapse group",
+      icon: group.collapsed ? "chevron-right" : "chevron",
+      onSelect: () => {
+        applyChange(deps, { ok: true, data: setTabGroupCollapsed(data, group.id, !group.collapsed) });
+      },
+    },
+    {
+      id: "group-rename",
+      label: "Rename group",
+      icon: "edit",
+      onSelect: () =>
+        menu.prompt({
+          title: "Rename tab group",
+          label: "Group name",
+          initialValue: group.name,
+          maxLength: MAX_TAB_GROUP_NAME,
+          confirmLabel: "Rename",
+          onConfirm: (value) => {
+            if (value === group.name) return;
+            applyChange(deps, renameTabGroup(data, group.id, value));
+          },
+        }),
+    },
+    {
+      id: "group-color",
+      label: "Group color",
+      icon: "pen",
+      children: SUBJECT_COLORS.map((color) => ({
+        id: `group-color-${color}`,
+        label: COLOR_NAMES[color] ?? color,
+        icon: group.color === color ? "check" : "circle",
+        onSelect: () => {
+          applyChange(deps, { ok: true, data: setTabGroupColor(data, group.id, color) });
+        },
+      })),
+    },
+    {
+      id: "group-close-tabs",
+      label: "Close all tabs in group",
+      icon: "close",
+      disabled: memberTabs.length === 0,
+      disabledReason: memberTabs.length === 0 ? "No open tabs in this group." : undefined,
+      onSelect: () => deps.onCloseGroupTabs?.(memberTabs),
+    },
+    {
+      id: "group-remove",
+      label: "Remove group",
+      icon: "close",
+      danger: true,
+      separatorBefore: true,
+      onSelect: () => {
+        applyChange(deps, { ok: true, data: removeTabGroup(data, group.id) }, "Group removed; its tabs stay open.");
+      },
+    },
+  ];
+  return actions;
+}
+
 export function documentMenuActions(
   deps: StudyMenuDeps,
   document: StudyDocument,
@@ -263,6 +393,7 @@ export function documentMenuActions(
         onSelect: () => deps.onCloseOtherTabs?.(document.id),
       });
     }
+    actions.push(...tabGroupMenuChoices(deps, document));
   }
   actions.push(
     {
@@ -638,7 +769,8 @@ async function copyText(deps: StudyMenuDeps, text: string, message: string): Pro
 export interface DocumentViewerMenuOptions {
   page: number;
   selection: StudySelection | null;
-  onAsk: (prompt: string) => void;
+  /** Send an AI question with an explicit context selection (null = whole document). */
+  onAsk: (prompt: string, selection?: StudySelection | null) => void;
   onSelectPage: (page: number) => void;
   onSelectSheet?: (sheet: string) => void;
   onClearSelection: () => void;
@@ -657,9 +789,8 @@ export function documentViewerMenuActions(
   const isDeck = format === "pptx" || format === "odp";
   const isWorkbook = format === "xlsx" || format === "xls" || format === "ods" || format === "csv";
   const selection = options.selection && options.selection.documentId === document.id ? options.selection : null;
-  const ask = (prompt: string) => {
-    deps.onAskWithContext?.(prompt);
-    options.onAsk(prompt);
+  const ask = (prompt: string, contextSelection: StudySelection | null = selection) => {
+    options.onAsk(prompt, contextSelection);
   };
 
   if (selection) {
@@ -679,7 +810,7 @@ export function documentViewerMenuActions(
           id: "ask-selection",
           label: "Ask AI about selection",
           icon: "spark",
-          onSelect: () => ask(""),
+          onSelect: () => ask("Explain this selection."),
         },
         {
           id: "explain-selection",
@@ -736,7 +867,7 @@ export function documentViewerMenuActions(
         id: "ask-selection",
         label: selection.kind === "slide" ? "Ask AI about selected slides" : selection.kind === "pages" ? "Ask AI about selected pages" : selection.kind === "range" || selection.kind === "sheet" ? "Ask AI about selected data" : "Ask AI about selection",
         icon: "spark",
-        onSelect: () => ask(""),
+        onSelect: () => ask(selection.kind === "slide" ? (selection.pages?.length === 1 ? "Explain this slide." : "Explain these slides.") : selection.kind === "pages" ? (selection.pages?.length === 1 ? "Explain this page." : "Explain these pages.") : "Explain this data."),
       },
       {
         id: "summarize-selection",
@@ -782,7 +913,7 @@ export function documentViewerMenuActions(
       id: "ask-document",
       label: "Ask AI about this document",
       icon: "spark",
-      onSelect: () => ask(""),
+      onSelect: () => ask("Explain this document."),
     },
     {
       id: "summarize-document",
@@ -812,6 +943,7 @@ export function documentViewerMenuActions(
 
   if (format === "pdf" || isDeck) {
     const unit = isDeck ? "slide" : "page";
+    const pageSelection = selectionFromPages(document, [options.page]);
     actions.push(
       {
         id: "select-page",
@@ -825,8 +957,7 @@ export function documentViewerMenuActions(
         label: `Ask AI about this ${unit}`,
         icon: "spark",
         onSelect: () => {
-          options.onSelectPage(options.page);
-          ask(`Explain this ${unit}.`);
+          ask(`Explain this ${unit}.`, pageSelection);
         },
       },
       {
@@ -834,8 +965,7 @@ export function documentViewerMenuActions(
         label: `Summarize this ${unit}`,
         icon: "file",
         onSelect: () => {
-          options.onSelectPage(options.page);
-          ask(`Summarize this ${unit}.`);
+          ask(`Summarize this ${unit}.`, pageSelection);
         },
       },
       {
@@ -843,8 +973,7 @@ export function documentViewerMenuActions(
         label: `Generate questions from this ${unit}`,
         icon: "layers",
         onSelect: () => {
-          options.onSelectPage(options.page);
-          ask(`Generate practice questions from this ${unit}.`);
+          ask(`Generate practice questions from this ${unit}.`, pageSelection);
         },
       },
     );
@@ -863,8 +992,8 @@ export function documentViewerMenuActions(
         label: "Ask AI about this sheet",
         icon: "spark",
         onSelect: () => {
-          options.onSelectSheet?.(sheetName);
-          ask("Explain this worksheet.");
+          const sheetSelection = selectionFromSheet(document, sheetName, "", splitSheets(document.text)[sheetName] ?? "");
+          ask("Explain this worksheet.", sheetSelection);
         },
       },
     );

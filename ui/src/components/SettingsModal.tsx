@@ -6,6 +6,12 @@ import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, CustomCombination, GlowIntensity, Settings } from "../types";
 import { Icon } from "./Icon";
+import { SegmentedControl } from "./ui/SegmentedControl";
+import { DataControlsPane } from "./DataControlsPane";
+import { ReleaseHistory } from "./ReleaseHistory";
+import { LanguagesPane } from "./LanguagesPane";
+import { isRtl, t } from "../i18n";
+import { useLocale } from "../i18n/react";
 import { DEFAULT_CUSTOM_THEME, parseCustomTheme, setThemeColor, themeColorHex } from "../theme";
 import type { ThemeToken } from "../theme";
 import { DARK_THEME_PRESETS, LIGHT_THEME_PRESETS, THEME_PRESETS, activePreset, presetThemeJson, swatchColors } from "../themePresets";
@@ -43,9 +49,10 @@ import {
 import { SkillsPanel } from "./SkillsPanel";
 import { ApiProvidersPane } from "./ApiProvidersPane";
 import type { LegalPageId } from "../legal/legal";
-import { ConfirmDialog } from "./ui";
+import { ConfirmDialog, SelectionIndicator } from "./ui";
 import { trapTab } from "../focusTrap";
 import { normalizeThemeStyle } from "../themeStyle";
+import { normalizeMotionLevel, STREAM_PREVIEW_DEFAULT_CHARS, STREAM_PREVIEW_MAX_CHARS, STREAM_PREVIEW_MIN_CHARS } from "../optimizations";
 import { openMotionLab } from "../motion/labUnlock";
 import {
   DEVELOPER_VISIBILITY_EVENT,
@@ -76,11 +83,25 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState("appearance");
   const [appearanceSubTab, setAppearanceSubTab] = useState<"main" | "aurora">("main");
-  const [providerSubTab, setProviderSubTab] = useState<"browser" | "api">("browser");
-  const [aboutTab, setAboutTab] = useState<"overview" | "changelog">("overview");
+  // Providers merges the former "Local models" tab; About merges "Shortcuts".
+  const [providerSubTab, setProviderSubTab] = useState<"browser" | "api" | "local">("browser");
+  const [aboutTab, setAboutTab] = useState<"overview" | "changelog" | "shortcuts" | "languages">("overview");
+  // Safety merges the former "Data controls" tab; it gets the same sub-tab
+  // treatment as Providers (Local models) and About (Keyboard shortcuts) so
+  // every merged section reads as a real subsection, not appended content.
+  const [safetySubTab, setSafetySubTab] = useState<"safety" | "data">("safety");
+  // Localization Phase 1: the About surface carries the migrated strings and
+  // honours the active locale's text direction. The hook re-renders the
+  // dialog when the application language switches.
+  useLocale();
+  const aboutRtl = isRtl() ? "rtl" : "ltr";
+  const aboutHeadEyebrow = t("about.eyebrow");
+  const aboutHeadTitle = t("about.title");
+  const aboutHeadSubtitle = t("about.subtitle");
   const [legalPage, setLegalPage] = useState<LegalPageId>("terms");
   const [devEnabled, setDevEnabled] = useState(() => developerEnabled());
   const [devHidden, setDevHidden] = useState(() => developerHidden());
+  const pendingSettingsTab = useRef<{ tab?: string; legalPage?: LegalPageId; subTab?: string } | null>(null);
   // Settings stays mounted while closed, so re-read the developer flags each
   // time the dialog opens instead of trusting the boot-time snapshot.
   useEffect(() => {
@@ -94,6 +115,19 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
     const onVisibility = () => setDevHidden(developerHidden());
     window.addEventListener(DEVELOPER_VISIBILITY_EVENT, onVisibility);
     return () => window.removeEventListener(DEVELOPER_VISIBILITY_EVENT, onVisibility);
+  }, []);
+  // Debug Mode and other entry points can open a specific Settings section
+  // (keyboard shortcuts, Open Source, Developer) through this event. Merged
+  // tabs accept a subTab: About → shortcuts, Providers → local, Safety → data.
+  useEffect(() => {
+    const onOpenTab = (event: Event) => {
+      const detail = (event as CustomEvent<{ tab?: string; legalPage?: LegalPageId; subTab?: string }>).detail;
+      if (!detail?.tab) return;
+      pendingSettingsTab.current = detail;
+      setState({ settingsOpen: true });
+    };
+    window.addEventListener("neelima:settings-open-tab", onOpenTab);
+    return () => window.removeEventListener("neelima:settings-open-tab", onOpenTab);
   }, []);
   // The licence inventory is a few hundred kilobytes of generated data. Load
   // it only when the Legal tab is opened so the app shell stays small.
@@ -109,6 +143,15 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   const [localModels, setLocalModels] = useState<{ ollama: string[]; lmstudio: string[] }>({ ollama: [], lmstudio: [] });
   const [localStatus, setLocalStatus] = useState<{ ollama: string; lmstudio: string }>({ ollama: "", lmstudio: "" });
   const [appInfo, setAppInfo] = useState<{ version?: string; tauri?: string; os?: string } | null>(null);
+  // Update check (About panel): idle until the user asks. The result lives
+  // only in this dialog's memory — it is never stored or auto-refreshed.
+  const [updateState, setUpdateState] = useState<
+    | { kind: "idle" }
+    | { kind: "checking" }
+    | { kind: "error"; message: string }
+    | { kind: "current"; tag: string }
+    | { kind: "available"; tag: string; name: string | null; published: string | null; url: string; notes: string | null; installer: string | null; size: number | null }
+  >({ kind: "idle" });
   const [soundFiles, setSoundFiles] = useState<{ file: string; name: string; bytes: number }[]>([]);
   const [soundDir, setSoundDir] = useState("");
   const [soundError, setSoundError] = useState<string | null>(null);
@@ -117,6 +160,10 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
     new Promise((resolve) => setConfirm({ resolve, title, message, danger, confirmLabel }));
   // Escape must close the confirmation first, not stack a second one behind it.
   const confirmOpen = useRef(false);
+  // The Settings navigation owns a sliding selection rectangle (the same
+  // measured highlight the main rail uses): choosing a category slides the
+  // bordered box down or up instead of blinking between rows.
+  const settingsNavRef = useRef<HTMLElement | null>(null);
   confirmOpen.current = !!confirm;
   const restoreFocus = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -169,9 +216,30 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   // and would then reset the tab the user just chose.
   useLayoutEffect(() => {
     if (!s.settingsOpen) return;
-    setActiveTab("appearance");
+    const pending = pendingSettingsTab.current;
+    pendingSettingsTab.current = null;
+    const requested = pending?.tab ?? "";
+    const hiddenForMode = mode === "study" && (requested === "context" || requested === "skills" || requested === "developer");
+    // "models", "data", "shortcuts" and "translation" no longer exist as rail
+    // tabs: local models live in Providers, data controls in Safety,
+    // shortcuts and the translation engine + tool live in About -> Languages.
+    const allowed = ["appearance", "sounds", "providers", "context", "skills", "safety", "developer", "legal", "about"].includes(requested)
+      && !hiddenForMode
+      && !(requested === "developer" && devHidden);
+    const tab = allowed ? requested : "appearance";
+    if (pending?.legalPage) setLegalPage(pending.legalPage);
+    // The former Translation rail tab moved into About -> Languages; honor
+    // old deep links by landing there instead of silently dropping them.
+    if (requested === "translation" && pending) {
+      pending.subTab = "languages";
+    }
+    // Deep links into a merged tab may target the sub-tab directly.
+    if (tab === "providers" && pending?.subTab) setProviderSubTab(pending.subTab as "browser" | "api" | "local");
+    if (tab === "about" && pending?.subTab) setAboutTab(pending.subTab as "overview" | "changelog" | "shortcuts" | "languages");
+    if (tab === "safety" && pending?.subTab) setSafetySubTab(pending.subTab as "safety" | "data");
+    setActiveTab(tab);
     restoreFocus.current = document.activeElement as HTMLElement | null;
-    document.getElementById("settings-tab-appearance")?.focus();
+    document.getElementById(`settings-tab-${tab}`)?.focus();
     return () => {
       const target = restoreFocus.current;
       restoreFocus.current = null;
@@ -259,6 +327,34 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
     try { await cmd.soundEffectsOpenFolder(); }
     catch (error) { toast("error", `Could not open the sound folder: ${String(error)}`); }
   };
+  // About: check the GitHub releases for a newer published version. User
+  // triggered only; the app never phones home on its own.
+  const runUpdateCheck = async () => {
+    setUpdateState({ kind: "checking" });
+    try {
+      const result = await cmd.updateCheck();
+      if (result.newer && result.latest_tag) {
+        setUpdateState({
+          kind: "available",
+          tag: result.latest_tag,
+          name: result.release_name,
+          published: result.published_at,
+          url: result.release_url || "https://github.com/abhinavdatta/Neelima/releases",
+          notes: result.notes_excerpt,
+          installer: result.installer_asset,
+          size: result.installer_size,
+        });
+      } else {
+        setUpdateState({ kind: "current", tag: result.latest_tag || `v${result.current}` });
+      }
+    } catch (error) {
+      setUpdateState({ kind: "error", message: String(error) });
+    }
+  };
+  const openReleasePage = async (url: string) => {
+    try { await cmd.openGitHub(url); }
+    catch (error) { toast("error", `Could not open the release page: ${String(error)}`); }
+  };
   // A preset is stored as a custom palette, so the picker has to compare the
   // palette itself rather than the theme name.
   const chosenPreset = draft.theme === "custom" ? activePreset(draft.custom_theme) : null;
@@ -325,14 +421,14 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
         if (!count) throw new Error("No visible colors were found in that image.");
         const hex = `#${[red, green, blue].map((channel) => Math.round(channel / count).toString(16).padStart(2, "0")).join("")}`;
         save({ ...draft, appearance: { ...appearance, wallpaper_color: hex } });
-        toast("success", "Wallpaper colors sampled from the image.");
+        toast("success", t("appearance.wallpaperColors"));
       } finally { URL.revokeObjectURL(source); }
     } catch (error) { toast("error", `Could not sample wallpaper colors: ${String(error)}`); }
   };
   const updateCustomCombination = (patch: Partial<CustomCombination>) => {
     const next = { ...appearance.custom, ...patch };
     if (!isValidCustomCombination(next)) {
-      toast("warn", "Choose three different Refreshed Colors for the custom combination.");
+      toast("warn", t("appearance.customColorsHint"));
       return;
     }
     save(withCustomCombination(draft, patch));
@@ -392,7 +488,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
       setDraft(saved);
       const providers = await cmd.providersList();
       setState({ providers });
-      toast("success", "Settings saved.");
+      toast("success", t("settings.saved"));
     } catch (e) { toast("error", `Settings were not saved: ${String(e)}`); }
     finally { setSaving(false); }
   };
@@ -410,7 +506,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
       name = newName.trim();
       url = newUrl.trim();
       adapter = newAdapter;
-      if (!name || !url || !adapter) { toast("warn", "Name, URL and adapter are required."); return; }
+      if (!name || !url || !adapter) { toast("warn", t("providers.nameUrlAdapterRequired")); return; }
     }
     if (preset) {
       // A preset must match its bundled adapter; these ship built-in.
@@ -418,7 +514,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
       if (!ok) { toast("error", `Adapter "${adapter}" not found — is the adapters dir set up?`); return; }
     }
     let parsedUrl: URL;
-    try { parsedUrl = new URL(url); } catch { toast("error", "Enter a valid HTTPS URL."); return; }
+    try { parsedUrl = new URL(url); } catch { toast("error", t("providers.validHttps")); return; }
     const selectedAdapter = s.adapters.find((a: any) => a.id === adapter);
     const allowedHost = String(selectedAdapter?.allowed_domain || "").toLowerCase().replace(/^\.+/, "");
     const host = parsedUrl.hostname.toLowerCase();
@@ -455,21 +551,160 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
     }
   };
 
+  // The Local models controls used to be a standalone Settings tab. They
+  // now live in Providers → "Local models" (merged section); this single
+  // copy of the JSX is referenced from the providers pane below.
+  const localModelsGroups = (
+    <>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
+              <div class="opt-card-copy"><h4>Ollama</h4><p>{t("providers.ollamaDefault")}</p></div>
+            </div>
+            <div class="field-row">
+              <span>{t("providers.endpoint")}</span>
+              <div class="field-controls">
+                <input class="grow" aria-label={t("providers.ollamaUrl")} placeholder="http://localhost:11434" value={draft.providers.ollama?.url ?? ""}
+                  onInput={(e: any) => setDraft({ ...draft, providers: { ...draft.providers, ollama: { ...draft.providers.ollama, url: e.currentTarget.value, model: draft.providers.ollama?.model ?? null } } })}
+                  onBlur={() => void save(draft)} onKeyDown={(e: KeyboardEvent) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }} />
+                <select aria-label={t("providers.ollamaModel")} value={draft.providers.ollama?.model ?? ""}
+                  onChange={(e: any) => save({ ...draft, providers: { ...draft.providers, ollama: { ...draft.providers.ollama, url: draft.providers.ollama?.url ?? "http://localhost:11434", model: e.currentTarget.value || null } } })}>
+                  <option value="">model…</option>
+                  {localModels.ollama.map((m) => <option key={m}>{m}</option>)}
+                </select>
+                <button class="ghost" disabled={!!s.settings && (draft.providers.ollama?.url || "http://localhost:11434") !== (s.settings.providers.ollama?.url || "http://localhost:11434")} onClick={() => void testLocal("ollama")}>{t("common.test")}</button>
+                {((draft.providers.ollama?.url || "http://localhost:11434") !== (s.settings?.providers.ollama?.url || "http://localhost:11434")) && (
+                  <small class="local-status dim">{t("providers.saveUrlBeforeTest")}</small>
+                )}
+                {localStatus.ollama ? <small class="local-status">{localStatus.ollama}</small> : null}
+              </div>
+            </div>
+            <div class="field-row">
+              <span>{t("providers.contextWindow")}</span>
+              <div class="field-controls">
+                <input type="number" aria-label={t("providers.ollamaContext")} min={1} max={1048576} step={1}
+                  value={draft.providers.ollama?.num_ctx ?? 8192}
+                  onChange={(e: any) => save({
+                    ...draft,
+                    providers: {
+                      ...draft.providers,
+                      ollama: {
+                        ...draft.providers.ollama,
+                        url: draft.providers.ollama?.url ?? "http://localhost:11434",
+                        model: draft.providers.ollama?.model ?? null,
+                        num_ctx: Math.min(1048576, Math.max(1, Number(e.currentTarget.value) || 8192)),
+                      },
+                    },
+                  })} />
+                <span class="dim">tokens</span>
+              </div>
+            </div>
+            <div class="field-row">
+              <span>{t("providers.temperature")}</span>
+              <div class="field-controls">
+                <input type="number" aria-label={t("providers.ollamaTemperature")} min={0} max={2} step={0.1}
+                  value={draft.providers.ollama?.temperature ?? 0.7}
+                  onChange={(e: any) => save({
+                    ...draft,
+                    providers: {
+                      ...draft.providers,
+                      ollama: {
+                        ...draft.providers.ollama,
+                        url: draft.providers.ollama?.url ?? "http://localhost:11434",
+                        model: draft.providers.ollama?.model ?? null,
+                        temperature: Math.min(2, Math.max(0, Number(e.currentTarget.value) || 0)),
+                      },
+                    },
+                  })} />
+                <span class="dim">0 = deterministic, 2 = most random</span>
+              </div>
+            </div>
+            <div class="field-row">
+              <span>{t("providers.replyTimeout")}</span>
+              <div class="field-controls">
+                <input type="number" aria-label={t("providers.ollamaTimeout")} min={10} max={3600} step={10}
+                  value={draft.providers.ollama?.timeout_secs ?? 600}
+                  onChange={(e: any) => save({
+                    ...draft,
+                    providers: {
+                      ...draft.providers,
+                      ollama: {
+                        ...draft.providers.ollama,
+                        url: draft.providers.ollama?.url ?? "http://localhost:11434",
+                        model: draft.providers.ollama?.model ?? null,
+                        timeout_secs: Math.min(3600, Math.max(10, Number(e.currentTarget.value) || 600)),
+                      },
+                    },
+                  })} />
+                <span class="dim">seconds</span>
+              </div>
+            </div>
+          </div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
+              <div class="opt-card-copy"><h4>LM Studio</h4><p>{t("providers.lmStudioDefault")}</p></div>
+            </div>
+            <div class="field-row">
+              <span>{t("providers.endpoint")}</span>
+              <div class="field-controls">
+                <input class="grow" aria-label={t("providers.lmStudioUrl")} placeholder="http://localhost:1234" value={draft.providers.lmstudio?.url ?? ""}
+                  onInput={(e: any) => setDraft({ ...draft, providers: { ...draft.providers, lmstudio: { ...draft.providers.lmstudio, url: e.currentTarget.value, model: draft.providers.lmstudio?.model ?? null } } })}
+                  onBlur={() => void save(draft)} onKeyDown={(e: KeyboardEvent) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }} />
+                <select aria-label={t("providers.lmStudioModel")} value={draft.providers.lmstudio?.model ?? ""}
+                  onChange={(e: any) => save({ ...draft, providers: { ...draft.providers, lmstudio: { ...draft.providers.lmstudio, url: draft.providers.lmstudio?.url ?? "http://localhost:1234", model: e.currentTarget.value || null } } })}>
+                  <option value="">model…</option>
+                  {localModels.lmstudio.map((m) => <option key={m}>{m}</option>)}
+                </select>
+                <button class="ghost" disabled={!!s.settings && (draft.providers.lmstudio?.url || "http://localhost:1234") !== (s.settings.providers.lmstudio?.url || "http://localhost:1234")} onClick={() => void testLocal("lmstudio")}>{t("common.test")}</button>
+                {((draft.providers.lmstudio?.url || "http://localhost:1234") !== (s.settings?.providers.lmstudio?.url || "http://localhost:1234")) && (
+                  <small class="local-status dim">{t("providers.saveUrlBeforeTest")}</small>
+                )}
+                {localStatus.lmstudio ? <small class="local-status">{localStatus.lmstudio}</small> : null}
+              </div>
+            </div>
+            <div class="field-row">
+              <span>{t("providers.replyTimeout")}</span>
+              <div class="field-controls">
+                <input type="number" aria-label={t("providers.lmStudioTimeout")} min={10} max={3600} step={10}
+                  value={draft.providers.lmstudio?.timeout_secs ?? 600}
+                  onChange={(e: any) => save({
+                    ...draft,
+                    providers: {
+                      ...draft.providers,
+                      lmstudio: {
+                        ...draft.providers.lmstudio,
+                        url: draft.providers.lmstudio?.url ?? "http://localhost:1234",
+                        model: draft.providers.lmstudio?.model ?? null,
+                        timeout_secs: Math.min(3600, Math.max(10, Number(e.currentTarget.value) || 600)),
+                      },
+                    },
+                  })} />
+                <span class="dim">seconds</span>
+              </div>
+            </div>
+          </div>
+    </>
+  );
+
+  // Merged sections: local models → Providers, data controls → Safety & Data,
+  // keyboard shortcuts → About. The panels move with them; nothing is dropped.
   const allSettingsTabs = [
-    { id: "appearance", label: "Appearance", icon: "spark" },
-    { id: "sounds", label: "Sound effects", icon: "play" },
-    { id: "providers", label: "Providers", icon: "grid" },
-    { id: "models", label: "Local models", icon: "terminal" },
-    { id: "context", label: "Context", icon: "layers" },
-    { id: "skills", label: "Skills", icon: "code" },
-    { id: "safety", label: "Safety", icon: "shield" },
-    { id: "developer", label: "Developer", icon: "terminal" },
-    { id: "legal", label: "Legal & Open Source", icon: "file" },
-    { id: "about", label: "About", icon: "info" },
+    { id: "appearance", label: t("settings.tab.appearance"), icon: "spark" },
+    { id: "sounds", label: t("settings.tab.sounds"), icon: "play" },
+    { id: "optimizations", label: t("settings.tab.optimizations"), icon: "activity" },
+    { id: "providers", label: t("settings.tab.providers"), icon: "grid" },
+    { id: "context", label: t("settings.tab.context"), icon: "layers" },
+    { id: "skills", label: t("settings.tab.skills"), icon: "code" },
+    { id: "safety", label: t("settings.tab.safety"), icon: "shield" },
+    { id: "developer", label: t("settings.tab.developer"), icon: "terminal" },
+    { id: "legal", label: t("settings.tab.legal"), icon: "file" },
+    { id: "about", label: t("settings.tab.about"), icon: "info" },
   ] as const;
   // Study Mode uses the same Settings dialog but hides Coding-only categories
   // (project context, skills, developer tools). The panels and their stored
-  // values stay intact for Coding.
+  // values stay intact for Coding. Optimizations stays available everywhere:
+  // motion and rendering cost apply to the whole application.
   const studyHiddenTabs: string[] = ["context", "skills", "developer"];
   // Hiding Developer Mode removes its entry from normal Settings navigation;
   // the panel, its diagnostics and its saved data stay intact.
@@ -480,7 +715,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
     setDeveloperHidden(true);
     setDevHidden(true);
     setActiveTab("about");
-    toast("info", "Developer Mode is hidden. Press Ctrl + Shift + Alt + D to bring it back.");
+    toast("info", t("developer.hiddenToast"));
   };
 
   const openLegalDocument = (page: LegalPageId) => {
@@ -488,8 +723,8 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
     setActiveTab("legal");
   };
 
-  const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? "Settings";
-  const appVersion = appInfo?.version || "0.8.5";
+  const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? t("settings.title");
+  const appVersion = appInfo?.version || "2.11.0";
   const appPlatform = appInfo?.os ? appInfo.os.toUpperCase() : "Desktop";
 
   const moveTab = (event: KeyboardEvent) => {
@@ -520,11 +755,16 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
         <div class="settings-layout">
           <aside class="settings-rail">
             <div class="settings-title">
-              <span class="settings-kicker">PREFERENCES</span>
-              <h2 id="settings-title">Settings</h2>
-              <p>Configure how Neelima works.</p>
+              <span class="settings-kicker">{t("settings.kicker")}</span>
+              <h2 id="settings-title">{t("settings.title")}</h2>
+              <p>{t("settings.subtitle")}</p>
             </div>
-            <nav class="settings-nav" role="tablist" aria-label="Settings categories" onKeyDown={moveTab}>
+            <nav ref={settingsNavRef} class="settings-nav" role="tablist" aria-label={t("settings.categories")} onKeyDown={moveTab}>
+            <SelectionIndicator
+              container={settingsNavRef}
+              selector="button.active"
+              deps={[activeTab, draft.providers.web.length, draft.providers.api?.length ?? 0]}
+            />
             {settingsTabs.map((tab) => (
               <button
                 id={`settings-tab-${tab.id}`}
@@ -541,19 +781,19 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               ><Icon name={tab.icon} size={17} /><span>{tab.label}</span>{tab.id === "providers" && (draft.providers.web.length + (draft.providers.api?.length ?? 0)) > 0 ? <small>{draft.providers.web.length + (draft.providers.api?.length ?? 0)}</small> : null}</button>
             ))}
             </nav>
-            <div class="settings-local-note"><span aria-hidden="true">●</span> Settings are stored locally</div>
+            <div class="settings-local-note"><span aria-hidden="true">●</span> {t("safety.settingsStoredLocally")}</div>
           </aside>
           <div class="settings-main">
             <div class="settings-topline">
-              <span>Preferences <b>/</b> {activeTabLabel}</span>
-              <button class="ghost icon-button settings-close" aria-label="Close Settings" onClick={close}><Icon name="close" /></button>
+              <span>{t("settings.kicker")} <b>/</b> {activeTabLabel}</span>
+              <button class="ghost icon-button settings-close" aria-label={t("settings.close")} onClick={close}><Icon name="close" /></button>
             </div>
           <div id="settings-panel" class="settings-panel" role="tabpanel" aria-labelledby={`settings-tab-${activeTab}`} tabIndex={0}>
         {activeTab === "appearance" ? <section class="appearance-settings">
-          <SettingsPageHead eyebrow="Interface" title="Appearance">Choose the look and feel of Neelima.</SettingsPageHead>
+          <SettingsPageHead eyebrow="Interface" title={t("settings.tab.appearance")}>{t("appearance.hint")}</SettingsPageHead>
           <div class="settings-subtabs" role="tablist" aria-label="Appearance section">
-            <button role="tab" type="button" aria-selected={appearanceSubTab === "main"} class={appearanceSubTab === "main" ? "active" : ""} onClick={() => setAppearanceSubTab("main")}>Appearance</button>
-            <button role="tab" type="button" aria-selected={appearanceSubTab === "aurora"} class={appearanceSubTab === "aurora" ? "active" : ""} onClick={() => setAppearanceSubTab("aurora")}>Aurora</button>
+            <button role="tab" type="button" aria-selected={appearanceSubTab === "main"} class={appearanceSubTab === "main" ? "active" : ""} onClick={() => setAppearanceSubTab("main")}>{t("settings.tab.appearance")}</button>
+            <button role="tab" type="button" aria-selected={appearanceSubTab === "aurora"} class={appearanceSubTab === "aurora" ? "active" : ""} onClick={() => setAppearanceSubTab("aurora")}>{t("settings.autorun")}</button>
           </div>
           {appearanceSubTab === "main" ? <>
           <div class="appearance-mode-panel" role="tabpanel">
@@ -561,9 +801,13 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               preset palette row. They stay separate because they answer
               different questions — white/dark/black/system is the canvas,
               a preset is the paint on top of it. */}
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Mode</h4><p>Choose the base scheme for the whole app.</p></div>
-            <div class="theme-options" role="group" aria-label="Theme mode">
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="circle" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("settings.mode")}</h4><p>Choose the base scheme for the whole app.</p></div>
+            </div>
+            <div class="theme-options" role="group" aria-label={t("appearance.themeMode")}>
               {([
                 { theme: "light" as const, label: "Light" },
                 { theme: "dark" as const, label: "Dark" },
@@ -595,7 +839,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   <button
                     type="button"
                     class={`theme-option theme-option-custom ${draft.theme === "custom" ? "selected" : ""}`}
-                    title="Custom palette"
+                    title={t("appearance.customPalette")}
                     aria-pressed={draft.theme === "custom"}
                     onClick={() => chooseTheme("custom")}
                   >
@@ -604,7 +848,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                       <i style={preview ? { background: preview.surface } : undefined} />
                       <i style={preview ? { background: preview.accent } : undefined} />
                     </span>
-                    <span class="theme-option-label">Custom</span>
+                    <span class="theme-option-label">{t("settings.custom")}</span>
                   </button>
                 );
               })()}
@@ -622,10 +866,13 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             </p>
           </div>
 
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Color palette</h4><p>Choose a semantic palette. This is independent of the mode above, so Refreshed Colors works in Light, Dark, Pure dark, System and Custom.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.colorPalette")}</h4><p>Choose a semantic palette. This is independent of the mode above, so Refreshed Colors works in Light, Dark, Pure dark, System and Custom.</p></div>
+            </div>
             <div>
-              <div class="palette-options" role="group" aria-label="Color palette">
+              <div class="palette-options" role="group" aria-label={t("appearance.colorPalette")}>
                 <button
                   type="button"
                   class={`palette-option palette-option-cosmic ${appearance.palette === "cosmic" ? "selected" : ""}`}
@@ -633,7 +880,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   onClick={() => choosePalette("cosmic")}
                 >
                   <span class="palette-swatch" aria-hidden="true" />
-                  <span class="palette-option-copy"><b>Cosmic Glass</b><span>The existing emerald-on-porcelain themes.</span></span>
+                  <span class="palette-option-copy"><b>{t("appearance.cosmicGlass")}</b><span>{t("appearance.refreshedHint")}</span></span>
                 </button>
                 <button
                   type="button"
@@ -642,18 +889,21 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   onClick={() => choosePalette("refreshed")}
                 >
                   <span class="palette-swatch" aria-hidden="true" />
-                  <span class="palette-option-copy"><b>Refreshed Colors</b><span>Tanzanite, Lilac and Gilded with eight curated combinations.</span></span>
+                  <span class="palette-option-copy"><b>{t("appearance.refreshedColors")}</b><span>{t("appearance.refreshedCombosHint")}</span></span>
                 </button>
               </div>
               {draft.theme === "custom" && appearance.palette === "refreshed" ? <p class="palette-option-note">Refreshed Colors is painting this Custom-mode window on its dark derivation. Switch to Cosmic Glass to return to your custom theme tokens; the custom theme text is preserved either way.</p> : null}
-              {draft.theme === "custom" ? null : <p class="palette-option-note">This choice changes the palette only — it never resets your Light, Dark, Pure dark, System or Custom mode.</p>}
+              {draft.theme === "custom" ? null : <p class="palette-option-note">{t("appearance.paletteNote")}</p>}
             </div>
           </div>
 
-          {appearance.palette === "refreshed" ? <div class="settings-block">
-            <div class="settings-copy"><h4>Color combination</h4><p>Approximate 60 / 30 / 10 roles: dominant surfaces, secondary containers, accent emphasis.</p></div>
+          {appearance.palette === "refreshed" ? <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="layers" size={15} /></span>
+              <div class="opt-card-copy"><h4>Color combination</h4><p>{t("settings.colorRoles")}</p></div>
+            </div>
             <div>
-              <div class="combination-grid" role="group" aria-label="Refreshed Colors combinations">
+              <div class="combination-grid" role="group" aria-label={t("appearance.refreshedCombos")}>
                 {REFRESHED_COMBINATIONS.map((combination) => {
                   const selected = appearance.combination === combination.id;
                   return (
@@ -685,18 +935,21 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                     <i style={{ background: refreshedColorHex(appearance.custom.secondary) }} />
                     <i style={{ background: refreshedColorHex(appearance.custom.accent) }} />
                   </span>
-                  <span class="combination-meta"><b>Custom combination</b><span>60 / 30 / 10</span></span>
-                  <span class="combination-roles">Choose any three colors. Duplicate roles are blocked.</span>
+                  <span class="combination-meta"><b>{t("appearance.customCombination")}</b><span>60 / 30 / 10</span></span>
+                  <span class="combination-roles">{t("appearance.duplicateRolesBlocked")}</span>
                 </button>
               </div>
               {appearance.combination === CUSTOM_COMBINATION_ID ? <CustomCombinationBuilder custom={appearance.custom} onChange={updateCustomCombination} /> : <p class="palette-option-note">Current: {selectedCombination.name} — {colorName(selectedCombination.dominant)} dominant, {colorName(selectedCombination.secondary)} secondary, {colorName(selectedCombination.accent)} accent.</p>}
             </div>
           </div> : null}
 
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Glow effects</h4><p>A separate visual layer. Off keeps the palette unchanged; glow never replaces focus, selection or status indicators.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="spark" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.glowEffects")}</h4><p>A separate visual layer. Off keeps the palette unchanged; glow never replaces focus, selection or status indicators.</p></div>
+            </div>
             <div>
-              <div class="glow-options" role="group" aria-label="Glow effects">
+              <div class="glow-options" role="group" aria-label={t("appearance.glowEffects")}>
                 {([
                   { id: "off" as const, label: "Off", description: "No glow" },
                   { id: "subtle" as const, label: "Subtle", description: "Soft luminous edges" },
@@ -718,19 +971,25 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             </div>
           </div>
 
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Aurora background</h4><p>A soft ambient color wash behind the main panel — violet and teal, like the reference home screen. It renders with every theme; custom themes can recolor it with the aurora tokens in the theme code. Open the Aurora subsection above to turn it on or off and set the wave speed.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="compass" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.auroraBackground")}</h4><p>A soft ambient color wash behind the main panel — violet and teal, like the reference home screen. It renders with every theme; custom themes can recolor it with the aurora tokens in the theme code. Open the Aurora subsection above to turn it on or off and set the wave speed.</p></div>
+            </div>
             <div>
               <p class="palette-option-note">Current: {appearance.aurora_enabled === false ? "Off" : "On"} · {appearance.aurora_style === "bloom" ? "Bloom" : "Waves"} · {appearance.aurora_speed === "calm" ? "Calm" : appearance.aurora_speed === "lively" ? "Lively" : "Normal"} speed · {appearance.aurora_brightness === "dim" ? "Dim" : appearance.aurora_brightness === "bright" ? "Bright" : "Normal"} brightness.</p>
-              <button type="button" class="ghost" onClick={() => setAppearanceSubTab("aurora")}>Open Aurora settings</button>
+              <button type="button" class="ghost" onClick={() => setAppearanceSubTab("aurora")}>{t("appearance.openAuroraSettings")}</button>
             </div>
           </div>
 
-          {draft.theme === "custom" && appearance.palette === "cosmic" ? <div class="settings-block">
-            <div class="settings-copy"><h4>Cosmic Glass presets</h4><p>Start from a preset swatch, or open the custom palette below.</p></div>
+          {draft.theme === "custom" && appearance.palette === "cosmic" ? <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="pen" size={15} /></span>
+              <div class="opt-card-copy"><h4>Cosmic Glass presets</h4><p>{t("appearance.paletteHint")}</p></div>
+            </div>
             <div class="theme-picker">
               <div class="theme-picker-head">
-                <span class="theme-picker-label">Presets</span>
+                <span class="theme-picker-label">{t("settings.presets")}</span>
                 <button
                   type="button"
                   class="theme-restore"
@@ -739,20 +998,19 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                     appearance: { ...DEFAULT_APPEARANCE },
                   })}
                 >
-                  <Icon name="refresh" size={13} /> Restore default
-                </button>
+                  <Icon name="refresh" size={13} />{t("appearance.restoreDefault")}</button>
               </div>
               <div class="theme-preset-groups">
                 {presetSwatches(DARK_THEME_PRESETS, "Dark")}
                 {presetSwatches(LIGHT_THEME_PRESETS, "Light")}
                 <div class="theme-preset-group">
-                  <span class="theme-preset-group-label">Custom</span>
-                  <div class="theme-swatches" role="group" aria-label="Custom palette">
+                  <span class="theme-preset-group-label">{t("settings.custom")}</span>
+                  <div class="theme-swatches" role="group" aria-label={t("appearance.customPalette")}>
                     <button
                       type="button"
                       class={`theme-swatch theme-swatch-custom ${draft.theme === "custom" && !chosenPreset ? "selected" : ""}`}
-                      title="Custom palette"
-                      aria-label="Custom palette"
+                      title={t("appearance.customPalette")}
+                      aria-label={t("appearance.customPalette")}
                       aria-pressed={draft.theme === "custom" && !chosenPreset}
                       onClick={() => chooseTheme("custom")}
                     ><span aria-hidden="true">+</span></button>
@@ -768,19 +1026,25 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               </p>
             </div>
           </div> : null}
-          {draft.theme === "custom" ? <div class="settings-block">
-            <div class="settings-copy"><h4>Custom palette</h4><p>Define a palette with CSS variables or JSON. These tokens are in control whenever Custom mode uses Cosmic Glass.</p></div>
+          {draft.theme === "custom" ? <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="code" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.customPalette")}</h4><p>{t("settings.tokensNote")}</p></div>
+            </div>
             <CustomThemeEditor
               value={draft.custom_theme || DEFAULT_CUSTOM_THEME}
               onChange={(custom_theme) => save({ ...draft, custom_theme })}
             />
           </div> : null}
-          {usesAutoHideNavigation() ? <div class="settings-block">
-            <div class="settings-copy"><h4>Main Navigation Auto-Hide Delay</h4><p>How long the main navigation stays visible after you stop using it. Move the pointer to the window's left edge to bring it back.</p></div>
+          {usesAutoHideNavigation() ? <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="panel-left-close" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("optimizations.navAutoHide")}</h4><p>How long the main navigation stays visible after you stop using it. Move the pointer to the window's left edge to bring it back.</p></div>
+            </div>
             <div class="field-row">
-              <span>Hide after</span>
+              <span>{t("optimizations.hideAfter")}</span>
               <select
-                aria-label="Main Navigation Auto-Hide Delay"
+                aria-label={t("optimizations.navAutoHide")}
                 value={String(navHideDelayMs(draft.nav_autohide_delay_ms))}
                 onChange={(event: any) => void applyNavDelay(Number(event.currentTarget.value))}
               >
@@ -803,13 +1067,18 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             <p class="dim">Pinned navigation ignores this delay. This is a Windows desktop preference; mobile navigation never auto-hides.</p>
           </div> : null}
           </div>
+          </div>
           </> : null}
 
           {appearanceSubTab === "aurora" ? <>
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Aurora background</h4><p>Animated waves behind the main panel — violet top-left, teal bottom-right, green mid-right. They move slowly on their own loops. The aurora renders with every theme; custom themes can recolor it with the aurora tokens in the theme code.</p></div>
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="compass" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.auroraBackground")}</h4><p>Animated waves behind the main panel — violet top-left, teal bottom-right, green mid-right. They move slowly on their own loops. The aurora renders with every theme; custom themes can recolor it with the aurora tokens in the theme code.</p></div>
+            </div>
             <div>
-              <div class="glow-options aurora-options" role="group" aria-label="Aurora background">
+              <div class="glow-options aurora-options" role="group" aria-label={t("appearance.auroraBackground")}>
                 <button
                   type="button"
                   class={`glow-option aurora-option-on ${appearance.aurora_enabled !== false ? "selected" : ""}`}
@@ -817,7 +1086,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   onClick={() => chooseAurora(true)}
                 >
                   <span class="glow-dot aurora-dot" aria-hidden="true" />
-                  <span><b>On</b><br /><span class="dim">Aurora waves on all themes</span></span>
+                  <span><b>{t("settings.on")}</b><br /><span class="dim">{t("appearance.auroraWavesAllThemes")}</span></span>
                 </button>
                 <button
                   type="button"
@@ -826,17 +1095,20 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   onClick={() => chooseAurora(false)}
                 >
                   <span class="glow-dot" aria-hidden="true" />
-                  <span><b>Off</b><br /><span class="dim">Flat canvas background</span></span>
+                  <span><b>{t("settings.off")}</b><br /><span class="dim">Flat canvas background</span></span>
                 </button>
               </div>
-              <p class="glow-note">Custom themes: set <code>--theme-aurora-1</code>, <code>--theme-aurora-2</code> and <code>--theme-aurora-3</code> in the theme code to recolor the violet, teal and green lights. Leave them out to keep the theme's default aurora.</p>
+              <p class="glow-note">{t("appearance.cosmicGlassHint")}<code>--theme-aurora-1</code>, <code>--theme-aurora-2</code> and <code>--theme-aurora-3</code> in the theme code to recolor the violet, teal and green lights. Leave them out to keep the theme's default aurora.</p>
             </div>
           </div>
 
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Aurora style</h4><p>Waves are the shipped drifting curtains of light. Bloom centers each light on its point and pulses it outward with a faint ring. Both use the same colors and strengths, and both follow the speed and brightness below.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="play" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.auroraStyle")}</h4><p>Waves are the shipped drifting curtains of light. Bloom centers each light on its point and pulses it outward with a faint ring. Both use the same colors and strengths, and both follow the speed and brightness below.</p></div>
+            </div>
             <div>
-              <div class="glow-options aurora-options" role="group" aria-label="Aurora style">
+              <div class="glow-options aurora-options" role="group" aria-label={t("appearance.auroraStyle")}>
                 {AURORA_STYLES.map((style) => {
                   const selected = appearance.aurora_style === style.id;
                   return (
@@ -860,14 +1132,17 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   );
                 })}
               </div>
-              <p class="glow-note">Style changes the motion only. It never changes the colors, the strengths, or the On/Off choice.</p>
+              <p class="glow-note">{t("appearance.styleHint")}</p>
             </div>
           </div>
 
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Wave speed</h4><p>How fast the three aurora waves drift. Calm takes longer loops; Lively runs the same loops faster. On and Off above still decide whether the aurora shows at all.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="activity" size={15} /></span>
+              <div class="opt-card-copy"><h4>Wave speed</h4><p>How fast the three aurora waves drift. Calm takes longer loops; Lively runs the same loops faster. On and Off above still decide whether the aurora shows at all.</p></div>
+            </div>
             <div>
-              <div class="glow-options aurora-speed-options" role="group" aria-label="Aurora wave speed">
+              <div class="glow-options aurora-speed-options" role="group" aria-label={t("appearance.auroraWaveSpeed")}>
                 {AURORA_SPEEDS.map((speed) => {
                   const selected = appearance.aurora_speed === speed.id;
                   return (
@@ -883,14 +1158,17 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   );
                 })}
               </div>
-              <p class="glow-note">Speed changes the loop length only. It never changes the colors, the strengths, or the On/Off choice.</p>
+              <p class="glow-note">{t("appearance.speedHint")}</p>
             </div>
           </div>
 
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Aurora brightness</h4><p>How strong the aurora light is, on top of the theme. Dim is calmer; Bright makes the wash and the header tint stronger. Normal is the shipped look. On and Off above still decide whether the aurora shows at all.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="spark" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("appearance.auroraBrightness")}</h4><p>How strong the aurora light is, on top of the theme. Dim is calmer; Bright makes the wash and the header tint stronger. Normal is the shipped look. On and Off above still decide whether the aurora shows at all.</p></div>
+            </div>
             <div>
-              <div class="glow-options aurora-speed-options aurora-brightness-options" role="group" aria-label="Aurora brightness">
+              <div class="glow-options aurora-speed-options aurora-brightness-options" role="group" aria-label={t("appearance.auroraBrightness")}>
                 {AURORA_BRIGHTNESSES.map((brightness) => {
                   const selected = appearance.aurora_brightness === brightness.id;
                   return (
@@ -906,37 +1184,34 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   );
                 })}
               </div>
-              <p class="glow-note">Brightness changes the light strength only. It never changes the motion, the speed, or the On/Off choice.</p>
+              <p class="glow-note">{t("appearance.brightnessHint")}</p>
             </div>
+          </div>
           </div>
           </> : null}
         </section> : null}
 
         {activeTab === "sounds" ? <section class="sound-settings">
-          <SettingsPageHead eyebrow="Feedback" title="Sound effects">Play a short sound when a task finishes, fails, stops or needs your approval.</SettingsPageHead>
-          <div class="settings-block bento-sounds">
-            <div class="settings-copy"><h4>Sounds</h4><p>Sounds are feedback only. They never replace the visual status, and you can mute them here at any time.</p></div>
-            <div class="sound-controls">
-            <div class="glow-options" role="group" aria-label="Sound effects">
+          <SettingsPageHead eyebrow="Feedback" title={t("settings.tab.sounds")}>{t("sounds.hint")}</SettingsPageHead>
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="play" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("settings.tab.sounds")}</h4>
+                <p>Sounds are feedback only — they never replace the visual status. Mute them here at any time; the per-event choices below are kept.</p>
+              </div>
               <button
                 type="button"
-                class={`glow-option ${sounds.enabled ? "selected" : ""}`}
-                aria-pressed={sounds.enabled}
-                onClick={() => updateSoundEffects({ enabled: true })}
-              >
-                <span class="glow-dot" aria-hidden="true" />
-                <span><b>On</b><br /><span class="dim">Play the chosen sound for each event</span></span>
-              </button>
-              <button
-                type="button"
-                class={`glow-option ${sounds.enabled ? "" : "selected"}`}
-                aria-pressed={!sounds.enabled}
-                onClick={() => updateSoundEffects({ enabled: false })}
-              >
-                <span class="glow-dot" aria-hidden="true" />
-                <span><b>Off</b><br /><span class="dim">Keep the settings, play nothing</span></span>
-              </button>
+                role="switch"
+                class={`editor-switch${sounds.enabled ? " on" : ""}`}
+                aria-checked={sounds.enabled}
+                aria-label={t("settings.tab.sounds")}
+                title={t("sounds.previewDraft")}
+                onClick={() => updateSoundEffects({ enabled: !sounds.enabled })}
+              ><span aria-hidden="true" /></button>
             </div>
+            {!sounds.enabled ? <p class="opt-hint">{t("sounds.mutedNote")}</p> : null}
             <div class="field-row sound-volume">
               <span>Volume</span>
               <div class="field-controls">
@@ -945,18 +1220,23 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                   min={0}
                   max={100}
                   step={5}
-                  aria-label="Sound effects volume"
+                  aria-label={t("sounds.volume")}
                   value={sounds.volume}
                   onInput={(e: any) => updateSoundEffects({ volume: Number(e.currentTarget.value) })}
                 />
                 <span class="dim">{sounds.volume}%</span>
               </div>
             </div>
-            </div>
           </div>
 
-          <div class="settings-block bento-events">
-            <div class="settings-copy"><h4>Event sounds</h4><p>Pick a built-in tone or one of your own files for each chat event. Preview plays the draft choice, saved or not.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="activity" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("sounds.eventSounds")}</h4>
+                <p>{t("sounds.previewNote")}</p>
+              </div>
+            </div>
             <div class="sound-events">
             {SOUND_EVENTS.map((event) => {
               const choice = sounds.events[event.id] ?? "off";
@@ -970,7 +1250,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                       value={choice}
                       onChange={(e: any) => updateSoundEvent(event.id, e.currentTarget.value)}
                     >
-                      <option value="off">Off</option>
+                      <option value="off">{t("settings.off")}</option>
                       {SOUND_TONES.map((tone) => (
                         <option key={tone.id} value={`builtin:${tone.id}`}>{`Built-in: ${tone.label}`}</option>
                       ))}
@@ -983,7 +1263,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                       ) : null}
                       {!known ? <option value={choice}>{`${choice} (not in the folder)`}</option> : null}
                     </select>
-                    <button class="ghost" onClick={() => previewSound(event.id)}>Preview</button>
+                    <button class="ghost" onClick={() => previewSound(event.id)}>{t("common.preview")}</button>
                   </div>
                 </div>
               );
@@ -991,33 +1271,144 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             </div>
           </div>
 
-          <div class="settings-block bento-folder">
-            <div class="settings-copy"><h4>Sound folder</h4><p>Drop .wav, .mp3, .ogg, .m4a, .flac, .aac or .opus files into this folder. Files stay on your computer. Press Rescan after you add one.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="folder" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("sounds.soundFolder")}</h4>
+                <p>Drop .wav, .mp3, .ogg, .m4a, .flac, .aac or .opus files into this folder. Files stay on your computer. Press Rescan after you add one.</p>
+              </div>
+            </div>
             <div class="sound-folder">
             <div class="field-row">
-              <span>Folder</span>
+              <span>{t("settings.folder")}</span>
               <div class="field-controls"><code class="sound-dir">{soundDir || "App data sound-effects folder"}</code></div>
             </div>
             <div class="row-item">
               <button class="ghost inline-icon-button" onClick={() => void openSoundFolder()}><Icon name="folder" size={16} /> Open folder</button>
-              <button class="ghost inline-icon-button" onClick={() => void refreshSoundFiles(true)}><Icon name="refresh" size={16} /> Rescan folder</button>
+              <button class="ghost inline-icon-button" onClick={() => void refreshSoundFiles(true)}><Icon name="refresh" size={16} />{t("sounds.rescanFolder")}</button>
             </div>
             {soundError ? <p class="dim">{soundError}</p> : <p class="dim">{soundFiles.length === 1 ? "1 file found." : `${soundFiles.length} files found.`}</p>}
+            </div>
+          </div>
+          </div>
+        </section> : null}
+
+        {activeTab === "optimizations" ? <section class="optimizations-settings">
+          <SettingsPageHead eyebrow="Performance" title={t("settings.tab.optimizations")}>Four controls that trade visual cost for speed. They change how Neelima feels and renders — never what it does or what it stores.</SettingsPageHead>
+
+          <div class="opt-grid">
+            <div class="opt-card opt-card-wide">
+              <div class="opt-card-head">
+                <span class="opt-icon" aria-hidden="true"><Icon name="spark" size={15} /></span>
+                <div class="opt-card-copy">
+                  <h4>{t("appearance.motionLevel")}</h4>
+                  <p>{t("appearance.motionHint")}</p>
+                </div>
+              </div>
+              <SegmentedControl
+                options={[
+                  { value: "full", label: "Full" },
+                  { value: "reduced", label: "Reduced" },
+                  { value: "off", label: "Off" },
+                ]}
+                value={normalizeMotionLevel(draft.motion_level)}
+                onChange={(value) => save({ ...draft, motion_level: value })}
+                ariaLabel="Motion level"
+                class="opt-segmented"
+              />
+              <p class="opt-hint">{
+                normalizeMotionLevel(draft.motion_level) === "full"
+                  ? "Every animation runs, ambient loops included (shipped default)."
+                  : normalizeMotionLevel(draft.motion_level) === "reduced"
+                    ? "Ambient loops and pulses stop; entrances and transitions stay."
+                    : "Nothing animates; every transition is near-instant."
+              }</p>
+            </div>
+
+            <div class="opt-card">
+              <div class="opt-card-head">
+                <span class="opt-icon" aria-hidden="true"><Icon name="layers" size={15} /></span>
+                <div class="opt-card-copy">
+                  <h4>{t("appearance.reduceTransparency")}</h4>
+                  <p>Weaker blur, refraction and glow on glass surfaces for GPU headroom. Layout and controls stay the same.</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  class={`editor-switch${!!draft.reduce_transparency ? " on" : ""}`}
+                  aria-checked={!!draft.reduce_transparency}
+                  aria-label={t("appearance.reduceTransparency")}
+                  title={t("appearance.reduceTransparencyHint")}
+                  onClick={() => save({ ...draft, reduce_transparency: !draft.reduce_transparency })}
+                ><span aria-hidden="true" /></button>
+              </div>
+            </div>
+
+            <div class="opt-card">
+              <div class="opt-card-head">
+                <span class="opt-icon" aria-hidden="true"><Icon name="compass" size={15} /></span>
+                <div class="opt-card-copy">
+                  <h4>{t("appearance.auroraAmbience")}</h4>
+                  <p>{t("appearance.auroraHint")}</p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  class={`editor-switch${draft.appearance?.aurora_enabled !== false ? " on" : ""}`}
+                  aria-checked={draft.appearance?.aurora_enabled !== false}
+                  aria-label={t("appearance.auroraAmbience")}
+                  title={t("appearance.auroraKeepOrStop")}
+                  onClick={() => save(withAurora(draft, draft.appearance?.aurora_enabled === false))}
+                ><span aria-hidden="true" /></button>
+              </div>
+              <p class="opt-hint">{t("appearance.styleInAppearance")}</p>
+            </div>
+
+            <div class="opt-card opt-card-wide">
+              <div class="opt-card-head">
+                <span class="opt-icon" aria-hidden="true"><Icon name="text" size={15} /></span>
+                <div class="opt-card-copy">
+                  <h4>{t("optimizations.streamingPreview")}</h4>
+                  <p>While a reply streams, only its newest part is drawn; the complete reply is always stored once it finishes.</p>
+                </div>
+                <div class="field-controls opt-stepper">
+                  <input
+                    type="number"
+                    min={STREAM_PREVIEW_MIN_CHARS}
+                    max={STREAM_PREVIEW_MAX_CHARS}
+                    step={500}
+                    aria-label={t("optimizations.streamingPreviewHint")}
+                    value={draft.stream_preview_chars ?? STREAM_PREVIEW_DEFAULT_CHARS}
+                    onInput={(e: any) => save({
+                      ...draft,
+                      stream_preview_chars: Math.min(STREAM_PREVIEW_MAX_CHARS, Math.max(STREAM_PREVIEW_MIN_CHARS, Number(e.currentTarget.value) || STREAM_PREVIEW_DEFAULT_CHARS)),
+                    })}
+                  />
+                  <span class="opt-unit">characters</span>
+                </div>
+              </div>
+              <p class="opt-hint">Keeps the newest {(draft.stream_preview_chars ?? STREAM_PREVIEW_DEFAULT_CHARS).toLocaleString()} characters ({STREAM_PREVIEW_MIN_CHARS.toLocaleString()}–{STREAM_PREVIEW_MAX_CHARS.toLocaleString()}).</p>
             </div>
           </div>
         </section> : null}
 
         {activeTab === "providers" ? <section>
-          <SettingsPageHead eyebrow="Model connections" title="Providers">Manage browser-backed provider sessions and API connections.</SettingsPageHead>
-          <div class="settings-subtabs" role="tablist" aria-label="Provider type">
-            <button role="tab" type="button" aria-selected={providerSubTab === "browser"} class={providerSubTab === "browser" ? "active" : ""} onClick={() => setProviderSubTab("browser")}>Provider sessions</button>
-            <button role="tab" type="button" aria-selected={providerSubTab === "api"} class={providerSubTab === "api" ? "active" : ""} onClick={() => setProviderSubTab("api")}>API providers</button>
+          <SettingsPageHead eyebrow="Model connections" title={t("settings.tab.providers")}>{t("providers.hint")}</SettingsPageHead>
+          <div class="settings-subtabs" role="tablist" aria-label={t("providers.providerType")}>
+            <button role="tab" type="button" aria-selected={providerSubTab === "browser"} class={providerSubTab === "browser" ? "active" : ""} onClick={() => setProviderSubTab("browser")}>{t("providers.title")}</button>
+            <button role="tab" type="button" aria-selected={providerSubTab === "api"} class={providerSubTab === "api" ? "active" : ""} onClick={() => setProviderSubTab("api")}>{t("providers.apiProviders")}</button>
+            <button role="tab" type="button" aria-selected={providerSubTab === "local"} class={providerSubTab === "local" ? "active" : ""} onClick={() => setProviderSubTab("local")}>{t("providers.localModels")}</button>
           </div>
           {providerSubTab === "browser" ? <>
-          <div class="settings-section-title"><h4>Provider sessions</h4><p>Browser sign-in sessions used by supported web providers. Provider windows are only for sign-in; sign-in does not grant API access.</p></div>
-          <div class="settings-card">
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="compass" size={15} /></span>
+              <div class="opt-card-copy"><h4>{t("providers.title")}</h4><p>Browser sign-in sessions used by supported web providers. Provider windows are only for sign-in; sign-in does not grant API access.</p></div>
+            </div>
           {draft.providers.web.length > 0 ? (
-            <div class="settings-group-head"><h4>Connected</h4><span class="dim">{draft.providers.web.length} configured</span></div>
+            <div class="settings-group-head"><h4>{t("providers.connected")}</h4><span class="dim">{draft.providers.web.length} configured</span></div>
           ) : null}
           {draft.providers.web.map((p) => (
             <div class="field-row provider-field" key={p.id}>
@@ -1028,26 +1419,26 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               <div class="field-controls">
                 <span class="spacer" />
                 <button class="ghost" onClick={() => {
-                  if (dirty) { toast("warn", "Save or cancel your draft changes before opening this provider."); return; }
+                  if (dirty) { toast("warn", t("providers.saveBeforeOpen")); return; }
                   setState({ providerSelected: `web:${p.id}`, view: "provider", settingsOpen: false });
-                }}>Sign in</button>
+                }}>{t("providers.signin")}</button>
                 <div class="danger-actions">
                   <button class="ghost danger" onClick={async () => {
                     if (!(await ask(`Remove ${p.name}?`, `Remove ${p.name} from Neelima's provider list? Its saved browser session data will remain in app data.`, true, "Remove"))) return;
                     save({ ...draft, providers: { ...draft.providers, web: draft.providers.web.filter((x) => x.id !== p.id) } });
-                  }}>Remove</button>
+                  }}>{t("common.remove")}</button>
                   <button class="ghost danger" disabled={dirty} title={dirty ? "Save or cancel Settings changes first" : "Delete this provider's saved sign-in data"} onClick={async () => {
                     if (!(await ask(`Clear sign-in data for ${p.name}?`, `Clear the saved sign-in data for ${p.name}? You will need to sign in again.`, true, "Clear data"))) return;
                     try { await cmd.providerClearSession(p.id); toast("success", `${p.name} sign-in data cleared.`); }
                     catch (e) { toast("error", `Could not clear sign-in data: ${String(e)}`); }
-                  }}>Clear sign-in data</button>
+                  }}>{t("providers.clearSignin")}</button>
                 </div>
               </div>
             </div>
           ))}
           {!adding ? (
             <>
-            <div class="settings-group-head settings-group-head-split"><h4>Add a provider</h4></div>
+            <p class="opt-subhead">{t("providers.addProvider")}</p>
             <div class="preset-row">
               <button class="preset" onClick={() => addWebProvider({ id: "chatgpt", name: "ChatGPT", url: "https://chatgpt.com/" })}>
                 <b>ChatGPT</b><span class="dim">chatgpt.com</span>
@@ -1059,205 +1450,123 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                 <b>Gemini</b><span class="dim">gemini.google.com</span>
               </button>
             </div>
-            <button class="ghost inline-icon-button" onClick={() => setAdding(true)}><Icon name="add" size={16} /> Connect another (custom URL / adapter)</button>
+            <button class="ghost inline-icon-button" onClick={() => setAdding(true)}><Icon name="add" size={16} />{t("providers.connectAnother")}</button>
             </>
           ) : (
             <div class="add-form">
-              <input aria-label="Provider display name" placeholder="Display name (e.g. ChatGPT)" value={newName} onInput={(e: any) => setNewName(e.currentTarget.value)} />
-              <input aria-label="Provider chat URL" placeholder="Chat URL (HTTPS on adapter's allowed domain)" value={newUrl} onInput={(e: any) => setNewUrl(e.currentTarget.value)} />
-              <select aria-label="Provider adapter" value={newAdapter} onChange={(e: any) => setNewAdapter(e.currentTarget.value)}>
-                <option value="">Choose adapter…</option>
+              <input aria-label={t("providers.displayName")} placeholder={t("providers.displayNameExample")} value={newName} onInput={(e: any) => setNewName(e.currentTarget.value)} />
+              <input aria-label={t("providers.chatUrl")} placeholder={t("providers.chatUrlHint")} value={newUrl} onInput={(e: any) => setNewUrl(e.currentTarget.value)} />
+              <select aria-label={t("providers.adapter")} value={newAdapter} onChange={(e: any) => setNewAdapter(e.currentTarget.value)}>
+                <option value="">{t("providers.chooseAdapter")}</option>
                 {s.adapters.map((a) => <option value={a.id} key={a.id}>{a.name}</option>)}
               </select>
               <div class="row-item">
-                <button class="btn-ok" onClick={() => addWebProvider()}>Add</button>
-                <button class="ghost" onClick={() => setAdding(false)}>Cancel</button>
-                <span class="dim">The URL must stay within the selected adapter's allowed HTTPS domain. No suitable adapter? Use Marketplace → Create with Inspector.</span>
+                <button class="btn-ok" onClick={() => addWebProvider()}>{t("common.add")}</button>
+                <button class="ghost" onClick={() => setAdding(false)}>{t("common.cancel")}</button>
+                <span class="dim">The URL must stay within the selected adapter's allowed HTTPS domain. No suitable adapter? Use Marketplace, Create with Inspector.</span>
               </div>
             </div>
           )}
           </div>
-          </> : <ApiProvidersPane disabled={dirty} />}
+          </div>
+          </> : providerSubTab === "api" ? <ApiProvidersPane disabled={dirty} /> : <>
+          {/* Local models used to be its own tab; merged into Providers so every
+              model connection lives in one place. */}
+          <div class="settings-section-title"><h4>{t("providers.localModels")}</h4><p>{t("providers.localModelsHint")}</p></div>
+          <div class="opt-grid">
+          {localModelsGroups}
+          </div>
+          </>}
         </section> : null}
 
-        {activeTab === "models" ? <section>
-          <SettingsPageHead eyebrow="On-device inference" title="Local models">Neelima talks to model servers over localhost. Start the server, save its URL, then test the connection to load its models.</SettingsPageHead>
-          <div class="settings-group">
-            <div class="settings-group-head"><h4>Ollama</h4><span class="dim">http://localhost:11434</span></div>
-            <div class="field-row">
-              <span>Endpoint</span>
-              <div class="field-controls">
-                <input class="grow" aria-label="Ollama URL" placeholder="http://localhost:11434" value={draft.providers.ollama?.url ?? ""}
-                  onInput={(e: any) => setDraft({ ...draft, providers: { ...draft.providers, ollama: { ...draft.providers.ollama, url: e.currentTarget.value, model: draft.providers.ollama?.model ?? null } } })}
-                  onBlur={() => void save(draft)} onKeyDown={(e: KeyboardEvent) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }} />
-                <select aria-label="Ollama model" value={draft.providers.ollama?.model ?? ""}
-                  onChange={(e: any) => save({ ...draft, providers: { ...draft.providers, ollama: { ...draft.providers.ollama, url: draft.providers.ollama?.url ?? "http://localhost:11434", model: e.currentTarget.value || null } } })}>
-                  <option value="">model…</option>
-                  {localModels.ollama.map((m) => <option key={m}>{m}</option>)}
-                </select>
-                <button class="ghost" disabled={!!s.settings && (draft.providers.ollama?.url || "http://localhost:11434") !== (s.settings.providers.ollama?.url || "http://localhost:11434")} onClick={() => void testLocal("ollama")}>Test</button>
-                {((draft.providers.ollama?.url || "http://localhost:11434") !== (s.settings?.providers.ollama?.url || "http://localhost:11434")) && (
-                  <small class="local-status dim">Save the URL before testing this connection.</small>
-                )}
-                {localStatus.ollama ? <small class="local-status">{localStatus.ollama}</small> : null}
-              </div>
-            </div>
-            <div class="field-row">
-              <span>Context window</span>
-              <div class="field-controls">
-                <input type="number" aria-label="Ollama context window (tokens)" min={1} max={1048576} step={1}
-                  value={draft.providers.ollama?.num_ctx ?? 8192}
-                  onChange={(e: any) => save({
-                    ...draft,
-                    providers: {
-                      ...draft.providers,
-                      ollama: {
-                        ...draft.providers.ollama,
-                        url: draft.providers.ollama?.url ?? "http://localhost:11434",
-                        model: draft.providers.ollama?.model ?? null,
-                        num_ctx: Math.min(1048576, Math.max(1, Number(e.currentTarget.value) || 8192)),
-                      },
-                    },
-                  })} />
-                <span class="dim">tokens</span>
-              </div>
-            </div>
-            <div class="field-row">
-              <span>Temperature</span>
-              <div class="field-controls">
-                <input type="number" aria-label="Ollama temperature" min={0} max={2} step={0.1}
-                  value={draft.providers.ollama?.temperature ?? 0.7}
-                  onChange={(e: any) => save({
-                    ...draft,
-                    providers: {
-                      ...draft.providers,
-                      ollama: {
-                        ...draft.providers.ollama,
-                        url: draft.providers.ollama?.url ?? "http://localhost:11434",
-                        model: draft.providers.ollama?.model ?? null,
-                        temperature: Math.min(2, Math.max(0, Number(e.currentTarget.value) || 0)),
-                      },
-                    },
-                  })} />
-                <span class="dim">0 = deterministic, 2 = most random</span>
-              </div>
-            </div>
-            <div class="field-row">
-              <span>Reply timeout</span>
-              <div class="field-controls">
-                <input type="number" aria-label="Ollama reply timeout (seconds)" min={10} max={3600} step={10}
-                  value={draft.providers.ollama?.timeout_secs ?? 600}
-                  onChange={(e: any) => save({
-                    ...draft,
-                    providers: {
-                      ...draft.providers,
-                      ollama: {
-                        ...draft.providers.ollama,
-                        url: draft.providers.ollama?.url ?? "http://localhost:11434",
-                        model: draft.providers.ollama?.model ?? null,
-                        timeout_secs: Math.min(3600, Math.max(10, Number(e.currentTarget.value) || 600)),
-                      },
-                    },
-                  })} />
-                <span class="dim">seconds</span>
-              </div>
-            </div>
-          </div>
-          <div class="settings-group">
-            <div class="settings-group-head"><h4>LM Studio</h4><span class="dim">http://localhost:1234</span></div>
-            <div class="field-row">
-              <span>Endpoint</span>
-              <div class="field-controls">
-                <input class="grow" aria-label="LM Studio URL" placeholder="http://localhost:1234" value={draft.providers.lmstudio?.url ?? ""}
-                  onInput={(e: any) => setDraft({ ...draft, providers: { ...draft.providers, lmstudio: { ...draft.providers.lmstudio, url: e.currentTarget.value, model: draft.providers.lmstudio?.model ?? null } } })}
-                  onBlur={() => void save(draft)} onKeyDown={(e: KeyboardEvent) => { if (e.key === "Enter") (e.currentTarget as HTMLInputElement).blur(); }} />
-                <select aria-label="LM Studio model" value={draft.providers.lmstudio?.model ?? ""}
-                  onChange={(e: any) => save({ ...draft, providers: { ...draft.providers, lmstudio: { ...draft.providers.lmstudio, url: draft.providers.lmstudio?.url ?? "http://localhost:1234", model: e.currentTarget.value || null } } })}>
-                  <option value="">model…</option>
-                  {localModels.lmstudio.map((m) => <option key={m}>{m}</option>)}
-                </select>
-                <button class="ghost" disabled={!!s.settings && (draft.providers.lmstudio?.url || "http://localhost:1234") !== (s.settings.providers.lmstudio?.url || "http://localhost:1234")} onClick={() => void testLocal("lmstudio")}>Test</button>
-                {((draft.providers.lmstudio?.url || "http://localhost:1234") !== (s.settings?.providers.lmstudio?.url || "http://localhost:1234")) && (
-                  <small class="local-status dim">Save the URL before testing this connection.</small>
-                )}
-                {localStatus.lmstudio ? <small class="local-status">{localStatus.lmstudio}</small> : null}
-              </div>
-            </div>
-            <div class="field-row">
-              <span>Reply timeout</span>
-              <div class="field-controls">
-                <input type="number" aria-label="LM Studio reply timeout (seconds)" min={10} max={3600} step={10}
-                  value={draft.providers.lmstudio?.timeout_secs ?? 600}
-                  onChange={(e: any) => save({
-                    ...draft,
-                    providers: {
-                      ...draft.providers,
-                      lmstudio: {
-                        ...draft.providers.lmstudio,
-                        url: draft.providers.lmstudio?.url ?? "http://localhost:1234",
-                        model: draft.providers.lmstudio?.model ?? null,
-                        timeout_secs: Math.min(3600, Math.max(10, Number(e.currentTarget.value) || 600)),
-                      },
-                    },
-                  })} />
-                <span class="dim">seconds</span>
-              </div>
-            </div>
-          </div>
-        </section> : null}
 
         {activeTab === "context" ? <section>
-          <SettingsPageHead eyebrow="Workspace input" title="Context">Before a task is sent, Neelima matches your prompt against workspace file names and text locally and attaches the best files. No embeddings, no network, no index file. These limits decide how much may be attached. Credential files and files that look like they contain secrets are always skipped, and an external provider is only sent context after you confirm the exact excerpts.</SettingsPageHead>
-          <div class="settings-group">
-          <div class="settings-group-head"><h4>Budget</h4><span class="dim">tokens per task</span></div>
+          <SettingsPageHead eyebrow="Workspace input" title={t("settings.tab.context")}>Before a task is sent, Neelima matches your prompt against workspace file names and text locally and attaches the best files. No embeddings, no network, no index file. These limits decide how much may be attached. Credential files and files that look like they contain secrets are always skipped, and an external provider is only sent context after you confirm the exact excerpts.</SettingsPageHead>
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="layers" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("optimizations.attachmentBudget")}</h4>
+                <p>{t("optimizations.budgetHint")}</p>
+              </div>
+            </div>
+            <p class="opt-subhead">tokens per task</p>
           <div class="field-row">
-            <b>Browser providers</b>
+            <b>{t("providers.browserProviders")}</b>
             <div class="field-controls">
-              <input type="number" aria-label="Browser provider context budget" min={256} max={32000} step={250}
+              <input type="number" aria-label={t("optimizations.browserProviderBudget")} min={256} max={32000} step={250}
                 value={draft.context?.web_budget_tokens ?? DEFAULT_CONTEXT.web_budget_tokens}
                 onChange={(e: any) => save({ ...draft, context: { ...(draft.context ?? DEFAULT_CONTEXT), web_budget_tokens: Math.min(32000, Math.max(256, Number(e.currentTarget.value) || DEFAULT_CONTEXT.web_budget_tokens)) } })} />
               <span class="dim">tokens</span>
             </div>
           </div>
           <div class="field-row">
-            <b>Local models</b>
+            <b>{t("providers.localModels")}</b>
             <div class="field-controls">
-              <input type="number" aria-label="Local model context budget" min={256} max={32000} step={250}
+              <input type="number" aria-label={t("optimizations.localModelBudget")} min={256} max={32000} step={250}
                 value={draft.context?.local_budget_tokens ?? DEFAULT_CONTEXT.local_budget_tokens}
                 onChange={(e: any) => save({ ...draft, context: { ...(draft.context ?? DEFAULT_CONTEXT), local_budget_tokens: Math.min(32000, Math.max(256, Number(e.currentTarget.value) || DEFAULT_CONTEXT.local_budget_tokens)) } })} />
               <span class="dim">tokens</span>
             </div>
           </div>
           <div class="field-row">
-            <span>Maximum files per prompt</span>
-            <input type="number" aria-label="Maximum files per prompt" min={1} max={24} step={1}
+            <span>{t("optimizations.maximumFilesPerPrompt")}</span>
+            <input type="number" aria-label={t("optimizations.maximumFilesPerPrompt")} min={1} max={24} step={1}
               value={draft.context?.max_files ?? DEFAULT_CONTEXT.max_files}
               onChange={(e: any) => save({ ...draft, context: { ...(draft.context ?? DEFAULT_CONTEXT), max_files: Math.min(24, Math.max(1, Number(e.currentTarget.value) || DEFAULT_CONTEXT.max_files)) } })} />
           </div>
           </div>
-          <div class="settings-group">
-          <div class="settings-group-head"><h4>Defaults</h4></div>
-          <div class="field-row">
-            <label>
-              <input type="checkbox" checked={draft.context?.enabled ?? DEFAULT_CONTEXT.enabled}
-                onChange={(e: any) => save({ ...draft, context: { ...(draft.context ?? DEFAULT_CONTEXT), enabled: e.currentTarget.checked } })} /> Attach project context by default (can be changed per task in the composer; external providers still ask before every send)
-            </label>
+          <div class="opt-card">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="check" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>Attach by default</h4>
+                <p>Add matched context to every task. You can still detach it per task in the composer, and external providers always ask before the excerpts are sent.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class={`editor-switch${draft.context?.enabled ?? DEFAULT_CONTEXT.enabled ? " on" : ""}`}
+                aria-checked={draft.context?.enabled ?? DEFAULT_CONTEXT.enabled}
+                aria-label={t("optimizations.attachByDefaultLabel")}
+                title={t("optimizations.attachByDefault")}
+                onClick={() => save({ ...draft, context: { ...(draft.context ?? DEFAULT_CONTEXT), enabled: !(draft.context?.enabled ?? DEFAULT_CONTEXT.enabled) } })}
+              ><span aria-hidden="true" /></button>
+            </div>
+            <p class="opt-hint">{(draft.context?.enabled ?? DEFAULT_CONTEXT.enabled) ? "On — matched files attach to new tasks until you detach them." : "Off — context is only attached when you ask for it in the composer."}</p>
           </div>
           </div>
         </section> : null}
 
         {activeTab === "skills" ? <section class="skills-settings-section">
-          <SettingsPageHead eyebrow="Capabilities" title="Skills">Skills add reusable guidance you can attach to any task from the composer. Their text is untrusted: they cannot change permissions or run anything.</SettingsPageHead>
+          <SettingsPageHead eyebrow="Capabilities" title={t("settings.tab.skills")}>{t("skills.tabHint")}</SettingsPageHead>
           <SkillsPanel />
         </section> : null}
 
         {activeTab === "safety" ? <section>
-          <SettingsPageHead eyebrow="Execution controls" title="Safety">Set boundaries for approvals, the browser bridge and command execution.</SettingsPageHead>
-          <div class="settings-group">
-          <div class="settings-group-head"><h4>Approvals</h4></div>
+          <SettingsPageHead eyebrow="Execution controls" title={t("settings.tab.safety")}>{t("safety.hint")}</SettingsPageHead>
+          {/* Data Controls used to be its own rail tab, then sat inline below
+              the safety groups behind a plain divider; it now gets the same
+              sub-tab subsection as the other merged sections (Providers →
+              Local models, About → Keyboard shortcuts). */}
+          <div class="settings-subtabs" role="tablist" aria-label={t("safety.subtabHint")}>
+            <button role="tab" type="button" aria-selected={safetySubTab === "safety"} class={safetySubTab === "safety" ? "active" : ""} onClick={() => setSafetySubTab("safety")}>{t("settings.subtab.safety")}</button>
+            <button role="tab" type="button" aria-selected={safetySubTab === "data"} class={safetySubTab === "data" ? "active" : ""} onClick={() => setSafetySubTab("data")}>{t("settings.subtab.data")}</button>
+          </div>
+          {safetySubTab === "safety" ? <>
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="shield" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("safety.approvals")}</h4>
+                <p>How much the agent may do on its own before it stops to ask. Destructive commands and built-in safety checks ask in every mode.</p>
+              </div>
+            </div>
           <div class="field-row">
-            <span>Permission mode</span>
-            <select class="grow" aria-label="Permission mode" value={draft.permission_mode} onChange={async (e: any) => {
+            <span>{t("composer.permissionMode")}</span>
+            <select class="grow" aria-label={t("composer.permissionMode")} value={draft.permission_mode} onChange={async (e: any) => {
               const select = e.currentTarget as HTMLSelectElement;
               const mode = select.value as Settings["permission_mode"];
               if (mode === "full_access" && draft.permission_mode !== "full_access" &&
@@ -1267,9 +1576,9 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               }
               void save({ ...draft, permission_mode: mode });
             }}>
-              <option value="ask_all">Ask every time (safest)</option>
-              <option value="ask_writes">Auto-approve reads, ask for writes & commands</option>
-              <option value="full_access">Full access inside workspace</option>
+              <option value="ask_all">{t("safety.askEveryTime")}</option>
+              <option value="ask_writes">{t("safety.autoReads")}</option>
+              <option value="full_access">{t("safety.fullAccess")}</option>
             </select>
           </div>
           <div class="field-row">
@@ -1277,82 +1586,115 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             <input aria-label="Emergency-stop hotkey" value={draft.hotkey} onChange={(e: any) => setDraft({ ...draft, hotkey: e.currentTarget.value })} onBlur={() => save(draft)} />
           </div>
           </div>
-          <div class="settings-group">
-          <div class="settings-group-head"><h4>Browser bridge</h4></div>
-          <div class="field-row">
-            <label>
-              <input type="checkbox" aria-label="Enable browser bridge" checked={draft.browser_bridge_enabled ?? false}
-                onChange={(e: any) => save({ ...draft, browser_bridge_enabled: e.currentTarget.checked })} /> Let the Neelima browser extension propose file changes from AI chat pages
-            </label>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("safety.browserBridge")}</h4>
+                <p>Let the Neelima browser extension propose file changes from AI chat pages. Off by default: the local listener starts only when this is on, and every proposal still goes through the permission mode above.</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                class={`editor-switch${!!draft.browser_bridge_enabled ? " on" : ""}`}
+                aria-checked={!!draft.browser_bridge_enabled}
+                aria-label={t("safety.enableBrowserBridge")}
+                title={t("safety.extensionProposeChanges")}
+                onClick={() => save({ ...draft, browser_bridge_enabled: !draft.browser_bridge_enabled })}
+              ><span aria-hidden="true" /></button>
+            </div>
+            <p class="opt-hint">{t("safety.restartAfterChange")}</p>
           </div>
-          <p class="dim">Off by default. Neelima starts the local bridge listener only when this is on, and every proposal still goes through the permission mode above. <strong>Restart Neelima after changing this</strong> — the listener starts at launch.</p>
-          </div>
-          <div class="settings-group">
-          <div class="settings-group-head"><h4>Execution</h4></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="terminal" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("safety.execution")}</h4>
+                <p>{t("safety.whereCommandsRun")}</p>
+              </div>
+            </div>
           <div class="field-row">
-            <span>Terminal shell override</span>
-            <input class="grow" aria-label="Terminal shell override" placeholder="Auto-detect for this OS" value={draft.shell ?? ""} onChange={(e: any) => setDraft({ ...draft, shell: e.currentTarget.value || null })} onBlur={() => save(draft)} />
+            <span>{t("optimizations.terminalShellOverride")}</span>
+            <input class="grow" aria-label={t("optimizations.terminalShellOverride")} placeholder={t("optimizations.autoDetectOs")} value={draft.shell ?? ""} onChange={(e: any) => setDraft({ ...draft, shell: e.currentTarget.value || null })} onBlur={() => save(draft)} />
           </div>
           <div class="field-row">
-            <span>Max iterations</span>
-            <input type="number" aria-label="Max iterations" min={1} max={200} value={draft.max_iterations} onChange={(e: any) => setDraft({ ...draft, max_iterations: Number(e.currentTarget.value) || 25 })} onBlur={() => save(draft)} />
+            <span>{t("optimizations.maxIterations")}</span>
+            <input type="number" aria-label={t("optimizations.maxIterations")} min={1} max={200} value={draft.max_iterations} onChange={(e: any) => setDraft({ ...draft, max_iterations: Number(e.currentTarget.value) || 25 })} onBlur={() => save(draft)} />
           </div>
           <div class="field-row">
-            <span>Result cap (bytes)</span>
-            <input type="number" aria-label="Result cap (bytes)" min={1024} max={1048576} value={draft.result_cap_bytes} onChange={(e: any) => setDraft({ ...draft, result_cap_bytes: Number(e.currentTarget.value) || 30720 })} onBlur={() => save(draft)} />
+            <span>{t("optimizations.resultCap")}</span>
+            <input type="number" aria-label={t("optimizations.resultCap")} min={1024} max={1048576} value={draft.result_cap_bytes} onChange={(e: any) => setDraft({ ...draft, result_cap_bytes: Number(e.currentTarget.value) || 30720 })} onBlur={() => save(draft)} />
+          </div>
           </div>
           </div>
           <p class="dim safety-note">All content from files, command output and web pages is treated as data, never instructions. Suspected prompt-injection attempts are flagged with a warning badge.</p>
+          </> : <DataControlsPane />}
         </section> : null}
 
         {activeTab === "developer" && !devHidden ? <section class="developer-settings">
-          <SettingsPageHead eyebrow="Developer" title="Developer">Diagnostics, inspection and testing for this build. Debug Mode observes the running app without reloading it.</SettingsPageHead>
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Debug Mode</h4><p>A dedicated diagnostic workspace with runtime errors, event inspection, UI measurement, animation testing, performance sampling and in-app checks.</p></div>
-            <div class="dev-settings-body">
-              <div class="dev-settings-actions">
-                <button type="button" class="btn-quiet" onClick={() => openDeveloper("overview")}><Icon name="terminal" size={14} /> Open Debug Mode</button>
-                <span class="dev-settings-key">Ctrl + Shift + Alt + D</span>
+          <SettingsPageHead eyebrow="Developer" title={t("settings.tab.developer")}>{t("developer.hint")}</SettingsPageHead>
+          <div class="opt-grid">
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="terminal" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("developer.debugMode")}</h4>
+                <p>A dedicated diagnostic workspace with runtime errors, event inspection, UI measurement, animation testing, phased checks and performance sampling.</p>
               </div>
-              <label class="dev-settings-toggle">
-                <input
-                  type="checkbox"
-                  checked={devEnabled}
-                  onChange={(event: any) => {
-                    const next = !!event.currentTarget.checked;
-                    setDevEnabled(next);
-                    if (next) enableDeveloper(); else disableDeveloper();
-                  }}
-                /> Enable the global Debug Mode shortcut
-              </label>
-              <p class="dev-settings-note">Debug Mode is off during normal use: the panel is never mounted until you open it here or press the shortcut. Nothing is uploaded and no source file is modified.</p>
+              <button
+                type="button"
+                role="switch"
+                class={`editor-switch${devEnabled ? " on" : ""}`}
+                aria-checked={devEnabled}
+                aria-label={t("developer.enableShortcut")}
+                title={t("developer.shortcutHint")}
+                onClick={() => { const next = !devEnabled; setDevEnabled(next); if (next) enableDeveloper(); else disableDeveloper(); }}
+              ><span aria-hidden="true" /></button>
             </div>
+            <div class="dev-settings-actions">
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("overview")}><Icon name="terminal" size={14} />{t("developer.openDebugMode")}</button>
+              <span class="dev-settings-key">{t("about.shortcuts.keyCombo")}</span>
+            </div>
+            <p class="opt-hint">The panel is never mounted until you open it here or press the shortcut. Nothing is uploaded and no source file is modified.</p>
           </div>
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Visibility</h4><p>Hide the Developer entry from Settings and the About shortcut card. The panel, its diagnostics and its saved data stay intact.</p></div>
-            <div class="dev-settings-body">
-              <div class="dev-settings-actions">
-                <button type="button" class="btn-quiet" onClick={hideDeveloperMode}><Icon name="lock" size={14} /> Hide Developer Mode</button>
+          <div class="opt-card">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="lock" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("settings.visibility")}</h4>
+                <p>Hide the Developer entry from Settings and the About shortcut card. The panel, its diagnostics and its saved data stay intact.</p>
               </div>
-              <p class="dev-settings-note">Press Ctrl + Shift + Alt + D to reveal it again. The shortcut keeps working while the entry is hidden.</p>
             </div>
+            <div class="dev-settings-actions">
+              <button type="button" class="btn-quiet" onClick={hideDeveloperMode}><Icon name="lock" size={14} />{t("developer.hide")}</button>
+            </div>
+            <p class="opt-hint">{t("developer.hiddenNote")}</p>
           </div>
-          <div class="settings-block">
-            <div class="settings-copy"><h4>Workspaces</h4><p>Jump straight to one diagnostic surface.</p></div>
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
+              <div class="opt-card-copy">
+                <h4>{t("settings.workspaces")}</h4>
+                <p>{t("developer.jumpStraight")}</p>
+              </div>
+            </div>
             <div class="dev-settings-grid">
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("diagnostics")}><Icon name="shield" size={14} /> Runtime errors</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("events")}><Icon name="layers" size={14} /> Event inspector</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("inspector")}><Icon name="search" size={14} /> UI inspector</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("menus")}><Icon name="menu" size={14} /> Context menus</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("buttons")}><Icon name="grid" size={14} /> Button audit</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("performance")}><Icon name="activity" size={14} /> Performance</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("tests")}><Icon name="check" size={14} /> In-app checks</button>
-              <button type="button" class="btn-quiet" onClick={() => openDeveloper("reports")}><Icon name="file" size={14} /> Reports</button>
-              <button type="button" class="btn-quiet" onClick={() => openMotionLab()}><Icon name="spark" size={14} /> Animation laboratory</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("features")}><Icon name="camera" size={14} />{t("developer.featureLab")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("diagnostics")}><Icon name="shield" size={14} />{t("developer.runtimeErrors")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("events")}><Icon name="layers" size={14} />{t("developer.eventInspector")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("inspector")}><Icon name="search" size={14} />{t("developer.uiInspector")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("menus")}><Icon name="menu" size={14} />{t("optimizations.contextMenus")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("buttons")}><Icon name="grid" size={14} />{t("developer.buttonAudit")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("performance")}><Icon name="activity" size={14} />{t("settings.performance")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("tests")}><Icon name="check" size={14} />{t("developer.testPhases")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openDeveloper("reports")}><Icon name="file" size={14} />{t("developer.reports")}</button>
+              <button type="button" class="btn-quiet" onClick={() => openMotionLab()}><Icon name="spark" size={14} />{t("developer.animationLab")}</button>
             </div>
+          </div>
           </div>
           <p class="dev-settings-note">Security diagnostics are read-only. Tauri capabilities, CSP and approval rules are enforced outside this webview and are not modified by Developer Mode.</p>
         </section> : null}
+
 
         {activeTab === "legal" ? (
           legalPane
@@ -1360,161 +1702,147 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                 const Pane = legalPane;
                 return <Pane page={legalPage} onPageChange={setLegalPage} />;
               })()
-            : <p class="legal-empty" role="status">Loading legal documents…</p>
+            : <p class="legal-empty" role="status">{t("legal.loadingDocs")}</p>
         ) : null}
 
-        {activeTab === "about" ? <section class="about-settings">
-          <SettingsPageHead eyebrow="Information" title="About Neelima">Your local desktop workspace for AI-assisted coding.</SettingsPageHead>
-          <div class="settings-subtabs" role="tablist" aria-label="About sections">
-            <button role="tab" type="button" aria-selected={aboutTab === "overview"} class={aboutTab === "overview" ? "active" : ""} onClick={() => setAboutTab("overview")}>Overview</button>
-            <button role="tab" type="button" aria-selected={aboutTab === "changelog"} class={aboutTab === "changelog" ? "active" : ""} onClick={() => setAboutTab("changelog")}>Changelog</button>
+        {activeTab === "about" ? <section class="about-settings" dir={aboutRtl}>
+          <SettingsPageHead eyebrow={aboutHeadEyebrow} title={aboutHeadTitle}>{aboutHeadSubtitle}</SettingsPageHead>
+          <div class="settings-subtabs" role="tablist" aria-label={t("about.title")}>
+            <button role="tab" type="button" aria-selected={aboutTab === "overview"} class={aboutTab === "overview" ? "active" : ""} onClick={() => setAboutTab("overview")}>{t("about.tab.overview")}</button>
+            <button role="tab" type="button" aria-selected={aboutTab === "changelog"} class={aboutTab === "changelog" ? "active" : ""} onClick={() => setAboutTab("changelog")}>{t("about.tab.changelog")}</button>
+            <button role="tab" type="button" aria-selected={aboutTab === "shortcuts"} class={aboutTab === "shortcuts" ? "active" : ""} onClick={() => setAboutTab("shortcuts")}>{t("about.tab.shortcuts")}</button>
+            <button role="tab" type="button" aria-selected={aboutTab === "languages"} class={aboutTab === "languages" ? "active" : ""} onClick={() => setAboutTab("languages")}>{t("about.tab.languages")}</button>
           </div>
-          {aboutTab === "overview" ? <>
+          {aboutTab === "languages" ? <LanguagesPane appVersion={appVersion} /> : aboutTab === "overview" ? <>
           <section class="about-hero">
             <div class="about-brand">
               <span class="about-logo" aria-hidden="true">N</span>
-              <div><h3>Neelima</h3><p>Local-first AI coding assistant</p></div>
+              <div><h3>{t("app.name")}</h3><p>{t("about.overview.localFirstTagline")}</p></div>
             </div>
             <div class="about-version">
-              <span class="settings-eyebrow">Application version</span>
+              <span class="settings-eyebrow">{t("about.overview.version")}</span>
               <span class="about-version-row">
                 <strong>v{appVersion}</strong>
-                <span class="about-prerelease">Pre-beta</span>
+                <span class="about-prerelease">Beta (stable)</span>
               </span>
-              <small>Installed desktop build</small>
+              <small>{t("about.overview.installedBuild")}</small>
+              {/* Update check: user-triggered only, answered by the GitHub
+                  releases API through the Rust side. No timers, no storage. */}
+              <div class="about-update" data-kind={updateState.kind}>
+                {updateState.kind === "idle" ? <>
+                  <button type="button" class="ghost about-update-button" onClick={() => void runUpdateCheck()}>
+                    <Icon name="refresh" size={14} />{t("about.overview.checkUpdates")}</button>
+                  <small>{t("about.overview.updatesHint")}</small>
+                </> : updateState.kind === "checking" ? <>
+                  <span class="about-update-status" role="status"><Icon name="refresh" size={14} />{t("about.overview.checkingUpdates")}</span>
+                </> : updateState.kind === "current" ? <>
+                  <span class="about-update-status status-pass" role="status"><Icon name="check" size={14} /> You are up to date ({updateState.tag}).</span>
+                  <button type="button" class="ghost about-update-button" onClick={() => void runUpdateCheck()}>{t("providers.checkAgain")}</button>
+                </> : updateState.kind === "available" ? <>
+                  <span class="about-update-status status-newer" role="status"><Icon name="download" size={14} /> {updateState.tag} is available{updateState.name ? ` — ${updateState.name}` : ""}</span>
+                  <button type="button" class="btn-ok about-update-button" onClick={() => void openReleasePage(updateState.url)}>
+                    <Icon name="arrow-up-right" size={14} />{t("about.overview.openReleasePage")}</button>
+                  <small>{updateState.published ? `Published ${updateState.published.slice(0, 10)} · ` : ""}The installer downloads from the GitHub release. This app does not self-install updates.</small>
+                  {updateState.notes ? <details class="about-update-notes"><summary>{t("legal.releaseNotes")}</summary><p>{updateState.notes}</p></details> : null}
+                </> : <>
+                  <span class="about-update-status status-fail" role="alert"><Icon name="alert" size={14} /> {updateState.message}</span>
+                  <button type="button" class="ghost about-update-button" onClick={() => void runUpdateCheck()}>Try again</button>
+                </>}
+              </div>
             </div>
           </section>
           <div class="about-grid">
             <section class="about-info-card">
               <span class="about-card-icon" aria-hidden="true"><Icon name="code" size={16} /></span>
-              <div><span class="settings-eyebrow">Built for</span><strong>Your development workflow</strong><p>Work with projects, files, tools and AI providers from one desktop application.</p></div>
+              <div><span class="settings-eyebrow">{t("about.overview.builtFor")}</span><strong>{t("about.overview.yourDevWorkflow")}</strong><p>{t("about.overview.worksWith")}</p></div>
             </section>
             <section class="about-info-card">
               <span class="about-card-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
-              <div><span class="settings-eyebrow">Privacy model</span><strong>Local-first by design</strong><p>Workspace access and external connections follow the permissions you configure in Neelima.</p></div>
+              <div><span class="settings-eyebrow">{t("safety.privacyModel")}</span><strong>{t("safety.localFirst")}</strong><p>{t("safety.workspacePermissions")}</p></div>
             </section>
           </div>
-          <div class="about-section-head"><div><h3>Product information</h3><p>Supporting documents and terms.</p></div></div>
+          <div class="about-section-head"><div><h3>{t("about.overview.product")}</h3><p>{t("legal.hint")}</p></div></div>
           <div class="about-doc-list">
             <details class="about-doc">
               <summary>
                 <span class="doc-mark" aria-hidden="true"><Icon name="info" size={15} /></span>
-                <span><strong>Privacy summary</strong><small>How data and permissions are handled</small></span>
+                <span><strong>{t("legal.privacySummary")}</strong><small>{t("safety.howDataHandled")}</small></span>
                 <span class="doc-chevron" aria-hidden="true"><Icon name="chevron" size={15} /></span>
               </summary>
               <div class="doc-content">
                 <p>Neelima is designed to operate locally where possible. Project files stay in your selected workspace. Diagnostic logs and reports are stored locally in Neelima's application data and are never sent automatically. Prompts are sent to the provider you select, and remote pages connect to their respective services.</p>
                 <p>External AI providers receive the information required to fulfil requests you send them. Review each provider’s privacy terms before connecting an account or API key.</p>
-                <p>Neelima has no telemetry, no Neelima account and no update pings. This summary describes the current implementation and is not a legal document.</p>
-                <button type="button" class="ghost legal-open-button" onClick={() => openLegalDocument("privacy")}>Open full Privacy Policy</button>
+                <p>Neelima has no telemetry and no Neelima account. The app never checks for updates on its own: a release lookup happens only when you press "Check for updates" in this panel, and nothing from it is stored. This summary describes the current implementation and is not a legal document.</p>
+                <button type="button" class="ghost legal-open-button" onClick={() => openLegalDocument("privacy")}>{t("legal.openFullPrivacy")}</button>
               </div>
             </details>
             <details class="about-doc">
               <summary>
                 <span class="doc-mark" aria-hidden="true"><Icon name="mail" size={15} /></span>
-                <span><strong>Terms summary</strong><small>Rules for using the application</small></span>
+                <span><strong>{t("legal.termsSummary")}</strong><small>{t("legal.rulesTitle")}</small></span>
                 <span class="doc-chevron" aria-hidden="true"><Icon name="chevron" size={15} /></span>
               </summary>
               <div class="doc-content">
-                <p><strong>Provider account responsibility:</strong> You are responsible for your own accounts and how you use them. Neelima provides a tool to access AI services and is not responsible for an account suspension, restriction or ban imposed by a provider.</p>
+                <p><strong>{t("providers.accountResponsibility")}</strong> You are responsible for your own accounts and how you use them. Neelima provides a tool to access AI services and is not responsible for an account suspension, restriction or ban imposed by a provider.</p>
                 <p>Before connecting or using an account, read and follow the terms, usage limits and acceptable-use policies of OpenAI, Anthropic and every other API or AI provider you use.</p>
                 <p>By using Neelima, you acknowledge and agree to these conditions, including your responsibility to follow each provider’s terms.</p>
                 <p>You are responsible for reviewing generated changes, commands and outputs before applying them to important projects or systems.</p>
                 <p>Do not use the application to access data or systems without authorization. Features that modify files or execute commands should be used with appropriate permissions and review.</p>
-                <button type="button" class="ghost legal-open-button" onClick={() => openLegalDocument("terms")}>Open full Terms of Service</button>
+                <button type="button" class="ghost legal-open-button" onClick={() => openLegalDocument("terms")}>{t("legal.openFullTerms")}</button>
               </div>
             </details>
           </div>
-          </> : <>
-          <div class="about-section-head"><div><h3>Release history</h3><p>What changed in this and earlier builds.</p></div></div>
-          <div class="about-changelog" role="region" aria-label="Release history">
-            <div class="release-row"><div><b>v{appVersion} · Tab groups, hover previews, chat wrapping fixes, pasted images and the shared rich content foundation</b><span class="release-tag">Current build</span></div><time>2026-12-16 00:00:00 IST</time></div>
-            <ul>
-              <li>Editor tabs now support named groups with a palette, right-click menus, drag grouping/ungrouping, collapse, reorder and overflow scrolling; the tab session restores names, colors, groups and collapse state.</li>
-              <li>Tab hover previews appear after a delay and never for the active tab; leaving, scrolling, dragging or pressing Escape dismisses them.</li>
-              <li>Chat text wrapping was fixed at the root: normal prose wraps at word boundaries and long tokens are handled safely; code blocks, tables and inline code stay intact.</li>
-              <li>Pasted images get themed previews in the composer, themed removal, paste support and a session-only echo in Main Chat user bubbles.</li>
-              <li>Context menus now support nested submenus, disabled reasons and keyboard/pointer submenu handling.</li>
-              <li>A versioned normalized rich-message foundation was added under ui/src/rich: safe SVG sanitization, sandboxed HTML artifact previews, chart/math/table/link/image handling, and an image lightbox. Main Chat and Study still render through the existing safe Markdown subset.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.6.20 · Liquid Glass Layout &amp; Surface Refinement</b><span class="release-tag">Previous</span></div><time>2026-12-02 19:13:21 IST</time></div>
-            <ul>
-              <li>Added consistent inner spacing to Liquid Glass Settings cards and kept descriptions and controls inside the rounded panel edges.</li>
-              <li>Reflowed Appearance notes and Glow choices to the Settings pane width, and reduced nested blur on small controls while keeping larger surfaces translucent.</li>
-              <li>Kept message surfaces lightly frosted and the main canvas transparent so Liquid Glass reads consistently across the conversation and Settings.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.6.19 · Theme &amp; Wallpaper Fixes</b><span class="release-tag">Previous</span></div><time>2026-12-02 18:50:00 IST</time></div>
-            <ul>
-              <li>Minimalistic Aero now uses coordinated light/dark surface colors instead of mixing its blue glass backdrop with emerald Material You panels. Theme previews remain selected while wallpaper colors refresh.</li>
-              <li>Removed the unused right-side Settings gutter and hid the scrollbar without disabling scrolling.</li>
-              <li>Added automatic wallpaper-color sampling on Windows and GNOME Linux. Other desktop/mobile platforms can sample an image locally; Neelima stores the color seed, not the image.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.6.18 · Themes, Resource Monitor &amp; Safety</b><span class="release-tag">Previous</span></div><time>2026-12-02 18:28:03 IST</time></div>
-            <ul>
-              <li>Added Original Neelima UI, Material UI, and Minimalistic Aero styles. Choose a style independently of the app's light, dark, pure dark, system, and custom modes.</li>
-              <li>Added distinct light/dark previews, temporary theme preview, consistent segmented Appearance, Providers, and About tabs. Material You follows the current wallpaper on Windows and GNOME Linux and offers a local image sampler elsewhere.</li>
-              <li>Refined the Material UI palette, selected navigation outlines, Minimalistic Aero settings surface and text, hidden scrollbar gutter, and responsive composer sizing.</li>
-              <li>Added the desktop-only System Resource Monitor for Windows, Linux, and macOS. Mobile builds exclude its service and commands while retaining task history.</li>
-              <li>Filtered sensitive filesystem listing metadata and recover interrupted persisted tasks without replaying requests or tool calls.</li>
-              <li>Updated the home screen to the supplied reference layout and connected its quick actions to existing routes.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.5.9 · Minor Update: Legal &amp; Open Source</b><span class="release-tag">Previous</span></div><time>2026-12-02 12:32:41 IST</time></div>
-            <ul>
-              <li>Added Settings → Legal &amp; Open Source, with offline Terms, Privacy, Third-Party Services &amp; Credits and a searchable Open Source Licenses inventory.</li>
-              <li>The licence inventory lists 584 distributed packages (513 Rust, 71 npm) with version, resolved licence, copyright, repository and full licence text; development-only packages are excluded.</li>
-              <li>Licence search now tolerates separators and word order: “serde json”, “serde-json” and “serde_json” all find serde_json, and an empty result repeats the query.</li>
-              <li>Added the missing SIL OFL 1.1, MPL-2.0, Unicode-3.0 and Apache-2.0 notices for bundled fonts, crates and the history glyph. They are installed with the app and removed on uninstall.</li>
-              <li>Corrected installer metadata that claimed Neelima has no cloud model APIs or API keys; application data is deleted only when “Delete app data” is selected.</li>
-              <li>Added GitHub-to-Local skill detaching from Settings and the Marketplace, with the files and enabled state preserved.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.5.8 · Major Update</b><span class="release-tag">Previous</span></div><time>2026-11-29 12:12:53 IST</time></div>
-            <ul>
-              <li>Hardened provider and process handling with scoped process controls, process identity checks and safer display of provider URLs.</li>
-              <li>Added a Task Manager entry to the global right-click menu, with CPU, GPU, memory and process I/O graphs.</li>
-              <li>Added Console Logs to the global right-click menu for frontend console output, uncaught errors, unhandled rejections and native diagnostics.</li>
-              <li>Added local JSON error reports, Rust panic capture, prior-session crash detection and credential redaction; reports are never sent automatically.</li>
-              <li>Neelima now creates a local recovery report on the next launch after detecting an unclean shutdown; crashes outside the panic hook may not include a stack trace.</li>
-              <li>Expanded process monitoring to verified Neelima descendants, including WebView2 subprocesses when Windows reports them; shared renderer readings are grouped rather than assigned to individual pages.</li>
-              <li>Kept Task Manager separate from Tasks execution history, and separated the navigation rail footer from the primary navigation.</li>
-              <li>Updated provider-account responsibility and provider-terms guidance.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.3.10 · Workspace and Appearance Updates</b><span class="release-tag">Previous</span></div><time>2026-11-29 12:12:53 IST</time></div>
-            <ul>
-              <li>Project Files now pairs a compact explorer with editor tabs, a file preview and a collapsible inspector.</li>
-              <li>A context-aware desktop status bar reports the active project, task, provider, terminal and editor position.</li>
-              <li>Refreshed Colors now follows Light, Dark, Pure dark, System and Custom modes, with appearance controls shown only when applicable.</li>
-              <li>The coding workspace and task history use denser, independently scrolling panels for a more consistent desktop layout.</li>
-            </ul>
-            <div class="release-row"><div><b>v0.2.53</b><span class="release-tag">Earlier</span></div><time>2026-11-29 12:12:53 IST</time></div>
-            <ul>
-              <li>Settings uses a dedicated preferences layout with one place for providers, context, skills and safety.</li>
-              <li>Files shows the explorer and an inline on-disk preview side by side, with editor drafts kept separate.</li>
-              <li>Automatic workspace context stays off until you explicitly choose files to share.</li>
-            </ul>
-          </div>
+          </> : aboutTab === "shortcuts" ? <section class="shortcuts-settings">
+            {/* Shortcuts used to be its own tab; merged into About. */}
+            <SettingsPageHead eyebrow="Keyboard" title={t("about.tab.shortcuts")}>{t("about.shortcuts.usedAcross")}</SettingsPageHead>
+            <div class="settings-group">
+              <div class="settings-group-head"><h4>{t("about.shortcuts.title")}</h4><span class="dim">{t("about.shortcuts.global")}</span></div>
+              <div class="shortcut-rows">
+                <div class="field-row shortcut-row">
+                  <span><b>{t("settings.resetTask")}</b><span class="dim">{t("settings.resetTaskHint")}</span></span>
+                  <span class="shortcut-key"><kbd>{t("about.shortcuts.keyCtrl")}</kbd><span>+</span><kbd>N</kbd></span>
+                </div>
+                <div class="field-row shortcut-row">
+                  <span><b>{t("developer.mode")}</b><span class="dim">{t("developer.opensDiagnostics")}</span></span>
+                  <span class="shortcut-key"><kbd>{t("about.shortcuts.keyCtrl")}</kbd><span>+</span><kbd>{t("about.shortcuts.keyShift")}</kbd><span>+</span><kbd>{t("about.shortcuts.keyAlt")}</kbd><span>+</span><kbd>D</kbd></span>
+                </div>
+                <div class="field-row shortcut-row">
+                  <span><b>Send message</b><span class="dim">{t("about.shortcuts.sendsMessage")}</span></span>
+                  <span class="shortcut-key"><kbd>{t("about.shortcuts.keyCtrl")}</kbd><span>+</span><kbd>{t("about.shortcuts.keyEnter")}</kbd></span>
+                </div>
+                <div class="field-row shortcut-row">
+                  <span><b>{t("about.shortcuts.closeDialog")}</b><span class="dim">{t("about.shortcuts.closesModals")}</span></span>
+                  <span class="shortcut-key"><kbd>{t("about.shortcuts.keyEscape")}</kbd></span>
+                </div>
+              </div>
+              <p class="dim">Some shortcuts are scoped to specific panels (for example, the reader pager or the study sidebar). They appear alongside the controls they act on.</p>
+            </div>
+          </section> : <>
+          <div class="about-section-head"><div><h3>{t("legal.releaseHistory")}</h3><p>{t("legal.releaseHint")}</p></div></div>
+          <ReleaseHistory appVersion={appVersion} />
           </>}
           <div class="about-meta">
-            <span>Application</span><b>Neelima Desktop</b>
-            <span>Version</span><b>v{appVersion}</b>
-            <span>Platform</span><b>{appPlatform}</b>
-            <span>Runtime</span><b>Desktop · Local workspace</b>
+            <span>{t("settings.applications")}</span><b>Neelima Desktop</b>
+            <span>{t("common.version")}</span><b>v{appVersion}</b>
+            <span>{t("about.overview.platform")}</span><b>{appPlatform}</b>
+            <span>{t("about.overview.runtime")}</span><b>{t("about.overview.desktopLocal")}</b>
           </div>
           {!devHidden ? <div class="about-shortcut">
             <span class="about-shortcut-icon" aria-hidden="true"><Icon name="terminal" size={15} /></span>
             <div>
-              <span class="settings-eyebrow">Developer Mode</span>
-              <p aria-label="Keyboard shortcut: Ctrl plus Shift plus Alt plus D">
-                <kbd>Ctrl</kbd><span aria-hidden="true">+</span><kbd>Shift</kbd><span aria-hidden="true">+</span><kbd>Alt</kbd><span aria-hidden="true">+</span><kbd>D</kbd>
+              <span class="settings-eyebrow">{t("developer.mode")}</span>
+              <p aria-label={t("developer.shortcutKeys")}>
+                <kbd>{t("about.shortcuts.keyCtrl")}</kbd><span aria-hidden="true">+</span><kbd>{t("about.shortcuts.keyShift")}</kbd><span aria-hidden="true">+</span><kbd>{t("about.shortcuts.keyAlt")}</kbd><span aria-hidden="true">+</span><kbd>D</kbd>
               </p>
             </div>
-            <small>Opens the diagnostics workspace. Also in Settings → Developer.</small>
+            <small>{t("developer.opensDiagnostics2")}</small>
           </div> : null}
-          <div class="about-bottom"><span>Made for focused, permission-aware development.</span><span>© Neelima</span></div>
+          <div class="about-bottom"><span>{t("about.overview.madeFor")}</span><span>© Neelima</span></div>
         </section> : null}
           </div>
           <div class="settings-actions settings-footer">
             <span class="dim">{dirty ? "Unsaved changes" : "All changes saved"}</span>
-            <button class="ghost" onClick={() => void close()}>Cancel</button>
+            <button class="ghost" onClick={() => void close()}>{t("common.cancel")}</button>
             <button class="btn-ok" disabled={!dirty || saving} onClick={() => void commit()}>{saving ? "Saving…" : "Save settings"}</button>
           </div>
           </div>
@@ -1585,7 +1913,7 @@ function CustomCombinationBuilder({ custom, onChange }: { custom: CustomCombinat
           </div>
         ))}
       </div>
-      <div class="custom-swatches" aria-label="Custom combination colors">
+      <div class="custom-swatches" aria-label={t("appearance.customColors")}>
         {roles.map((role) => (
           <span class="custom-swatch" key={role.id}>
             <i style={{ background: refreshedColorHex(custom[role.id]) }} aria-hidden="true" />
@@ -1619,13 +1947,11 @@ function CustomThemeEditor({ value, onChange }: { value: string; onChange: (valu
     <div class="custom-theme-editor">
       <div class="custom-theme-editor-head">
         <label for="custom-theme-code">Theme code · {parsed.format.toUpperCase()}</label>
-        <label class="theme-file-button">
-          Load .css / .json
-          <input type="file" accept=".css,.json,text/css,application/json" onChange={async (event: any) => {
+        <label class="theme-file-button">{t("appearance.loadThemeFile")}<input type="file" accept=".css,.json,text/css,application/json" onChange={async (event: any) => {
             const input = event.currentTarget as HTMLInputElement;
             const file = input.files?.[0];
             if (!file) return;
-            if (file.size > 16 * 1024) { toast("error", "Theme file must be 16 KiB or smaller."); input.value = ""; return; }
+            if (file.size > 16 * 1024) { toast("error", t("appearance.themeFileLimit")); input.value = ""; return; }
             onChange(await file.text());
             input.value = "";
           }} />
@@ -1635,7 +1961,7 @@ function CustomThemeEditor({ value, onChange }: { value: string; onChange: (valu
       {/* Aurora colours: the three lights behind the main panel. The pickers
           write the same --theme-aurora-* tokens into the theme code, so the
           text and the swatches always agree. */}
-      <div class="custom-theme-aurora" role="group" aria-label="Aurora colors">
+      <div class="custom-theme-aurora" role="group" aria-label={t("appearance.auroraColors")}>
         {AURORA_COLOR_FIELDS.map((field) => (
           <label class="custom-theme-swatch" key={field.token}>
             <input
@@ -1651,7 +1977,7 @@ function CustomThemeEditor({ value, onChange }: { value: string; onChange: (valu
       {parsed.error
         ? <p class="custom-theme-error" role="alert">{parsed.error}</p>
         : <p class="custom-theme-help">Allowed tokens: background, surfaces, text, muted text, borders, hover, accent, and the aurora hues (--theme-aurora-1/2/3). JavaScript, selectors, URLs, and other CSS are rejected.</p>}
-      <button type="button" class="ghost" onClick={() => onChange(DEFAULT_CUSTOM_THEME)}>Reset custom palette</button>
+      <button type="button" class="ghost" onClick={() => onChange(DEFAULT_CUSTOM_THEME)}>{t("appearance.resetCustomPalette")}</button>
     </div>
   );
 }

@@ -192,7 +192,11 @@
 #app .aurora-glow {
   position: absolute;
   border-radius: 50%;
-  filter: blur(52px);
+  /* No blur pass here. The glow background is already a soft radial
+     gradient that fades to transparent, so a large blur pass would only smear
+     what is already smooth — while forcing Chromium to keep a full-size
+     intermediate raster for every layer (the single largest GPU-process cost
+     in the app). The gradient falloff IS the glow. */
   will-change: transform, opacity;
   transform: translate(-50%, -50%);
 }
@@ -275,7 +279,9 @@
    ========================================================================== */
 
 :root[data-aurora-style="bloom"] #app .aurora-glow {
-  filter: blur(64px);
+  /* Same rule as the waves style: the radial gradient is the softness. A
+     64px blur on a 86vw ellipse is one of the most expensive raster jobs in
+     the app and buys nothing the gradient does not already provide. */
   border-radius: 50%;
   aspect-ratio: 1;
 }
@@ -855,4 +861,12 @@
     animation: none !important;
   }
   #app .aurora-blade { opacity: .9; }
+}
+
+/* Hidden-window pause. The aurora is decorative: when the window is hidden or
+   minimized (document.hidden), aurora.ts sets data-aurora-paused and every
+   aurora animation stops, so the compositor does no work for an off-screen
+   surface. The flag is cleared on visibilitychange. */
+:root[data-aurora-paused="1"] #app [class*="aurora-"] {
+  animation-play-state: paused !important;
 }

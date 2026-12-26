@@ -311,11 +311,22 @@ body,
   color: var(--v-ink);
   transform: none;
 }
-#app .rail-button.active,
-#app .rail-button[aria-current="page"],
 #app .rail-button[aria-expanded="true"] {
+  /* Transient panel-open marker (Tools / History): keeps its own static mint
+   * fill because it is not the view selection and has no sliding box. */
   background: var(--v-mint);
   border-color: var(--v-mint-line);
+  color: var(--v-accent-deep);
+  box-shadow: none;
+}
+#app .rail-button.active,
+#app .rail-button[aria-current="page"] {
+  /* The fill and hairline live on the sliding selection box
+   * (.rail-nav > .motion-selection-box, motion.css), so choosing a view moves
+   * the highlight between rows instead of blinking. The button keeps only its
+   * text state, which stays readable with motion reduced or off. */
+  background: transparent;
+  border-color: transparent;
   color: var(--v-accent-deep);
   box-shadow: none;
 }
@@ -584,18 +595,92 @@ body,
 
 /* ---------- thread ---------- */
 
+/* Chat transcript: one centered reading column. Assistant replies are quiet
+   hairline cards with a small author header; user prompts stay a mint bubble
+   on the right. This keeps long text readable over the aurora layer. */
+#app .chat {
+  display: grid;
+  grid-template-columns: minmax(0, 860px);
+  justify-content: center;
+  align-content: start;
+  align-items: stretch;
+  gap: 14px;
+  padding: 20px clamp(18px, 4vw, 48px) 18px;
+}
+#app .chat > * {
+  min-width: 0;
+  max-width: 100%;
+}
 #app .bubble-user {
-  max-width: min(86%, 68ch);
+  justify-self: end;
+  width: fit-content;
+  max-width: min(78%, 640px);
   background: var(--v-bubble);
   border: 1px solid var(--v-bubble-line);
   border-radius: 16px 16px 5px 16px;
-  padding: 11px 14px;
+  padding: 11px 14px 8px;
   color: var(--v-ink-2);
   font-size: 13px;
   line-height: 1.55;
+  box-shadow: var(--v-shadow);
 }
-#app .msg-text { color: var(--v-ink-2); }
-#app .msg-actions { margin-top: 8px; }
+#app .msg-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 14px 16px 12px;
+  background: var(--v-surface);
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-lg);
+  box-shadow: var(--v-shadow);
+}
+#app .msg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+#app .msg-avatar {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border: 1px solid var(--v-mint-line);
+  border-radius: 7px;
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+  font-family: var(--v-display);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+#app .msg-author {
+  color: var(--v-ink);
+  font-family: var(--v-display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+#app .msg-kind {
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 9px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+#app .msg-text { color: var(--v-ink-2); font-size: 13.5px; line-height: 1.68; }
+#app .msg-text .rich-message > :first-child { margin-top: 0; }
+#app .msg-text .rich-message > :last-child { margin-bottom: 0; }
+#app .msg-actions { margin-top: 0; padding-top: 2px; }
+@media (max-width: 640px) {
+  #app .chat { padding: 14px 12px; }
+  #app .bubble-user { max-width: 88%; }
+  #app .msg-block { padding: 12px 12px 10px; }
+}
 #app .copy-button {
   min-height: 24px;
   padding: 3px 9px;
@@ -619,12 +704,48 @@ body,
 #app .sys-row,
 #app .done-row,
 #app .err-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  /* The state colour outlines the whole box — no left-only mark (owner rule:
+     the accent belongs to the entire border, everywhere). */
+  border: 1px solid var(--v-line-2);
+  border-radius: var(--v-r-sm);
+  background: var(--v-surface-2);
   color: var(--v-muted);
   font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
 }
-#app .done-row { color: var(--v-ok); }
-#app .err-row { color: var(--v-danger); }
-#app .sys-row svg, #app .done-row svg, #app .err-row svg { color: currentColor; }
+#app .sys-row svg, #app .done-row svg, #app .err-row svg { flex: none; margin-top: 2px; color: currentColor; }
+#app .sys-row-danger {
+  border-color: var(--v-danger);
+  background: color-mix(in srgb, var(--v-danger) 7%, var(--v-surface));
+  color: var(--v-ink-2);
+}
+#app .sys-row-danger svg { color: var(--v-danger); }
+#app .done-row {
+  border-color: var(--v-ok);
+  background: var(--v-ok-surface);
+  color: var(--v-ok);
+  font-weight: 600;
+}
+#app .err-row {
+  border-color: var(--v-danger);
+  background: color-mix(in srgb, var(--v-danger) 7%, var(--v-surface));
+  color: var(--v-danger);
+  font-weight: 600;
+}
+#app .chat > .chat-checkpoints,
+#app .chat > .activity-timeline {
+  background: var(--v-surface);
+  border-color: var(--v-line);
+  border-radius: var(--v-r-md);
+}
+#app .chat > .chat-checkpoints > summary { padding: 9px 12px; }
+#app .chat > .activity-timeline > summary { padding: 10px 14px; }
+#app .chat > .activity-timeline > .activity-body { padding: 10px 14px 14px; }
 #app .inj-warn {
   border: 1px solid #f0dcb4;
   background: #fdf6e7;
@@ -887,7 +1008,6 @@ body,
   word-break: normal;
   min-width: 0;
 }
-#app .msg-block { width: fit-content; max-width: min(92%, 74ch); }
 #app .md-code pre { white-space: pre; overflow: auto; }
 #app .md-table-wrap { max-width: 100%; overflow-x: auto; }
 
@@ -1247,7 +1367,7 @@ body,
 }
 #app .md-link { color: var(--v-accent-deep); }
 #app .md-link-dest { color: var(--v-faint); }
-#app .md-blockquote { border-left: 2px solid var(--v-mint-line); color: var(--v-muted); }
+#app .md-blockquote { border: 1px solid var(--v-mint-line); border-radius: 8px; padding: .35em .8em; color: var(--v-muted); }
 #app .md-table th,
 #app .md-table td { border-color: var(--v-line); }
 #app .md-table th { background: var(--v-surface-2); color: var(--v-ink); }
@@ -2101,27 +2221,27 @@ body,
    reserve composer height. */
 #app .capsule-details { position: relative; flex: none; margin: 0; padding: 0; }
 #app .capsule-details > summary {
-  /* A block summary, not an inline-flex one: text-overflow only ellipsises
-     direct text in a block container, and a flex container would clip the
-     label mid-word instead of showing "…". */
+  /* Same pill as the Study model picker button. A block summary, not an
+     inline-flex one: text-overflow only ellipsises direct text in a block
+     container, and a flex container would clip the label mid-word. */
   display: block;
   max-width: 190px;
-  height: 24px;
-  padding: 0 8px;
-  line-height: 22px;
+  height: 26px;
+  padding: 0 10px;
+  line-height: 24px;
   text-align: center;
   overflow: hidden;
   border: 1px solid var(--v-line);
   border-radius: 999px;
   background: var(--v-surface-2);
-  color: var(--v-muted);
+  color: var(--v-ink-2);
   font-family: var(--v-mono);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: .03em;
   text-overflow: ellipsis;
-  text-transform: uppercase;
   white-space: nowrap;
   cursor: pointer;
+  transition: border-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease), background-color var(--v-dur-quick) var(--v-ease);
 }
 #app .capsule-details > summary::-webkit-details-marker { display: none; }
 #app .capsule-details > summary::marker { content: ""; }
@@ -2131,20 +2251,20 @@ body,
   display: none;
   position: absolute;
   z-index: 60;
-  bottom: calc(100% + 8px);
-  left: 0;
-  right: auto;
-  width: min(340px, calc(100vw - 130px));
+  bottom: calc(100% + 6px);
+  left: auto;
+  right: 0;
+  width: min(430px, calc(100vw - 130px));
   max-height: min(48vh, 340px);
   overflow: auto;
-  padding: 12px;
+  padding: 5px;
   border: 1px solid var(--v-line);
   border-radius: var(--v-r-md);
   background: var(--v-surface);
   box-shadow: var(--v-shadow-lg);
   color: var(--v-ink-2);
   flex-direction: column;
-  gap: 8px;
+  gap: 2px;
 }
 #app .capsule-details[open] > .task-skills-panel { display: flex; }
 #app .task-context-picker > .task-skills-panel { left: auto; right: 0; width: min(430px, calc(100vw - 130px)); }
@@ -2152,10 +2272,72 @@ body,
    chip enough room to stay legible while it still ellipsises in a short
    window; the full label is always the summary's title. */
 #app .task-context-picker > summary { max-width: 250px; }
-#app .capsule-details .task-skills-panel p { margin: 0; font-size: 11.5px; line-height: 1.5; }
-#app .capsule-details .task-skills-panel label { font-size: 11.5px; }
-#app .capsule-details .task-skills-panel label small { font-family: var(--v-mono); font-size: 9.5px; color: var(--v-faint); }
-#app .capsule-details .task-skill-budget input { width: 84px; }
+#app .capsule-details .task-skills-panel p { margin: 0; padding: 6px 9px; font-size: 11.5px; line-height: 1.5; color: var(--v-muted); }
+#app .capsule-details .task-skills-panel > .dim { padding: 6px 9px; font-size: 11.5px; }
+#app .capsule-details .task-skills-panel label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: var(--v-r-sm);
+  color: var(--v-ink-2);
+  font-size: 12px;
+  line-height: 1.35;
+  cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), color var(--v-dur-quick) var(--v-ease);
+}
+#app .capsule-details .task-skills-panel label:hover,
+#app .capsule-details .task-skills-panel label:focus-within { background: var(--v-mint); color: var(--v-accent-deep); }
+#app .capsule-details .task-skills-panel label small { margin-left: auto; font-family: var(--v-mono); font-size: 10.5px; color: var(--v-muted); }
+#app .capsule-details .task-skills-panel label:hover small,
+#app .capsule-details .task-skills-panel label:focus-within small { color: var(--v-accent-deep); }
+#app .capsule-details .task-skills-panel input[type="checkbox"] {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  background: var(--v-surface);
+  border: 1px solid var(--v-line-2);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color var(--v-dur-quick) var(--v-ease), border-color var(--v-dur-quick) var(--v-ease);
+}
+#app .capsule-details .task-skills-panel input[type="checkbox"]:hover { border-color: var(--v-accent); }
+#app .capsule-details .task-skills-panel input[type="checkbox"]:checked { background: var(--v-accent-fill); border-color: var(--v-accent-fill); }
+#app .capsule-details .task-skills-panel input[type="checkbox"]:checked::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border-left: 1.7px solid var(--v-accent-ink);
+  border-bottom: 1.7px solid var(--v-accent-ink);
+  transform: translateY(-1px) rotate(-45deg);
+}
+#app .capsule-details .task-skills-panel input[type="checkbox"]:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 22%, transparent);
+}
+#app .capsule-details .task-skill-budget { justify-content: space-between; gap: 10px; cursor: default; }
+#app .capsule-details .task-skill-budget:hover { background: transparent; color: var(--v-ink-2); }
+#app .capsule-details .task-skill-budget input {
+  width: 84px;
+  min-height: 30px;
+  padding: 4px 8px;
+  background: var(--v-surface);
+  border: 1px solid var(--v-line-2);
+  border-radius: var(--v-r-sm);
+  color: var(--v-ink);
+  font-family: var(--v-ui);
+  font-size: 12px;
+}
+#app .capsule-details .task-skill-budget input:focus {
+  outline: none;
+  border-color: var(--v-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 18%, transparent);
+}
 #app .capsule-details .context-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* ---------- capsule field ---------- */
 
@@ -2264,15 +2446,101 @@ body,
 #app .capsule-stop svg { width: 15px; height: 15px; fill: currentColor; stroke: none; }
 
 /* ---------- capsule menus ---------- */
-
-#app .capsule-menu { min-width: 248px; max-width: min(320px, calc(100vw - 100px)); }
-#app .capsule-menu button { display: flex; align-items: center; gap: 7px; }
+/* The chatbox popup boxes share the Study model picker's listbox language
+   (surface, radius, 2px option gap, 34px rows, mint hover/selected). */
+#app .capsule-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 248px;
+  max-width: min(320px, calc(100vw - 100px));
+  padding: 5px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  box-shadow: var(--v-shadow-lg);
+}
+#app .capsule-menu .menu-head { padding: 6px 9px 4px; }
+#app .capsule-menu .menu-note { padding: 6px 9px; }
+#app .capsule-menu button,
+#app .capsule-menu .capsule-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--v-r-sm);
+  background: transparent;
+  color: var(--v-ink-2);
+  font-family: var(--v-ui);
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+#app .capsule-menu button:hover,
+#app .capsule-menu button:focus-visible,
+#app .capsule-menu .capsule-menu-item:hover,
+#app .capsule-menu .capsule-menu-item:focus-visible,
+#app .capsule-menu .menu-checked {
+  outline: none;
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+}
 #app .capsule-menu button svg { flex: none; color: var(--v-faint); }
-#app .capsule-menu button:hover svg { color: var(--v-accent-deep); }
+#app .capsule-menu button:hover svg,
+#app .capsule-menu button:focus-visible svg,
+#app .capsule-menu .menu-checked svg { color: var(--v-accent-deep); }
+#app .capsule-menu .menu-item-copy { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
 #app .capsule-menu .menu-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#app .capsule-menu .menu-checked { background: var(--v-mint); color: var(--v-accent-deep); }
-#app .capsule-menu-down { top: calc(100% + 6px); bottom: auto; left: 0; }
-#app .capsule-menu-foot { margin-top: 4px; border-top: 1px solid var(--v-line); border-radius: 0 0 7px 7px; }
+#app .capsule-menu .menu-item-copy .menu-item-name { flex: none; font-weight: 600; }
+#app .capsule-menu .menu-item-hint { color: var(--v-muted); font-family: var(--v-mono); font-size: 10.5px; line-height: 1.3; }
+#app .capsule-menu .menu-checked .menu-item-hint { color: var(--v-accent-deep); }
+#app .capsule-menu .menu-checked > svg:last-child { margin-left: auto; }
+#app .capsule-menu .menu-cta { color: var(--v-accent-deep); }
+#app .capsule-menu-down { top: auto; bottom: calc(100% + 8px); left: 0; }
+#app .capsule-menu-foot { margin-top: 4px; border-top: 1px solid var(--v-line); border-radius: 0 0 var(--v-r-sm) var(--v-r-sm); }
+
+/* The slash picker and the chatbox context/skills panels use the same listbox
+   rows as the model picker instead of the legacy styles.css boxes. */
+#app .slash-skill-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow: auto;
+  margin: 0 12px 8px;
+  padding: 5px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  box-shadow: var(--v-shadow-lg);
+}
+#app .slash-skill-picker button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--v-r-sm);
+  background: transparent;
+  color: var(--v-ink-2);
+  text-align: left;
+  cursor: pointer;
+}
+#app .slash-skill-picker button:hover,
+#app .slash-skill-picker button:focus-visible,
+#app .slash-skill-picker .slash-skill-active { outline: none; background: var(--v-mint); color: var(--v-accent-deep); }
+#app .slash-skill-picker .slash-skill-name { font-weight: 600; font-size: 12px; }
+#app .slash-skill-picker button small { color: var(--v-muted); font-family: var(--v-mono); font-size: 10.5px; }
+#app .slash-skill-picker button:hover small,
+#app .slash-skill-picker .slash-skill-active small { color: var(--v-accent-deep); }
+#app .slash-skill-note { padding: 6px 9px; color: var(--v-muted); font-size: 11.5px; }
 
 /* ---------- notifications: no isolated stripe ---------- */
 /* The left-edge accent bar read as a stray colour chip. Status now lives in a
@@ -2662,6 +2930,91 @@ body,
 #app .boot-failure .empty-state {
   max-width: 46ch;
 }
+/* Escalation actions on the boot-failure surface: retry first, then the
+   copy/report pair. A column so narrow windows never truncate the labels. */
+#app .boot-failure-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  margin-top: 4px;
+}
+#app .boot-failure-actions .btn-no,
+#app .boot-failure-actions button { width: 100%; }
+#app .boot-failure-status {
+  max-width: 52ch;
+  margin: 10px auto 0;
+  font-size: 12px;
+  color: var(--v-muted);
+  text-align: center;
+}
+
+/* ---------- critical error dialog ---------- */
+/* The dialog critical errors escalate to (store.toast routes them here).
+   Explains the failure in plain language, keeps the raw error reachable in a
+   collapsed block, and carries the copy-log / report-on-GitHub actions. */
+#app .critical-error-dialog { max-width: 560px; }
+#app .critical-error-body { display: grid; gap: 12px; }
+#app .critical-error-friendly {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--v-text);
+}
+#app .critical-error-raw summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--v-muted);
+  user-select: none;
+}
+#app .critical-error-raw pre {
+  max-height: 180px;
+  overflow: auto;
+  margin-top: 8px;
+  padding: 10px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: var(--v-surface-2);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--v-text);
+}
+#app .critical-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#app .critical-error-privacy,
+#app .critical-error-status {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--v-muted);
+  overflow-wrap: anywhere;
+}
+#app .critical-error-status { color: var(--v-text); }
+
+/* ---------- explanatory error toasts ---------- */
+/* Error toasts carry a classifier-written explanation under the original
+   message: what happened in plain language, then the fix steps when the error
+   is a common one. Non-error toasts render exactly as before. */
+#app .toast .toast-text { display: grid; gap: 3px; }
+#app .toast .toast-text-main { display: block; }
+#app .toast .toast-help-friendly {
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: inherit;
+  opacity: 0.95;
+}
+#app .toast .toast-help-fix {
+  display: block;
+  font-size: 11px;
+  line-height: 1.4;
+  color: inherit;
+  opacity: 0.78;
+}
 
 /* Provider type sub-tabs (Browser sign-in / API providers). */
 #app .settings-subtabs {
@@ -2694,6 +3047,116 @@ body,
   outline: 2px solid var(--v-accent);
   outline-offset: 1px;
 }
+
+/* Shared themed combobox (components/ui/Combobox.tsx): an editable input
+   with a Verde listbox popup. Replaces native datalist / select popups where
+   the choices must follow the theme (for example API model ids). */
+#app .ui-combobox {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+#app .ui-combobox.grow { flex: 1 1 200px; }
+#app .ui-combobox > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  padding-right: 32px;
+}
+#app .ui-combobox > input:disabled { opacity: .55; cursor: not-allowed; }
+#app .ui-combobox-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--v-r-sm);
+  background: transparent;
+  color: var(--v-muted);
+  cursor: pointer;
+}
+#app .ui-combobox-toggle:hover:not(:disabled) { color: var(--v-accent-deep); background: var(--v-mint); }
+#app .ui-combobox-toggle:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 1px; }
+#app .ui-combobox-toggle:disabled { opacity: .55; cursor: not-allowed; }
+#app .ui-combobox-toggle svg { transition: transform var(--v-dur-quick) var(--v-ease); }
+#app .ui-combobox.open .ui-combobox-toggle svg { transform: rotate(180deg); color: var(--v-accent-deep); }
+#app .ui-combobox-list {
+  position: absolute;
+  z-index: 60;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 4px);
+  min-width: 230px;
+  max-height: 250px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+  color: var(--v-ink);
+  box-shadow: var(--v-shadow-lg);
+}
+#app .ui-combobox-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--v-r-sm);
+  background: transparent;
+  color: var(--v-ink-2);
+  font: 12px/1.35 var(--v-mono);
+  text-align: left;
+  cursor: pointer;
+}
+#app .ui-combobox-option:hover,
+#app .ui-combobox-option.active,
+#app .ui-combobox-option.selected {
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+}
+#app .ui-combobox-option-text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#app .ui-combobox-option-meta { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+#app .ui-combobox-tags { display: inline-flex; align-items: center; gap: 4px; }
+#app .ui-combobox-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 18px;
+  padding: 1px 6px;
+  border: 1px solid var(--v-line);
+  border-radius: 999px;
+  background: var(--v-surface-2);
+  color: var(--v-ink-2);
+  font: 600 9px/1.2 var(--v-mono);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+#app .ui-combobox-tag.tag-vision {
+  border-color: var(--v-mint-line);
+  background: var(--v-mint);
+  color: var(--v-accent-deep);
+}
+#app .ui-combobox-tag.tag-reasoning {
+  border-color: var(--v-line-2);
+  background: var(--v-surface);
+  color: var(--v-ink);
+}
+#app .ui-combobox-option svg { flex: none; }
+#app .ui-combobox-empty { padding: 8px 9px; color: var(--v-muted); font-size: 11.5px; line-height: 1.45; }
 
 /* API providers. Status text is metadata only: no key or reply text appears. */
 #app .api-providers .api-note {
@@ -2810,6 +3273,9 @@ body,
 }
 #app .btn-quiet:hover { border-color: var(--v-mint-line); background: var(--v-surface-2); }
 #app .btn-quiet:disabled { opacity: .55; cursor: progress; }
+/* Selected state for quiet toggles (Languages pane filters, translate view
+   switch): the shared selected treatment from DESIGN.md §7. */
+#app .btn-quiet.active { background: var(--v-mint); border-color: var(--v-mint-line); color: var(--v-accent-deep); }
 
 #app .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 #app .card-head h3 { margin: 0 0 3px; color: var(--v-ink); font: 600 13.5px/1.3 var(--v-display); }
@@ -3038,27 +3504,252 @@ body,
 #app .browser-note p:last-child { margin-bottom: 0; }
 
 /* ---------- tools / marketplace ---------- */
+/* Marketplace (Tools) uses the shared page grammar: bordered tabs, hairline
+   cards, token fields, status chips and the shared empty state. Everything is
+   scoped under .marketplace-pane so Settings -> Skills keeps its own rhythm. */
+#app .marketplace-pane .market-tabs { margin: 0 0 16px; }
+#app .market-stack { gap: 16px; }
+/* Both tabs live in the same stack; the display rule on .page-stack otherwise
+   overrides the user-agent [hidden] rule and shows both panels at once. */
+#app .marketplace-pane [role="tabpanel"][hidden] { display: none !important; }
+#app .market-card { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+#app .market-card-head { align-items: flex-start; gap: 14px; }
+#app .market-card-head h3 { margin: 0; color: var(--v-ink); font: 600 14px/1.3 var(--v-display); }
+#app .market-card-sub { max-width: 74ch; margin: 4px 0 0; color: var(--v-muted); font-size: 11.5px; line-height: 1.55; }
+#app .market-card-sub code {
+  padding: 1px 5px;
+  border: 1px solid var(--v-line);
+  border-radius: 5px;
+  background: var(--v-surface-2);
+  color: var(--v-ink-2);
+  font-family: var(--v-mono);
+  font-size: 10.5px;
+}
+#app .market-card-chip { flex: none; }
+#app .market-card-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
-#app .marketplace-pane .marketplace-tabs { gap: 24px; margin: 0 0 16px; border-bottom: 1px solid var(--v-line); }
-#app .marketplace-pane .marketplace-tabs button { padding: 9px 1px; color: var(--v-muted); border-bottom: 2px solid transparent; font-size: 11.5px; }
-#app .marketplace-pane .marketplace-tabs button.active { color: var(--v-accent-deep); border-color: var(--v-accent); font-weight: 650; }
-#app .marketplace-pane .skill-import-fields input,
-#app .marketplace-pane .skill-import-fields select,
-#app .marketplace-pane .skills-filters input,
-#app .marketplace-pane .skills-filters select {
-  background: var(--v-surface);
+#app .market-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--v-warn) 34%, var(--v-line));
+  border-radius: var(--v-r-sm);
+  background: color-mix(in srgb, var(--v-warn) 9%, var(--v-surface));
+  color: var(--v-ink-2);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+#app .market-note b { color: var(--v-ink); font-weight: 600; }
+#app .market-note-icon { display: inline-flex; flex: none; margin-top: 1px; color: var(--v-warn); }
+#app .market-note-warn { border-color: color-mix(in srgb, var(--v-danger) 30%, var(--v-line)); background: color-mix(in srgb, var(--v-danger) 8%, var(--v-surface)); }
+#app .market-note-warn .market-note-icon { color: var(--v-danger); }
+
+#app .market-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+  align-items: end;
+}
+#app .market-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+#app .market-field > span:not(.sr-only) {
+  color: var(--v-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+#app .market-field-wide { grid-column: 1 / -1; }
+#app .market-field-action { align-items: flex-end; justify-self: end; }
+#app .marketplace-pane .market-field input,
+#app .marketplace-pane .market-field select,
+#app .marketplace-pane .market-filter-search input,
+#app .marketplace-pane .market-filter-select select {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 10px;
   border: 1px solid var(--v-line-2);
+  border-radius: var(--v-r-sm);
+  outline: none;
+  background: var(--v-surface);
   color: var(--v-ink);
-  border-radius: 8px;
+  font-family: var(--v-ui);
+  font-size: 12px;
+  line-height: 1.4;
+  transition: border-color var(--v-dur-quick) var(--v-ease), box-shadow var(--v-dur-quick) var(--v-ease);
 }
-#app .marketplace-pane .skill-import-fields input:focus,
-#app .marketplace-pane .skill-import-fields select:focus,
-#app .marketplace-pane .skills-filters input:focus,
-#app .marketplace-pane .skills-filters select:focus {
+#app .marketplace-pane .market-field input::placeholder,
+#app .marketplace-pane .market-filter-search input::placeholder { color: var(--v-faint); }
+#app .marketplace-pane .market-field input:hover:not(:disabled),
+#app .marketplace-pane .market-field select:hover:not(:disabled) { border-color: var(--v-line-2); }
+#app .marketplace-pane .market-field input:focus,
+#app .marketplace-pane .market-field select:focus,
+#app .marketplace-pane .market-filter-search:focus-within,
+#app .marketplace-pane .market-filter-select select:focus {
   border-color: var(--v-accent);
-  outline: 0;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 10%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--v-accent) 18%, transparent);
 }
+#app .marketplace-pane .market-field input:disabled,
+#app .marketplace-pane .market-field select:disabled { opacity: .55; cursor: not-allowed; }
+#app .marketplace-pane .market-field select,
+#app .marketplace-pane .market-filter-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--v-muted) 50%),
+    linear-gradient(135deg, var(--v-muted) 50%, transparent 50%);
+  background-position: calc(100% - 16px) 50%, calc(100% - 11px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+#app .market-footnote { color: var(--v-faint); font-size: 10.5px; line-height: 1.5; }
+
+#app .market-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 2px 0 0;
+  padding: 14px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface-2);
+  overflow-wrap: anywhere;
+}
+#app .market-preview-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+#app .market-preview-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+#app .market-preview-copy h4 { margin: 0; color: var(--v-ink); font: 600 13.5px/1.3 var(--v-display); }
+#app .market-preview-copy p { margin: 0; color: var(--v-muted); font-size: 11.5px; line-height: 1.5; }
+#app .market-preview-chip { flex: none; }
+#app .market-meta { display: grid; gap: 7px; margin: 0; }
+#app .market-meta > div { display: grid; grid-template-columns: 86px minmax(0, 1fr); gap: 10px; align-items: baseline; }
+#app .market-meta dt { color: var(--v-faint); font: 9.5px/1.5 var(--v-mono); letter-spacing: .04em; text-transform: uppercase; }
+#app .market-meta dd { margin: 0; color: var(--v-ink-2); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
+#app .market-diff { display: flex; flex-direction: column; gap: 8px; }
+#app .market-diff h4 { margin: 0; color: var(--v-ink); font-size: 12px; font-weight: 600; }
+#app .market-diff .skill-diff-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#app .marketplace-pane .skill-diff-columns pre,
+#app .marketplace-pane .skill-markdown-preview,
+#app .marketplace-pane .skill-inspect pre {
+  max-height: 360px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-sm);
+  background: var(--v-surface);
+  color: var(--v-ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--v-mono);
+  font-size: 11px;
+  line-height: 1.55;
+}
+#app .marketplace-pane .skill-diff-columns pre b { display: block; margin-bottom: 6px; color: var(--v-ink); font-family: var(--v-ui); font-size: 11px; font-weight: 600; }
+#app .market-details { border: 1px solid var(--v-line); border-radius: var(--v-r-sm); background: var(--v-surface); overflow: hidden; }
+#app .market-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  color: var(--v-ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+#app .market-details > summary::-webkit-details-marker { display: none; }
+#app .market-details > summary::after { content: "›"; margin-left: auto; color: var(--v-faint); font-size: 15px; line-height: 1; transition: transform var(--v-dur-quick) var(--v-ease); }
+#app .market-details[open] > summary::after { transform: rotate(90deg); }
+#app .market-details > summary:hover { background: var(--v-mint); color: var(--v-accent-deep); }
+#app .market-details .skill-markdown-preview { border: 0; border-top: 1px solid var(--v-line); border-radius: 0; }
+#app .market-preview-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+#app .market-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 0; }
+#app .market-filter-search { flex: 1 1 220px; min-width: 170px; height: 36px; }
+#app .market-filter-search input { height: 100%; padding: 0; border: 0; background: transparent; box-shadow: none; }
+#app .market-filter-search input:focus { box-shadow: none; }
+#app .market-filter-select { flex: 0 1 170px; min-width: 140px; }
+#app .market-filter-select select { min-height: 36px; }
+#app .market-skill-rows { display: flex; flex-direction: column; }
+#app .marketplace-pane .installed-skill { padding: 12px 2px; border-top: 1px solid var(--v-line); gap: 10px 12px; }
+#app .marketplace-pane .installed-skill:first-child { border-top: 0; padding-top: 2px; }
+#app .marketplace-pane .installed-skill-info { gap: 3px; }
+#app .marketplace-pane .installed-skill-title { gap: 7px; }
+#app .marketplace-pane .installed-skill-info b { color: var(--v-ink); font-size: 12.5px; }
+#app .marketplace-pane .installed-skill-info span,
+#app .marketplace-pane .installed-skill-info small { color: var(--v-muted); font-size: 11px; line-height: 1.45; }
+#app .marketplace-pane .installed-skill-info .modified-warning { color: var(--v-warn); }
+#app .marketplace-pane .installed-skill-actions { gap: 6px; justify-content: flex-end; }
+#app .marketplace-pane .installed-skill-actions label { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 4px; color: var(--v-muted); font-size: 11px; cursor: pointer; }
+#app .marketplace-pane .installed-skill-actions .ghost { min-height: 30px; padding: 0 9px; border-radius: var(--v-r-sm); color: var(--v-ink-2); font-size: 11px; }
+#app .marketplace-pane .installed-skill-actions .ghost:hover { background: var(--v-surface-2); color: var(--v-ink); }
+#app .marketplace-pane .installed-skill-actions .ghost.danger { color: var(--v-danger); }
+#app .marketplace-pane .installed-skill-actions .ghost.danger:hover { background: color-mix(in srgb, var(--v-danger) 10%, transparent); }
+#app .marketplace-pane .skill-inspect { width: 100%; }
+#app .marketplace-pane .skill-inspect > b { display: block; margin-bottom: 5px; color: var(--v-faint); font: 9.5px/1.5 var(--v-mono); letter-spacing: .04em; text-transform: uppercase; }
+#app .marketplace-pane .market-empty { align-items: center; padding: 26px 14px; border: 1px dashed var(--v-line-2); border-radius: var(--v-r-md); text-align: center; }
+#app .marketplace-pane .market-empty .empty-state { align-items: center; text-align: center; }
+
+#app .market-sources { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#app .market-source-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface-2);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--v-dur-quick) var(--v-ease), background-color var(--v-dur-quick) var(--v-ease);
+}
+#app .market-source-tile:hover { border-color: var(--v-mint-line); background: var(--v-mint); }
+#app .market-source-tile:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 2px; }
+#app .market-source-icon { display: grid; place-items: center; width: 32px; height: 32px; margin-bottom: 3px; border-radius: 9px; background: var(--v-mint); color: var(--v-accent-deep); }
+#app .market-source-tile:hover .market-source-icon { background: var(--v-surface); }
+#app .market-source-tile b { color: var(--v-ink); font-size: 12.5px; }
+#app .market-source-tile .market-source-desc { color: var(--v-muted); font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
+#app .market-source-tile small { display: inline-flex; align-items: center; gap: 3px; margin-top: 3px; color: var(--v-accent-deep); font-size: 10.5px; font-weight: 600; }
+
+#app .market-adapter-list { display: flex; flex-direction: column; }
+#app .market-adapter-row { display: flex; align-items: center; gap: 11px; padding: 11px 2px; border-top: 1px solid var(--v-line); }
+#app .market-adapter-row:first-child { border-top: 0; padding-top: 2px; }
+#app .market-adapter-icon { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 9px; background: var(--v-mint); color: var(--v-accent-deep); }
+#app .market-adapter-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+#app .market-adapter-title { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+#app .market-adapter-title b { color: var(--v-ink); font-size: 12.5px; }
+#app .market-adapter-chip { flex: none; font-size: 9.5px; }
+#app .market-adapter-url { color: var(--v-muted); font-family: var(--v-mono); font-size: 10.5px; overflow-wrap: anywhere; }
+
+#app .market-inspector-steps { display: flex; flex-direction: column; gap: 12px; }
+#app .market-steps { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+#app .market-step { display: flex; align-items: center; gap: 11px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--v-line); border-radius: var(--v-r-sm); background: var(--v-surface-2); }
+#app .market-step-num { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 999px; background: var(--v-mint); color: var(--v-accent-deep); font: 600 10.5px var(--v-mono); }
+#app .market-step-copy { display: flex; flex-direction: column; gap: 1px; flex: 1 1 160px; min-width: 0; }
+#app .market-step-copy b { color: var(--v-ink); font-size: 12px; }
+#app .market-step-copy span { color: var(--v-muted); font-size: 11px; line-height: 1.4; }
+#app .market-captured { display: flex; flex-direction: column; gap: 5px; }
+#app .market-captured-head { color: var(--v-faint); font: 9.5px/1.5 var(--v-mono); letter-spacing: .04em; text-transform: uppercase; }
+#app .market-captured-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--v-line); border-radius: var(--v-r-sm); background: var(--v-surface); }
+#app .market-captured-kind { flex: none; }
+#app .market-captured-row code { min-width: 0; color: var(--v-ink-2); font-family: var(--v-mono); font-size: 10.5px; overflow-wrap: anywhere; }
+
+@media (max-width: 767px) {
+  #app .market-form-grid,
+  #app .market-sources,
+  #app .market-diff .skill-diff-columns { grid-template-columns: minmax(0, 1fr); }
+  #app .market-field-action { justify-self: stretch; }
+  #app .market-field-action > :last-child { width: 100%; }
+  #app .market-meta > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  #app .marketplace-pane .installed-skill-actions { justify-content: flex-start; }
+  #app .market-filter-select { flex: 1 1 100%; }
+}
+
 #app .rail-view-all {
   display: flex;
   align-items: center;
@@ -3163,9 +3854,12 @@ body,
   border-color: var(--v-line);
 }
 #app .settings-nav button.active {
+  /* Same sliding-box contract as the rail: the mint fill and hairline are
+   * painted by .settings-nav > .motion-selection-box (motion.css); the row
+   * keeps its text state (accent-deep + weight) with motion reduced or off. */
   color: var(--v-accent-deep);
-  background: var(--v-mint);
-  border-color: var(--v-mint-line);
+  background: transparent;
+  border-color: transparent;
   font-weight: 600;
 }
 #app .settings-nav button:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 1px; }
@@ -3671,7 +4365,7 @@ body,
   font: 600 20px/1.15 var(--v-display);
   letter-spacing: -.03em;
 }
-/* Pre-beta tag sits beside the version, in accent ink on a mint fill so it
+/* Beta (stable) tag sits beside the version, in accent ink on a mint fill so it
    reads as a status label rather than part of the version string. */
 #app .about-prerelease {
   flex: none;
@@ -3685,6 +4379,33 @@ body,
   text-transform: uppercase;
 }
 #app .about-version small { color: var(--v-muted); font-size: 9.5px; line-height: 1.4; }
+/* Update check (About): a quiet block under the version number. Status text
+   carries the SVG result icon; the button re-runs or opens the release page. */
+#app .about-update {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--v-line);
+}
+#app .about-update-button { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; }
+#app .about-update-status { display: inline-flex; align-items: center; gap: 6px; color: var(--v-ink-2); font-size: 11px; font-weight: 600; }
+#app .about-update[data-kind="available"] .about-update-status { color: var(--v-accent-deep); }
+#app .about-update[data-kind="error"] .about-update-status { color: #e0705f; font-weight: 500; }
+#app .about-update-notes summary { cursor: pointer; color: var(--v-muted); font-size: 10px; user-select: none; }
+#app .about-update-notes p {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--v-line);
+  border-radius: 8px;
+  background: var(--v-surface-2);
+  color: var(--v-muted);
+  font-size: 10px;
+  line-height: 1.5;
+  max-height: 130px;
+  overflow: auto;
+}
 
 #app .about-grid {
   display: grid;
@@ -4399,7 +5120,8 @@ body,
 #app .legal-document-body .md-blockquote {
   margin: 12px 0;
   padding: 10px 12px;
-  border-left: 3px solid var(--v-warn);
+  border: 1px solid var(--v-warn);
+  border-radius: var(--v-r-sm);
   background: var(--v-stage);
   color: var(--v-muted);
   font-size: 12.5px;
@@ -4407,6 +5129,10 @@ body,
 #app .legal-document-body .md-link-dest { color: var(--v-muted); word-break: break-all; }
 
 #app .legal-inventory-summary { margin: 0 0 12px; color: var(--v-muted); font-size: 12.5px; line-height: 1.55; }
+#app .legal-sources { margin: 0 0 16px; padding: 12px; border: 1px solid var(--v-line); border-radius: var(--v-r-sm); background: var(--v-surface); }
+#app .legal-sources h4 { margin: 0 0 6px; color: var(--v-ink); font-family: var(--v-mono); font-size: 12px; }
+#app .legal-sources .legal-inventory-summary { margin-bottom: 8px; }
+#app .legal-sources-list { display: flex; flex-direction: column; gap: 8px; }
 #app .legal-inventory-controls { display: flex; gap: 8px; align-items: center; }
 #app .legal-inventory-controls input { min-width: 0; }
 #app .legal-inventory-controls select { max-width: 210px; }
@@ -4445,3 +5171,118 @@ body,
 #app .legal-show-more { margin: 12px 0 4px; align-self: flex-start; }
 #app .legal-empty { margin: 10px 0; padding: 12px; border: 1px dashed var(--v-line); border-radius: var(--v-r-sm); color: var(--v-muted); font-size: 12.5px; }
 #app .legal-open-button { margin-top: 8px; min-height: 26px; font-size: 11.5px; }
+
+/* Settings cards: one card language for every settings page, introduced by
+ * the Optimizations remake and then generalized (v2.7.0) so Sounds, Context,
+ * Safety & Data, Developer and the rest use the same anatomy. One card per
+ * setting: icon, title, a single line of copy, and the control itself. Reuses
+ * the shared switch anatomy (.editor-switch), the shared SegmentedControl and
+ * the shared field-row grid; the rules here are only the card grid and its
+ * local accents. Selectors are deliberately unscoped so any settings section
+ * can opt in with <div class="opt-grid">. */
+#app .opt-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+#app .opt-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--v-line);
+  border-radius: var(--v-r-md);
+  background: var(--v-surface);
+}
+
+#app .opt-card-wide { grid-column: 1 / -1; }
+
+#app .opt-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+#app .opt-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--v-r-sm);
+  background: color-mix(in srgb, var(--v-accent) 9%, var(--v-surface));
+  color: var(--v-accent-deep);
+}
+
+#app .opt-card-copy { flex: 1 1 auto; min-width: 0; }
+
+#app .opt-card-copy h4 {
+  margin: 0 0 3px;
+  color: var(--v-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#app .opt-card-copy p {
+  margin: 0;
+  color: var(--v-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+#app .opt-card-head .editor-switch { margin-top: 2px; }
+
+#app .opt-hint {
+  margin: 0;
+  color: var(--v-faint);
+  font-size: 11.5px;
+}
+
+#app .opt-segmented { align-self: flex-start; }
+
+#app .opt-stepper {
+  flex: none;
+  align-self: center;
+  gap: 6px;
+}
+
+#app .opt-stepper input {
+  width: 92px;
+  font-family: var(--v-mono);
+  font-size: 12px;
+}
+
+#app .opt-unit {
+  color: var(--v-muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+/* Field rows inside a card: the settings-panel grid still applies, but the
+ * card already draws the frame, so rows separate by spacing instead of rules
+ * and start flush with the copy above them. */
+#app .opt-card .field-row { border-top: 0; padding: 2px 0; }
+#app .opt-card .field-row + .field-row { margin-top: 6px; }
+#app .opt-card .field-row > textarea { max-width: none; }
+
+/* A small labelled divider inside a wide card that packs several related
+ * rows (Context budget, Execution limits). */
+#app .opt-subhead {
+  margin: 2px 0 0;
+  color: var(--v-faint);
+  font-family: var(--v-mono);
+  font-size: 10px;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+/* Stacked rows that are not label/control pairs (event sound pickers, the
+ * folder buttons) keep breathing room inside the card. */
+#app .opt-card .sound-events .field-row,
+#app .opt-card .provider-field { padding: 9px 0; }
+#app .opt-card .sound-events .field-row + .field-row { margin-top: 0; border-top: 1px solid var(--v-line); }
+
+@media (max-width: 720px) {
+  #app .opt-grid { grid-template-columns: 1fr; }
+}

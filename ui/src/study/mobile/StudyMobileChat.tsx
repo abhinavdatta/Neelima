@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../components/Icon";
-import { ChatMarkdown } from "../../components/ChatMarkdown";
+import { RichMessage } from "../../rich/RichMessage";
 import { StudyModelPicker } from "../StudyModelPicker";
 import type { StudyConversation, StudyDocument, StudySubject } from "../studyData";
 import type { StudyProviderOption } from "../studyChat";
@@ -196,7 +196,7 @@ export function StudyMobileChat({
                         <p>{message.text}</p>
                       </div>
                     ) : (
-                      <ChatMarkdown text={message.text} />
+                      <RichMessage text={message.text} messageId={`study-m-${message.id}`} source="assistant" />
                     )}
                   </div>
                 ),

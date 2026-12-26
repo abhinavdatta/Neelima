@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use crate::providers::LocalTarget;
-use crate::settings::ApiProviderCfg;
+use crate::providers::{LocalTarget, ScreenshotImage};
+use crate::settings::{ApiProviderCfg, ModelRef};
 
 /// Hard cap on configured API providers. Keeps settings, the provider menu and
 /// the secrets file bounded.
@@ -40,7 +40,127 @@ const MAX_HTTP_BODY: usize = 2 * 1024 * 1024;
 const MAX_SSE_LINE: usize = 256 * 1024;
 /// Hard cap for one assistant reply. A runaway stream is ended and reported
 /// instead of being accumulated into the agent transcript.
+/// Hard cap for one assistant reply. A runaway stream is ended and reported
+/// instead of being accumulated into the agent transcript.
 const MAX_REPLY_BYTES: usize = 4 * 1024 * 1024;
+
+/// One model discovered for a provider, cached on disk with a last-sync
+/// stamp and a staleness marker so the picker never shows a stale list
+/// without an explicit refresh.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelRecord {
+    pub provider_id: String,
+    pub slug: String,
+    pub name: String,
+    pub synced_at: u64,
+    pub stale: bool,
+}
+
+/// On-disk model catalogue cache, one file in the app config dir.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ModelCatalogue {
+    pub entries: Vec<ModelRecord>,
+}
+
+impl ModelCatalogue {
+    pub fn entry(&self, provider_id: &str, slug: &str) -> Option<&ModelRecord> {
+        self.entries
+            .iter()
+            .find(|e| e.provider_id == provider_id && e.slug == slug)
+    }
+
+    pub fn for_provider(&self, provider_id: &str) -> Vec<&ModelRecord> {
+        self.entries
+            .iter()
+            .filter(|e| e.provider_id == provider_id)
+            .collect()
+    }
+
+    pub fn is_stale(&self, max_age_secs: u64) -> bool {
+        let now = now_secs();
+        self.entries.iter().any(|e| {
+            e.stale || now.saturating_sub(e.synced_at) > max_age_secs
+        })
+    }
+}
+
+/// Seconds since the UNIX epoch, used for last-sync stamps on catalogue
+/// entries so the picker can show freshness and staleness without a network
+/// round trip.
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// On-disk cache of discovered models, one file in the app config dir.
+/// Entries carry a `synced_at` stamp and a `stale` marker so the picker never
+/// presents a stale list as current without an explicit refresh.
+pub struct ModelCatalogueStore {
+    path: PathBuf,
+}
+
+impl ModelCatalogueStore {
+    pub fn new(config_dir: &Path) -> Self {
+        Self {
+            path: config_dir.join("model-catalogue.json"),
+        }
+    }
+
+    pub fn load(&self) -> Result<ModelCatalogue, String> {
+        match std::fs::read(&self.path) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| format!("the model catalogue could not be read ({e})")),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(ModelCatalogue::default()),
+            Err(e) => Err(format!("the model catalogue could not be read ({e})")),
+        }
+    }
+
+    pub fn save(&self, catalogue: &ModelCatalogue) -> Result<(), String> {
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = serde_json::to_vec(catalogue).map_err(|e| e.to_string())?;
+        let tmp = self
+            .path
+            .with_extension(format!("json.{}.tmp", uuid::Uuid::new_v4().simple()));
+        use std::io::Write as _;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut handle = match options.open(&tmp) {
+            Ok(handle) => handle,
+            Err(e) => return Err(format!("could not create the model catalogue: {e}")),
+        };
+        if let Err(e) = handle.write_all(&bytes).and_then(|_| handle.sync_all()) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("could not write the model catalogue: {e}"));
+        }
+        drop(handle);
+        if let Err(e) = std::fs::rename(&tmp, &self.path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("could not replace the model catalogue: {e}"));
+        }
+        Ok(())
+    }
+
+    /// Stamp every entry for `provider_id` with the current time and clear its
+    /// staleness marker, then persist.
+    pub fn mark_synced(
+        &self,
+        provider_id: &str,
+        catalogue: &mut ModelCatalogue,
+    ) -> Result<(), String> {
+        let now = now_secs();
+        for entry in catalogue.entries.iter_mut() {
+            if entry.provider_id == provider_id {
+                entry.synced_at = now;
+                entry.stale = false;
+            }
+        }
+        self.save(catalogue)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApiKind {
@@ -255,7 +375,7 @@ pub fn dev_loopback_endpoint(parsed: &tauri::Url) -> bool {
         .unwrap_or(false)
 }
 
-fn ip_is_public(ip: IpAddr) -> bool {
+pub(crate) fn ip_is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => ipv4_is_public(v4),
         IpAddr::V6(v6) => ipv6_is_public(v6),
@@ -338,22 +458,38 @@ pub fn validate_config(mut cfg: ApiProviderCfg) -> Result<ApiProviderCfg, String
     let base = effective_base_url(&cfg)?;
     cfg.base_url = Some(base);
 
-    cfg.model = match cfg.model.as_deref().map(str::trim) {
-        None | Some("") => None,
-        Some(model) => {
-            if model.chars().count() > 160
-                || model.contains("..")
-                || model.chars().any(|c| {
-                    c.is_control()
-                        || c.is_whitespace()
-                        || !(c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '/' | ':'))
-                })
-            {
-                return Err("the model name is invalid".into());
-            }
-            Some(model.to_string())
+    let mut models = BTreeMap::new();
+    for (mode, mref) in std::mem::take(&mut cfg.models) {
+        let mode = mode.trim();
+        if mode.is_empty() || mode.chars().count() > 32 {
+            return Err("the mode name is invalid".into());
         }
-    };
+        let slug = mref.slug.trim();
+        if slug.is_empty() {
+            continue; // no selection for this mode
+        }
+        if slug.chars().count() > 160
+            || slug.contains("..")
+            || slug.chars().any(|c| {
+                c.is_control()
+                    || c.is_whitespace()
+                    || !(c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '/' | ':'))
+            })
+        {
+            return Err("the model name is invalid".into());
+        }
+        let thinking = if let Some(t) = &mref.thinking {
+            let t = t.trim();
+            if t.is_empty() || t.chars().count() > 64 || t.chars().any(char::is_control) {
+                return Err(format!("mode {mode}: the thinking profile is invalid").into());
+            }
+            Some(t.to_string())
+        } else {
+            None
+        };
+        models.insert(mode.to_string(), ModelRef { slug: slug.to_string(), thinking });
+    }
+    cfg.models = models;
     if let Some(tokens) = cfg.max_tokens {
         if !(256..=65_536).contains(&tokens) {
             return Err("max output tokens must be 256–65536".into());
@@ -374,7 +510,7 @@ pub fn redacted(cfg: &ApiProviderCfg, has_key: bool) -> Value {
         "kind": cfg.kind,
         "name": cfg.name,
         "base_url": cfg.base_url,
-        "model": cfg.model,
+        "model": cfg.models.values().next().map(|m| m.slug.as_str()),
         "max_tokens": cfg.max_tokens,
         "timeout_secs": cfg.timeout_secs,
         "has_key": has_key,
@@ -566,7 +702,7 @@ fn from_hex(text: &str) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(windows)]
-fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -606,7 +742,7 @@ fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(windows)]
-fn unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
     use windows_sys::Win32::Foundation::LocalFree;
     use windows_sys::Win32::Security::Cryptography::{
         CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
@@ -646,12 +782,12 @@ fn unprotect(blob: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 #[cfg(not(windows))]
-fn protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(_plain: &[u8]) -> Result<Vec<u8>, String> {
     Err("secure API-key storage is implemented with Windows DPAPI in this build".into())
 }
 
 #[cfg(not(windows))]
-fn unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn unprotect(_blob: &[u8]) -> Result<Vec<u8>, String> {
     Err("secure API-key storage is implemented with Windows DPAPI in this build".into())
 }
 
@@ -681,7 +817,7 @@ impl ApiProbe {
 /// Build an HTTPS client for `base`, rejecting private/loopback DNS answers and
 /// pinning the resolved address for this client. A per-request client keeps the
 /// pinning scoped to one call instead of trusting a DNS lookup made earlier.
-async fn safe_client(base: &str, timeout_secs: u64) -> Result<(reqwest::Client, String), String> {
+pub(crate) async fn safe_client(base: &str, timeout_secs: u64) -> Result<(reqwest::Client, String), String> {
     let parsed = tauri::Url::parse(base).map_err(|_| "the API endpoint is not a valid URL")?;
     // The bundled mock API is the one exception to HTTPS-only, and only in a
     // debug build on a loopback host; see `dev_loopback_endpoint`.
@@ -730,7 +866,7 @@ async fn safe_client(base: &str, timeout_secs: u64) -> Result<(reqwest::Client, 
     Ok((client, base.trim_end_matches('/').to_string()))
 }
 
-fn auth_request(
+pub(crate) fn auth_request(
     request: reqwest::RequestBuilder,
     kind: ApiKind,
     key: &str,
@@ -748,7 +884,7 @@ fn auth_request(
     }
 }
 
-fn describe_http_error(code: u16, body: &[u8]) -> String {
+pub(crate) fn describe_http_error(code: u16, body: &[u8]) -> String {
     let snippet = String::from_utf8_lossy(&body[..body.len().min(MAX_ERROR_BODY)]);
     let lower = snippet.to_ascii_lowercase();
     let reason = if code == 401 || code == 403 {
@@ -915,7 +1051,7 @@ fn parse_models(kind: ApiKind, body: &[u8]) -> Result<Vec<String>, String> {
     Ok(models)
 }
 
-fn bounded(message: &str) -> String {
+pub(crate) fn bounded(message: &str) -> String {
     message.chars().take(300).collect()
 }
 
@@ -954,6 +1090,8 @@ async fn read_bounded(response: reqwest::Response, limit: usize) -> Result<Vec<u
 pub struct ApiProvider {
     target: LocalTarget,
     cfg: ApiProviderCfg,
+    /// Mode whose model is used for requests (`coding`, `study`, …).
+    mode: String,
     key: String,
     base: String,
     messages: Arc<Mutex<Vec<Value>>>,
@@ -961,12 +1099,25 @@ pub struct ApiProvider {
 }
 
 impl ApiProvider {
-    pub fn new(target: LocalTarget, cfg: ApiProviderCfg, key: String) -> Result<Self, String> {
+    pub fn new(
+        target: LocalTarget,
+        cfg: ApiProviderCfg,
+        key: String,
+        mode: impl Into<String>,
+    ) -> Result<Self, String> {
         let cfg = validate_config(cfg)?;
         let base = effective_base_url(&cfg)?;
+        let mode = mode.into();
+        if !cfg.models.contains_key(&mode) && cfg.models.is_empty() {
+            return Err(
+                "no model selected for this API provider — choose one in Settings → Providers → API providers"
+                    .into(),
+            );
+        }
         Ok(Self {
             target,
             cfg,
+            mode,
             key,
             base,
             messages: Arc::new(Mutex::new(Vec::new())),
@@ -978,12 +1129,22 @@ impl ApiProvider {
         format!("api:{}", self.cfg.id)
     }
 
+    fn model_slug(&self) -> String {
+        self.cfg
+            .models
+            .get(&self.mode)
+            .map(|m| m.slug.clone())
+            .or_else(|| self.cfg.models.values().next().map(|m| m.slug.clone()))
+            .unwrap_or_default()
+    }
+
     pub fn describe(&self) -> String {
         format!(
-            "api:{} {} [{}]",
+            "api:{} {} [{}] mode={}",
             self.cfg.kind,
             self.cfg.base_url.as_deref().unwrap_or("(no endpoint)"),
-            self.cfg.model.clone().unwrap_or_default()
+            self.model_slug(),
+            self.mode
         )
     }
 
@@ -1038,6 +1199,18 @@ impl ApiProvider {
         task_id: &str,
         text: &crate::outbound::Reviewed,
     ) -> Result<(), String> {
+        self.send_with_images(task_id, text, &[]).await
+    }
+
+    /// Queue one user message, optionally with screenshot images. Images stay
+    /// attached to this message; `build_chat_request` serialises them in each
+    /// provider family's multimodal format.
+    pub async fn send_with_images(
+        &mut self,
+        task_id: &str,
+        text: &crate::outbound::Reviewed,
+        images: &[ScreenshotImage],
+    ) -> Result<(), String> {
         let text = text.as_str();
         let request_id = format!(
             "{task_id}.{}",
@@ -1045,10 +1218,11 @@ impl ApiProvider {
         );
         *self.current_request.lock().unwrap() = Some(request_id.clone());
         self.begin_request(&request_id, task_id);
-        self.messages
-            .lock()
-            .unwrap()
-            .push(json!({"role": "user", "content": text}));
+        let mut message = json!({"role": "user", "content": text});
+        if !images.is_empty() {
+            message["images"] = json!(images);
+        }
+        self.messages.lock().unwrap().push(message);
         self.prune_messages();
         Ok(())
     }
@@ -1060,15 +1234,13 @@ impl ApiProvider {
             .unwrap()
             .clone()
             .ok_or("no request in flight — nothing was sent")?;
-        let model = match self.cfg.model.clone() {
-            Some(model) => model,
-            None => {
-                self.emit_state(&request_id, crate::request::REQUEST_FAILED, Some("config"));
-                return Err(
-                    "no model selected — choose one in Settings → Providers → API providers".into(),
-                );
-            }
-        };
+        let model = self.model_slug();
+        if model.is_empty() {
+            self.emit_state(&request_id, crate::request::REQUEST_FAILED, Some("config"));
+            return Err(
+                format!("no model selected for mode \"{}\" — choose one in Settings → Providers → API providers", self.mode)
+            );
+        }
         let kind = ApiKind::parse(&self.cfg.kind)?;
         let (client, base) =
             match safe_client(&self.base, self.cfg.timeout_secs.unwrap_or(600)).await {
@@ -1281,7 +1453,7 @@ fn api_error_category(error: &str) -> &'static str {
     }
 }
 
-struct LineDecoder {
+pub(crate) struct LineDecoder {
     pending: Vec<u8>,
 }
 
@@ -1294,7 +1466,7 @@ impl Default for LineDecoder {
 }
 
 impl LineDecoder {
-    fn push(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    pub(crate) fn push(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         let mut lines = Vec::new();
         for byte in chunk {
             if *byte == b'\n' {
@@ -1311,7 +1483,7 @@ impl LineDecoder {
         Ok(lines)
     }
 
-    fn finish(&mut self) -> Result<Option<Vec<u8>>, String> {
+    pub(crate) fn finish(&mut self) -> Result<Option<Vec<u8>>, String> {
         if self.pending.is_empty() {
             Ok(None)
         } else if self.pending.len() > MAX_SSE_LINE {
@@ -1324,7 +1496,43 @@ impl LineDecoder {
     }
 }
 
-fn build_chat_request(
+fn message_images(message: &Value) -> Vec<ScreenshotImage> {
+    message
+        .get("images")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|value| serde_json::from_value(value.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// OpenAI-compatible message list. Text-only messages stay plain strings;
+/// messages with images become content parts (`text` + `image_url` data URLs).
+fn openai_style_messages(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .map(|message| {
+            let role = message["role"].as_str().unwrap_or("user");
+            let text = message["content"].as_str().unwrap_or_default();
+            let images = message_images(message);
+            if images.is_empty() {
+                return json!({"role": role, "content": text});
+            }
+            let mut parts = vec![json!({"type": "text", "text": text})];
+            for image in images {
+                parts.push(json!({
+                    "type": "image_url",
+                    "image_url": {"url": format!("data:{};base64,{}", image.mime, image.data)}
+                }));
+            }
+            json!({"role": role, "content": parts})
+        })
+        .collect()
+}
+
+pub(crate) fn build_chat_request(
     kind: ApiKind,
     model: &str,
     messages: &[Value],
@@ -1338,7 +1546,7 @@ fn build_chat_request(
         | ApiKind::Custom => {
             let mut body = json!({
                 "model": model,
-                "messages": messages,
+                "messages": openai_style_messages(messages),
                 "stream": true,
             });
             if let Some(tokens) = max_tokens {
@@ -1360,7 +1568,28 @@ fn build_chat_request(
                         system.push_str(content);
                     }
                     "assistant" => chat.push(json!({"role": "assistant", "content": content})),
-                    _ => chat.push(json!({"role": "user", "content": content})),
+                    _ => {
+                        let images = message_images(message);
+                        if images.is_empty() {
+                            chat.push(json!({"role": "user", "content": content}));
+                        } else {
+                            let mut blocks: Vec<Value> = Vec::new();
+                            if !content.is_empty() {
+                                blocks.push(json!({"type": "text", "text": content}));
+                            }
+                            for image in images {
+                                blocks.push(json!({
+                                    "type": "image",
+                                    "source": {
+                                        "type": "base64",
+                                        "media_type": image.mime,
+                                        "data": image.data
+                                    }
+                                }));
+                            }
+                            chat.push(json!({"role": "user", "content": blocks}));
+                        }
+                    }
                 }
             }
             if chat.is_empty() {
@@ -1391,16 +1620,26 @@ fn build_chat_request(
                     continue;
                 }
                 let mapped = if role == "assistant" { "model" } else { "user" };
+                let images = message_images(message);
+                let mut parts: Vec<Value> = Vec::new();
+                if !text.is_empty() || images.is_empty() {
+                    parts.push(json!({"text": text}));
+                }
+                for image in images {
+                    parts.push(json!({
+                        "inline_data": {"mime_type": image.mime, "data": image.data}
+                    }));
+                }
                 // Gemini expects alternating turns; merge same-role neighbours.
                 if let Some(last) = contents.last_mut() {
                     if last["role"].as_str() == Some(mapped) {
-                        if let Some(parts) = last["parts"].as_array_mut() {
-                            parts.push(json!({"text": text}));
+                        if let Some(existing) = last["parts"].as_array_mut() {
+                            existing.extend(parts);
                             continue;
                         }
                     }
                 }
-                contents.push(json!({"role": mapped, "parts": [{"text": text}]}));
+                contents.push(json!({"role": mapped, "parts": parts}));
             }
             let mut body = json!({"contents": contents});
             if !system.is_empty() {
@@ -1420,7 +1659,7 @@ fn build_chat_request(
 
 /// One SSE line → assistant text (if this line carries any). Non-data lines are
 /// ignored. Provider-side error events become Err with a bounded message.
-fn api_stream_delta(kind: ApiKind, line: &[u8]) -> Result<Option<String>, String> {
+pub(crate) fn api_stream_delta(kind: ApiKind, line: &[u8]) -> Result<Option<String>, String> {
     let line = line.strip_suffix(b"\r").unwrap_or(line);
     let text = match std::str::from_utf8(line) {
         Ok(text) => text.trim_start(),
@@ -1499,7 +1738,7 @@ mod tests {
             kind: kind.into(),
             name: "Test provider".into(),
             base_url: base.map(str::to_string),
-            model: Some("test-model".into()),
+            models: BTreeMap::from([("coding".into(), ModelRef { slug: "test-model".into(), thinking: None })]),
             max_tokens: None,
             timeout_secs: None,
         }
@@ -1582,10 +1821,10 @@ mod tests {
         let mut value = cfg("custom", Some("https://api.example.com/v1/"));
         value.id = "a0123456789ab".into();
         value.name = "  My API  ".into();
-        value.model = Some("  gpt-test  ".into());
+        value.models = BTreeMap::from([("coding".into(), ModelRef { slug: "  gpt-test  ".into(), thinking: None })]);
         let value = validate_config(value).unwrap();
         assert_eq!(value.name, "My API");
-        assert_eq!(value.model.as_deref(), Some("gpt-test"));
+        assert_eq!(value.models.get("coding").map(|m| m.slug.as_str()), Some("gpt-test"));
         assert_eq!(
             value.base_url.as_deref(),
             Some("https://api.example.com/v1")
@@ -1593,7 +1832,7 @@ mod tests {
         assert!(validate_config(cfg("unknown", None)).is_err());
         assert!(validate_config(cfg("custom", None)).is_err());
         let mut traversal = cfg("openai", None);
-        traversal.model = Some("../admin".into());
+        traversal.models = BTreeMap::from([("coding".into(), ModelRef { slug: "../admin".into(), thinking: None })]);
         assert!(
             validate_config(traversal).is_err(),
             "model ids may not traverse a path"

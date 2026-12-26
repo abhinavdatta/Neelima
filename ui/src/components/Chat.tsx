@@ -1,17 +1,29 @@
 // Chat transcript: user bubbles, assistant replies, tool-call cards with
 // status + live output, diff buttons, approval queue, relay card, "worked for"
 // divider, and read-only history view (view === "task").
+//
+// Unified Chat Rendering Engine: assistant replies render through RichMessage
+// (ui/src/rich) — the same engine Study Mode and imported conversations use —
+// which provides markdown, code highlighting, math, sanitized SVG, sandboxed
+// HTML previews, link cards and the shared image lightbox. Tool calls,
+// approvals and verdicts stay structural cards (they are transcript events,
+// not message content). Legacy ChatMarkdown remains only for the Legal pane.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { t } from "../i18n";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import { Icon } from "./Icon";
 import { BoundedPre } from "./BoundedPre";
-import { ChatMarkdown } from "./ChatMarkdown";
 import { CopyButton } from "./CopyButton";
 import { VerdictCard } from "./VerdictCard";
+import { RichMessage, openLightbox } from "../rich/RichMessage";
+import { ChatCheckpoints } from "./ChatCheckpoints";
+import { LiveCodingPane } from "./LiveCodingPane";
+import { resetLiveSessionForChatSwitch } from "../liveCodingSession";
 import { summarizeToolCall } from "../approvalSummary";
 import { parseVerdict } from "../verdict";
-import type { TranscriptEntry } from "../types";
+import { streamPreviewChars } from "../optimizations";
+import type { CallRecord, TranscriptEntry } from "../types";
 import { providerStateLabel } from "../providerStatus";
 import { executionStatusLabel, formatExecutionDuration, formatExitCode } from "../executionHistory";
 import { userImagesFor } from "../userImageEcho";
@@ -19,7 +31,36 @@ import { userImagesFor } from "../userImageEcho";
 export function Chat() {
   const s = useStore();
   const bottom = useRef<HTMLDivElement>(null);
-  useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [s.entries.length, s.pendingCalls.length]);
+  // The embedded live-coding session belongs to THIS conversation. A switch to
+  // another chat (new task, opened conversation) ends it: the session engine is
+  // reset (an in-flight stream is cancelled) and the chip turns off, so no
+  // staged change can ever leak into a different chat. The previous key is
+  // tracked in a ref so mounting a chat does NOT reset a session that was
+  // activated within it.
+  const conversationKey = s.taskId ?? s.openTask?.id ?? "new";
+  const lastConversationKey = useRef(conversationKey);
+  useEffect(() => {
+    if (lastConversationKey.current === conversationKey) return;
+    lastConversationKey.current = conversationKey;
+    resetLiveSessionForChatSwitch();
+    setState((st) => (st.liveCodingActive ? { liveCodingActive: false } : {}));
+  }, [conversationKey]);
+  // Sticky-scroll heuristic: follow new output only while the reader is already
+  // at (or near) the bottom. Scrolling up to read history must not be yanked
+  // back down on every appended entry. Without a measurable scroll container
+  // (jsdom, minimal host stubs) the guard stays on, matching old behaviour.
+  const nearTranscriptBottom = () => {
+    let node = bottom.current?.parentElement ?? null;
+    while (node) {
+      const overflowY = window.getComputedStyle(node).overflowY;
+      if ((overflowY === "auto" || overflowY === "scroll") && node.scrollHeight > node.clientHeight) {
+        return node.scrollHeight - node.scrollTop - node.clientHeight < 120;
+      }
+      node = node.parentElement;
+    }
+    return true;
+  };
+  useEffect(() => { if (nearTranscriptBottom()) bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [s.entries.length, s.pendingCalls.length]);
 
   // Approval-card lifecycle: a decision that can no longer be honoured (its
   // request timed out, was refused, or timed out while the agent moved on)
@@ -46,19 +87,49 @@ export function Chat() {
   const readOnly = s.view === "task";
 
   return (
-    <div class="chat">
-      {s.activeTaskSkills.length > 0 ? <div class="active-skills-note"><b>Active task skills:</b> {s.activeTaskSkills.join(", ")} <span>· untrusted guidance</span></div> : null}
-      {s.entries.map((e) => <Entry key={`${e.ts}-${e.id}`} e={e} taskId={s.taskId ?? s.openTask?.id ?? ""} readOnly={readOnly} />)}
+    <div class={`chat${readOnly ? " is-readonly" : ""}`}>
+      <div class="chat-column">
+        {s.activeTaskSkills.length > 0 ? <div class="active-skills-note"><b>{t("chat.activeTaskSkills")}</b> {s.activeTaskSkills.join(", ")} <span>· untrusted guidance</span></div> : null}
+        {renderEntries(s.entries, s.taskId ?? s.openTask?.id ?? "", readOnly)}
 
-      {s.pendingCalls.length > 0 ? <ApprovalCard /> : null}
-      {s.bridgeApproval ? <BridgeApprovalCard /> : null}
-      {s.agentState === "waiting_for_ai" && s.providerSelected !== "manual" ? <ProviderWaitCard /> : null}
-      {s.streamText && s.agentState === "waiting_for_ai" ? <StreamPreview text={s.streamText} /> : null}
-      {s.relayOutbound && s.agentState === "waiting_for_ai" ? <RelayCard /> : null}
+        {/* Live coding lives in the chat that requested it (v2.6.0): the card
+            renders at the end of THIS transcript — status, stream, staged
+            diffs, apply and its workspace checkpoints — while the chatbox
+            drives the prompts. Keyed by conversation, so switching chats ends
+            the session instead of carrying it over. */}
+        {s.liveCodingActive ? <LiveCodingPane embedded key={`live-${conversationKey}`} /> : null}
+
+        {/* Per-chat checkpoints sit at the end of their own transcript, next
+            to the activity they snapshot: restore is available right here,
+            never behind a navigation button. */}
+        <ChatCheckpoints entries={s.entries} />
+
+        {s.pendingCalls.length > 0 ? <ApprovalCard /> : null}
+        {s.bridgeApproval ? <BridgeApprovalCard /> : null}
+        {s.agentState === "waiting_for_ai" && s.providerSelected !== "manual" ? <ProviderWaitCard /> : null}
+        {s.streamText && s.agentState === "waiting_for_ai" ? <StreamPreview text={s.streamText} /> : null}
+        {s.relayOutbound && s.agentState === "waiting_for_ai" ? <RelayCard /> : null}
+        {s.runtimeNotice && (s.runtimeNotice.kind === "human-verification-required" || s.runtimeNotice.kind === "session-expired") ? (
+          <div class="runtime-notice" role="alert">
+            <div class="runtime-notice-text">
+              <b>
+                {s.runtimeNotice.kind === "session-expired"
+                  ? "Provider session ended — sign in again, then resume."
+                  : s.runtimeNotice.noticeKind === "captcha"
+                    ? "A human-verification challenge needs you — automation is paused."
+                    : "A cookie-consent wall needs you — automation is paused."}
+              </b>
+              <span>Nothing was sent past the wall. Clear it in the provider window and resume; the prompt is preserved.</span>
+            </div>
+            <button type="button" class="btn-primary" onClick={() => { setState({ runtimeNotice: null }); void cmd.providerResumeVerification().catch((error) => toast("error", String(error))); }}>{t("chat.resumeTask")}</button>
+          </div>
+        ) : null}
+      </div>
       <div ref={bottom} />
     </div>
   );
 }
+
 
 function toolArgsText(args: unknown): string {
   try {
@@ -68,14 +139,135 @@ function toolArgsText(args: unknown): string {
   }
 }
 
+/**
+ * Conversational Interface 2.0 (roadmap §12, CI-3/CI-4 core applied
+ * 2026-12-22 by owner direction): consecutive tool-call entries render as ONE
+ * collapsible activity timeline with a clean summary by default, while user
+ * prompts, assistant replies, verdicts and status rows keep their own
+ * presentation. Nothing is dropped: every call keeps its full detail card
+ * inside the timeline, and the timeline stays inspectable after the run
+ * finishes. A group that is still running is expanded; a finished group is
+ * collapsed to its summary but remains openable.
+ */
+function renderEntries(entries: TranscriptEntry[], taskId: string, readOnly: boolean) {
+  const nodes: any[] = [];
+  let group: TranscriptEntry[] = [];
+  const flush = () => {
+    if (!group.length) return;
+    const key = `activity-${group[0].id}`;
+    nodes.push(<ActivityTimeline key={key} entries={group} taskId={taskId} readOnly={readOnly} />);
+    group = [];
+  };
+  for (const e of entries) {
+    if (e.kind === "tool_calls") {
+      group.push(e);
+      continue;
+    }
+    flush();
+    nodes.push(<Entry key={`${e.ts}-${e.id}`} e={e} taskId={taskId} readOnly={readOnly} />);
+  }
+  flush();
+  return nodes;
+}
+
+function activityMeta(calls: CallRecord[]): { total: number; running: number; ok: number; failed: number } {
+  let running = 0, ok = 0, failed = 0;
+  for (const call of calls) {
+    if (call.status === "running") running += 1;
+    else if (call.status === "error" || call.status === "timeout" || call.status === "cancelled") failed += 1;
+    else if (call.status) ok += 1;
+  }
+  return { total: calls.length, running, ok, failed };
+}
+
+function ActivityTimeline({ entries, taskId, readOnly }: { entries: TranscriptEntry[]; taskId: string; readOnly: boolean }) {
+  const calls = entries.flatMap((e) => e.calls ?? []);
+  const meta = activityMeta(calls);
+  const anyRunning = meta.running > 0;
+  // Follow the execution: expanded while something runs, collapsed to the
+  // summary when the group finishes. A manual toggle always wins until the
+  // group identity changes (keyed remount) or another batch starts running.
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+  const open = manualOpen ?? anyRunning;
+  const parts = [
+    `${meta.total} step${meta.total === 1 ? "" : "s"}`,
+    anyRunning ? `${meta.running} running` : null,
+    meta.ok ? `${meta.ok} completed` : null,
+    meta.failed ? `${meta.failed} failed` : null,
+  ].filter(Boolean);
+  const tools = [...new Set(calls.map((c) => c.tool).filter(Boolean))];
+  return (
+    <details
+      class={`activity-timeline${anyRunning ? " is-running" : ""}`}
+      open={open}
+      onToggle={(event: any) => setManualOpen(!!event.currentTarget?.open)}
+    >
+      <summary>
+        <span class={`activity-dot${anyRunning ? " pulse" : ""}`} aria-hidden="true" />
+        <span class="activity-title">{anyRunning ? "Agent working…" : "Agent activity"}</span>
+        <span class="activity-meta">{parts.join(" · ")}</span>
+        {tools.length ? <span class="activity-tools micro" title={tools.join(", ")}>{tools.slice(0, 3).join(", ")}{tools.length > 3 ? ` +${tools.length - 3}` : ""}</span> : null}
+      </summary>
+      <div class="activity-body">
+        {entries.map((e) => (
+          <div class="activity-item" key={e.id}>
+            {e.calls.map((c) => {
+              const duration = formatExecutionDuration(c.duration_ms ?? null);
+              const exit = formatExitCode(c.exit_code ?? null);
+              return (
+              <details class={`tool-card status-${c.status}`} key={c.id}>
+                <summary class="tool-head">
+                  <span class={`dot ${c.status}`} />
+                  <span class="tool-name">{c.tool}</span>
+                  <span class="tool-id">#{c.id}</span>
+                  <span class={`risk risk-${c.tool === "read_file" || c.tool === "list_dir" || c.tool === "glob" || c.tool === "grep" ? "read" : c.tool === "run_command" ? "command" : "write"}`}>
+                    {c.tool === "run_command" ? "command" : c.tool.startsWith("read") || ["list_dir", "glob", "grep"].includes(c.tool) ? "read" : "write"}
+                  </span>
+                  <span class="tool-status-label">{executionStatusLabel(c.status)}</span>
+                </summary>
+                <div class="tool-detail">
+                  {e.diff ? (
+                    readOnly || !taskId ? null : (
+                      <button class="link" onClick={() => setState({ diffEntry: { taskId, entryId: e.id } })}>{t("chat.viewDiff")}</button>
+                    )
+                  ) : null}
+                {duration || exit || c.action_id ? <div class="tool-meta">
+                  {duration ? <span>{duration}</span> : null}
+                  {exit ? <span>{exit}</span> : null}
+                  {c.action_id ? <span title={c.action_id}>action {c.action_id.slice(0, 12)}…</span> : null}
+                </div> : null}
+                <BoundedPre text={toolArgsText(c.args)} limit={400} preClass="tool-args" noun="arguments" />
+                {c.output ? <BoundedPre text={c.output} limit={4000} preClass="tool-out" noun="output" /> : null}
+                {e.injection_warning ? <div class="inj-warn"><Icon name="alert" size={15} /> {e.injection_warning}</div> : null}
+                </div>
+              </details>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; readOnly: boolean }) {
   if (e.kind === "user_prompt") {
     const images = userImagesFor(e.text);
     return (
       <div class="bubble-user">
         {images.length ? (
-          <div class="bubble-images" aria-label="Pasted images">
-            {images.map((src, index) => <img class="bubble-image" key={index} src={src} alt={`Pasted image ${index + 1}`} loading="lazy" />)}
+          <div class="bubble-images" aria-label={t("chat.pastedImages")}>
+            {images.map((src, index) => (
+              <button
+                key={index}
+                type="button"
+                class="bubble-image-btn"
+                aria-label={`Open pasted image ${index + 1}`}
+                onClick={() => openLightbox(images.map((image, i) => ({ src: image, alt: `Pasted image ${i + 1}` })), index)}
+              >
+                <img class="bubble-image" src={src} alt={`Pasted image ${index + 1}`} loading="lazy" />
+              </button>
+            ))}
           </div>
         ) : null}
         <div class="bubble-text">{e.text}</div>
@@ -84,51 +276,27 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
     );
   }
   if (e.kind === "assistant") {
+    // Imported conversations arrive through the same engine: the transcript
+    // text is identical, so nothing special-cases the rendering here.
     return (
       <div class="msg-block">
-        <div class="msg-text"><ChatMarkdown text={e.text} /></div>
+        <div class="msg-head">
+          <span class="msg-avatar" aria-hidden="true">N</span>
+          <span class="msg-author">{t("app.name")}</span>
+          <span class="msg-kind">{t("chat.assistant")}</span>
+        </div>
+        <div class="msg-text">
+          <RichMessage text={e.text} messageId={`e${e.id}`} conversationId={taskId} source="assistant" />
+        </div>
       {e.injection_warning ? <div class="inj-warn"><Icon name="alert" size={15} /> Untrusted content warning: {e.injection_warning}</div> : null}
         <div class="msg-actions"><CopyButton text={e.text} label="Copy reply" compact /></div>
       </div>
     );
   }
+  // Tool-call entries render through the activity timeline (see renderEntries);
+  // this branch is kept for direct callers that bypass the grouping.
   if (e.kind === "tool_calls") {
-    return (
-      <div class="msg-block">
-        {e.calls.map((c) => {
-          const duration = formatExecutionDuration(c.duration_ms ?? null);
-          const exit = formatExitCode(c.exit_code ?? null);
-          return (
-          <details class={`tool-card status-${c.status}`} key={c.id}>
-            <summary class="tool-head">
-              <span class={`dot ${c.status}`} />
-              <span class="tool-name">{c.tool}</span>
-              <span class="tool-id">#{c.id}</span>
-              <span class={`risk risk-${c.tool === "read_file" || c.tool === "list_dir" || c.tool === "glob" || c.tool === "grep" ? "read" : c.tool === "run_command" ? "command" : "write"}`}>
-                {c.tool === "run_command" ? "command" : c.tool.startsWith("read") || ["list_dir", "glob", "grep"].includes(c.tool) ? "read" : "write"}
-              </span>
-              <span class="tool-status-label">{executionStatusLabel(c.status)}</span>
-            </summary>
-            <div class="tool-detail">
-              {e.diff ? (
-                readOnly || !taskId ? null : (
-                  <button class="link" onClick={() => setState({ diffEntry: { taskId, entryId: e.id } })}>View diff</button>
-                )
-              ) : null}
-            {duration || exit || c.action_id ? <div class="tool-meta">
-              {duration ? <span>{duration}</span> : null}
-              {exit ? <span>{exit}</span> : null}
-              {c.action_id ? <span title={c.action_id}>action {c.action_id.slice(0, 12)}…</span> : null}
-            </div> : null}
-            <BoundedPre text={toolArgsText(c.args)} limit={400} preClass="tool-args" noun="arguments" />
-            {c.output ? <BoundedPre text={c.output} limit={4000} preClass="tool-out" noun="output" /> : null}
-            {e.injection_warning ? <div class="inj-warn"><Icon name="alert" size={15} /> {e.injection_warning}</div> : null}
-            </div>
-          </details>
-          );
-        })}
-      </div>
-    );
+    return <ActivityTimeline entries={[e]} taskId={taskId} readOnly={readOnly} />;
   }
   if (e.kind === "checkpoint") {
     return <div class="sys-row"><Icon name="clock" size={14} /> {e.text}</div>;
@@ -150,7 +318,7 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
   if (e.text.startsWith("You are continuing a previous task in this workspace.")) {
     return (
       <details class="sys-continued">
-        <summary>Continued from a previous task — prior context carried over</summary>
+        <summary>{t("chat.continuedTask")}</summary>
         <pre>{e.text}</pre>
       </details>
     );
@@ -158,6 +326,10 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
   // Internal bridge telemetry: which transport handled the send. Kept in the
   // task log, but it is not conversation content — don't paint it in chat.
   if (e.text.startsWith("protocol preamble sent to ")) return null;
+  // A protocol failure is a notice the reader must see, not quiet chatter.
+  if (/malformed and could not be parsed/i.test(e.text)) {
+    return <div class="sys-row sys-row-danger" role="alert"><Icon name="alert" size={14} /> <span>{e.text}</span></div>;
+  }
   return <div class="sys-row">{e.text}</div>;
 }
 
@@ -174,7 +346,7 @@ function ApprovalRequestDetail({ tool, args }: { tool: string; args: unknown }) 
         )}
       </div>
       <details class="approval-json">
-        <summary>Show full arguments</summary>
+        <summary>{t("chat.showFullArguments")}</summary>
         <BoundedPre text={toolArgsText(args)} limit={1200} preClass="tool-args" noun="arguments" />
       </details>
     </>
@@ -206,8 +378,11 @@ function ApprovalCard() {
   const allDecisions = s.pendingCalls.map((c) => ({ id: c.id, approved: choices[c.id] === true }));
   return (
     <div class="approval-card">
-      <div class="approval-head">Approval required — {s.pendingCalls.length} tool call(s)</div>
-      <div class="approval-sub">Approve or reject every item, then submit once. Nothing runs before you submit.</div>
+      <div class="approval-head">
+        <span>Approval required — {s.pendingCalls.length} tool call(s)</span>
+        <span class="approval-state" role="status">{t("chat.pendingDecision")}</span>
+      </div>
+      <div class="approval-sub">{t("chat.approvalHint")}</div>
       {s.pendingCalls.map((c) => (
         <div class="approval-item" key={c.id}>
           <div class="approval-row-head">
@@ -215,20 +390,20 @@ function ApprovalCard() {
             <span class="tool-name">{c.tool}</span>
           </div>
           <ApprovalRequestDetail tool={c.tool} args={c.args} />
-          {c.diff ? <button class="link" onClick={() => setState({ diffEntry: { taskId: s.taskId ?? "", entryId: -1, preview: c.diff } as any })}>Preview diff</button> : null}
+          {c.diff ? <button class="link" onClick={() => setState({ diffEntry: { taskId: s.taskId ?? "", entryId: -1, preview: c.diff } as any })}>{t("chat.previewDiff")}</button> : null}
           <div class="approval-actions">
-            <button class={choices[c.id] === true ? "btn-ok selected" : "btn-ok"} disabled={submitting} aria-pressed={choices[c.id] === true} onClick={() => choose(c.id, true)}>Approve</button>
-            <button class={choices[c.id] === false ? "btn-no selected" : "btn-no"} disabled={submitting} aria-pressed={choices[c.id] === false} onClick={() => choose(c.id, false)}>Reject</button>
+            <button class={choices[c.id] === true ? "btn-ok selected" : "btn-ok"} disabled={submitting} aria-pressed={choices[c.id] === true} onClick={() => choose(c.id, true)}>{t("chat.approve")}</button>
+            <button class={choices[c.id] === false ? "btn-no selected" : "btn-no"} disabled={submitting} aria-pressed={choices[c.id] === false} onClick={() => choose(c.id, false)}>{t("chat.reject")}</button>
             {choices[c.id] !== undefined ? <span class="dim">{choices[c.id] ? "Approved" : "Rejected"} — pending submit</span> : null}
           </div>
         </div>
       ))}
       <div class="approval-actions all">
-        <button class="btn-ok" disabled={submitting} onClick={() => setChoices(Object.fromEntries(s.pendingCalls.map((c) => [c.id, true])))}>Approve all</button>
-        <button class="btn-no" disabled={submitting} onClick={() => setChoices(Object.fromEntries(s.pendingCalls.map((c) => [c.id, false])))}>Reject all</button>
+        <button class="btn-ok" disabled={submitting} onClick={() => setChoices(Object.fromEntries(s.pendingCalls.map((c) => [c.id, true])))}>{t("chat.approveAll")}</button>
+        <button class="btn-no" disabled={submitting} onClick={() => setChoices(Object.fromEntries(s.pendingCalls.map((c) => [c.id, false])))}>{t("chat.rejectAll")}</button>
         <button class="btn-ok" disabled={!allChosen || submitting} onClick={() => void submit(allDecisions)}>{submitting ? "Submitting…" : "Submit decisions"}</button>
       </div>
-      {!allChosen ? <div class="dim">Choose Approve or Reject for every item before submitting. Unselected items are never implicitly rejected.</div> : null}
+      {!allChosen ? <div class="dim">{t("chat.approvalHint2")}</div> : null}
     </div>
   );
 }
@@ -252,10 +427,10 @@ function BridgeApprovalCard() {
   };
   return (
     <div class="approval-card bridge-approval">
-      <div class="approval-head">Approval required — browser extension request</div>
+      <div class="approval-head">{t("chat.approvalRequired")}</div>
       <div class="approval-origin">
         <span class="origin-chip"><Icon name="arrow-up-right" size={12} /> {request.site || "unknown site"}</span>
-        <span>From the browser extension, not the agent. This site asked Neelima to run a tool in your workspace.</span>
+        <span>{t("chat.approvalFromExtension")}</span>
       </div>
       <div class="approval-item">
         <div class="approval-row-head">
@@ -264,10 +439,10 @@ function BridgeApprovalCard() {
         </div>
         <ApprovalRequestDetail tool={request.tool} args={request.args} />
         <div class="approval-actions">
-          <button class="btn-ok" disabled={submitting} onClick={() => void decide(true)}>Approve</button>
-          <button class="btn-no" disabled={submitting} onClick={() => void decide(false)}>Reject</button>
+          <button class="btn-ok" disabled={submitting} onClick={() => void decide(true)}>{t("chat.approve")}</button>
+          <button class="btn-no" disabled={submitting} onClick={() => void decide(false)}>{t("chat.reject")}</button>
         </div>
-        <div class="dim">Nothing runs until you decide. The request times out after 2 minutes.</div>
+        <div class="dim">{t("chat.nothingRuns")}</div>
       </div>
     </div>
   );
@@ -315,11 +490,11 @@ export function ProviderWaitCard() {
         {isWeb ? (
           <div class="approval-actions">
             <button class="btn-ok" disabled={capturing} onClick={() => void capture()}>{capturing ? "Capturing…" : "Capture current reply"}</button>
-            <button class="btn-no" onClick={() => { setState({ view: "provider", providerAuthOpen: true }); cmd.webviewMode("provider").catch(() => {}); }}>Open provider window</button>
+            <button class="btn-no" onClick={() => { setState({ view: "provider", providerAuthOpen: true }); cmd.webviewMode("provider").catch(() => {}); }}>{t("chat.openProviderWindow")}</button>
           </div>
         ) : isLocal ? (
           <div class="approval-actions">
-            <button class="btn-no" onClick={() => setState({ settingsOpen: true })}>Open Settings</button>
+            <button class="btn-no" onClick={() => setState({ settingsOpen: true })}>{t("chat.openSettings")}</button>
           </div>
         ) : null}
         {captureNote ? <div class="dim">{captureNote}</div> : null}
@@ -329,20 +504,26 @@ export function ProviderWaitCard() {
 }
 
 function StreamPreview({ text }: { text: string }) {
-  // Display-only: the tail keeps this cheap for long file-writing replies.
-  const tail = text.length > 2400 ? text.slice(-2400) : text;
+  const s = useStore();
+  // Incremental preview of the streaming reply through the same engine as the
+  // final message, so code fences / math / links appear live. The tail cap
+  // keeps this cheap for long file-writing replies; the engine's stable block
+  // ids prevent flicker between chunks. The cap is the Optimizations setting
+  // (`stream_preview_chars`); the built-in default matches the shipped value.
+  const cap = streamPreviewChars(s.settings?.stream_preview_chars);
+  const tail = text.length > cap ? text.slice(-cap) : text;
   return (
     <div class="stream-block">
       <div class="stream-head">
         <span class="stream-dot" />
-        <span>Live reply…</span>
+        <span>{t("chat.liveReply")}</span>
         <span class="dim">
-          {text.length > 2400
+          {text.length > cap
             ? `Latest ${tail.length.toLocaleString()} of ${text.length.toLocaleString()} characters`
             : `${text.length.toLocaleString()} characters`}
         </span>
       </div>
-      <pre>{tail}</pre>
+      <RichMessage text={tail} messageId="stream-preview" source="assistant" streaming />
     </div>
   );
 }
@@ -352,14 +533,14 @@ function RelayCard() {
   const [text, setText] = [s.relayOutbound, (v: string) => setState({ relayOutbound: v })];
   return (
     <div class="relay-card">
-      <div class="relay-head"><Icon name="mail" size={16} /> Manual relay — copy this into your chat, then paste the reply back</div>
+      <div class="relay-head"><Icon name="mail" size={16} />{t("chat.manualRelay")}</div>
       <pre class="relay-text">{text}</pre>
       <div class="approval-actions">
-        <button class="btn-ok" onClick={() => text && navigator.clipboard.writeText(text)}>Copy prompt</button>
+        <button class="btn-ok" onClick={() => text && navigator.clipboard.writeText(text)}>{t("chat.copyPrompt")}</button>
       </div>
       <textarea
         class="relay-input"
-        placeholder="Paste the assistant's reply here…"
+        placeholder={t("chat.pasteReply")}
         onKeyDown={(ev: KeyboardEvent) => {
           if ((ev.target as HTMLTextAreaElement).value.trim()) {
             if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) {
@@ -377,9 +558,7 @@ function RelayCard() {
           cmd.relayReply(ta.value).catch((e) => console.error(e));
           setState({ relayOutbound: null });
         }}
-      >
-        Submit reply (Ctrl+Enter also works)
-      </button>
+      >{t("chat.submitReply")}</button>
     </div>
   );
 }

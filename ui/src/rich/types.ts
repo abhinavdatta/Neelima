@@ -291,6 +291,12 @@ export function normalizeAssistantMessage(text: string, options: NormalizeOption
           blocks.push({ ...base, type: "math", tex: displayMath[1].trim(), display: true });
           return;
         }
+        // A paragraph that is exactly one URL becomes a link-preview card
+        // (metadata is fetched on demand from the card, never eagerly).
+        if (/^https?:\/\/\S+$/i.test(plain) && safeUrl(plain)) {
+          blocks.push({ ...base, type: "link", url: plain });
+          return;
+        }
       }
       blocks.push({ ...base, type: "markdown", ast });
     });

@@ -26,6 +26,7 @@ use tokio::sync::Notify;
 
 use crate::adapters::Adapter;
 use crate::bridge::BridgeHub;
+use crate::providers::ScreenshotImage;
 
 pub const PROVIDER_LABEL: &str = "provider";
 
@@ -256,6 +257,11 @@ pub struct WebviewState {
     /// Latest idle-cleanup timer token. Scheduling a new timer invalidates
     /// older callbacks even when they share the same session.
     pub idle_timer_token: AtomicU64,
+    /// v1.5.0: images staged for the NEXT send_message (data URLs). The
+    /// adapter runtime uploads them through the provider's own file input and
+    /// verifies the upload before the prompt is submitted; the staging slot
+    /// is consumed by exactly one send.
+    pub pending_images: Mutex<Vec<String>>,
     /// Whether the provider pane is currently hidden (including hidden while a
     /// task or probe is active, where no idle timer is running yet).
     pub hidden: AtomicBool,
@@ -723,6 +729,30 @@ impl WebProvider {
         text: &crate::outbound::Reviewed,
         first_of_task: bool,
     ) -> Result<(), ProviderError> {
+        self.send_with_images(conversation_id, task_id, text, first_of_task, &[]).await
+    }
+
+    /// v1.5.0: queue the prompt AND stage its images for the page-side upload.
+    /// The images are consumed by exactly one send_message round; if the send
+    /// never happens, the staging slot is cleared on the next stage call so
+    /// nothing leaks into a later prompt.
+    pub async fn send_with_images(
+        &mut self,
+        conversation_id: &str,
+        task_id: &str,
+        text: &crate::outbound::Reviewed,
+        first_of_task: bool,
+        images: &[ScreenshotImage],
+    ) -> Result<(), ProviderError> {
+        {
+            let mut staged = self.state.pending_images.lock().unwrap();
+            staged.clear();
+            staged.extend(
+                images
+                    .iter()
+                    .map(|image| format!("data:{};base64,{}", image.mime, image.data)),
+            );
+        }
         let text = text.as_str();
         // One correlation ID per send: Rust generates it, the page echoes it on
         // every push, and on_assistant_message rejects anything else. This is
@@ -998,6 +1028,11 @@ impl WebProvider {
                     "text": text,
                     "quiet_ms": self.adapter.quiet_ms,
                     "request_id": request_id,
+                    // v1.5.0: staged images ride to the runtime, which uploads
+                    // them through the provider's own file input and verifies
+                    // the upload BEFORE submitting; a failed upload aborts the
+                    // send before anything reaches the model.
+                    "images": std::mem::take(&mut *self.state.pending_images.lock().unwrap()),
                     // Phase 3O checkpoint 3: the page chain clamps every
                     // pre-click stage to this shared deadline, so it always
                     // resolves INSIDE the RPC budget and SEND_IN_FLIGHT can
@@ -2357,6 +2392,50 @@ fn valid_profile_id(profile_id: &str) -> bool {
 /// as before and schedule the idle destroy sweep.
 /// Hide the provider pane. It is a real browser view: it must never be left
 /// partially on screen. Parking it at a negative offset used the pane's
+/// *reported* rect, which is 0×0 until the provider screen has been laid out —
+/// so during a chat task the webview was nudged a few hundred pixels left and
+/// stayed visible over the UI. Hiding it outright removes that failure mode.
+///
+/// The page keeps working while hidden: mount() disables Chromium background
+/// throttling for this webview and the runtime overrides document visibility,
+/// and live bridge logs show ready/login pushes arriving from a hidden pane.
+/// 3S-4b-2: stop accepting page pushes for the round that just ended. Used on
+/// timeout and terminal cleanup so a late completion cannot answer a newer
+/// request, and the page-side watch is told to stop. Never resends anything.
+/// v1.5.0 / v1.6.0: forward a metadata-only runtime notice to the UI. The
+/// payload carries NO page or prompt text — only the pause reason — so the
+/// same redaction rules as watch_state apply.
+pub fn on_runtime_notice(webview: &Webview, kind: &str, detail_kind: &str, detail: &str) {
+    if let Some(app) = webview.app_handle_or_empty() {
+        let _ = app.emit(
+            "evt",
+            json!({
+                "kind": kind,
+                "notice_kind": detail_kind,
+                "notice_detail": detail,
+                "provider": mounted_adapter_id(
+                    &app.state::<Arc<WebviewState>>(),
+                ),
+            }),
+        );
+    }
+}
+
+/// v1.6.0: re-run the parked send after the user cleared a consent wall /
+/// CAPTCHA or re-authenticated. Fire-and-forget: the runtime's own terminal
+/// event contract reports the outcome.
+pub fn resume_after_verification(app: &tauri::AppHandle, state: &WebviewState) {
+    if let Some(wv) = app.get_webview(PROVIDER_LABEL) {
+        let hub: State<'_, Arc<BridgeHub>> = app.state();
+        let nonce = hub.current_nonce();
+        let js = format!(
+            "window.__LB__ && window.__LB__.call(\"resume_after_verification\", \"null\", null, {:?})",
+            nonce
+        );
+        let _ = wv.eval(js);
+    }
+}
+
 /// *reported* rect, which is 0×0 until the provider screen has been laid out —
 /// so during a chat task the webview was nudged a few hundred pixels left and
 /// stayed visible over the UI. Hiding it outright removes that failure mode.

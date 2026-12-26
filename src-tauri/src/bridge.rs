@@ -38,6 +38,12 @@ pub const ALLOWED_TYPES: &[&str] = &[
     "rpc_result",
     "watch_state",
     "response_error",
+    // v1.6.0 human verification & session recovery + v1.5.0 attachment
+    // progress: metadata-only notices (no page or prompt text) surfaced to
+    // the user so automation pauses instead of clicking through walls.
+    "human_verification_required",
+    "session_expired",
+    "attachment_progress",
 ];
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
@@ -288,6 +294,16 @@ struct BridgeMsg {
     code: Option<String>,
     #[serde(default)]
     message: Option<String>,
+    // v1.5.0 / v1.6.0 notice extras (metadata only: verification kind/hint,
+    // attachment index/total). Defaults keep older runtime pushes valid.
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    hint: Option<String>,
+    #[serde(default)]
+    index: Option<u64>,
+    #[serde(default)]
+    total: Option<u64>,
 }
 
 /// The single intake command. Keep it boring: validate caller, parse, route.
@@ -457,6 +473,29 @@ pub async fn lb_bridge(
                 text,
                 parsed.truncated.unwrap_or(false),
             );
+            Ok(Value::Null)
+        }
+        // v1.5.0 / v1.6.0: metadata-only notices. They carry no page or prompt
+        // text; they tell the user the automation is PAUSED and waiting for
+        // them (consent wall / CAPTCHA / expired session) or how far the
+        // attachment uploads got.
+        "human_verification_required" => {
+            let kind = parsed.kind.clone().unwrap_or_else(|| "unknown".to_string());
+            let hint = parsed.hint.clone().unwrap_or_default();
+            hub.note(format!("human_verification_required kind={kind}"));
+            crate::webprov::on_runtime_notice(&webview, "human-verification-required", &kind, &hint);
+            Ok(Value::Null)
+        }
+        "session_expired" => {
+            hub.note("session_expired".to_string());
+            crate::webprov::on_runtime_notice(&webview, "session-expired", "", "");
+            Ok(Value::Null)
+        }
+        "attachment_progress" => {
+            let index = parsed.index.unwrap_or(0);
+            let total = parsed.total.unwrap_or(0);
+            hub.note(format!("attachment_progress {index}/{total}"));
+            crate::webprov::on_runtime_notice(&webview, "attachment-progress", "", &format!("{index}/{total}"));
             Ok(Value::Null)
         }
         "rpc_result" => {
@@ -729,7 +768,10 @@ mod tests {
                 "assistant_partial",
                 "rpc_result",
                 "watch_state",
-                "response_error"
+                "response_error",
+                "human_verification_required",
+                "session_expired",
+                "attachment_progress"
             ]
         );
         // Events ring is bounded.

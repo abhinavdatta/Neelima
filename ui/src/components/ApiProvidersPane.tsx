@@ -5,13 +5,18 @@
 import { useEffect, useState } from "preact/hooks";
 import { setState, toast } from "../store";
 import { cmd } from "../tauri";
-import { ConfirmDialog } from "./ui";
+import { Combobox, ConfirmDialog } from "./ui";
+import { modelMapFromSlug, modelSlug, withModeSlug, type ModelMap } from "../modelRef";
+import { modelTags } from "../modelCapabilities";
 
 interface ApiProviderView {
   id: string;
   kind: string;
   name: string;
   base_url?: string | null;
+  /** Per-mode selection keyed "coding"/"study" — the shape Rust persists. */
+  models?: ModelMap | null;
+  /** Legacy single-model field from older server payloads; read-only fallback. */
   model?: string | null;
   max_tokens?: number | null;
   timeout_secs?: number | null;
@@ -42,7 +47,12 @@ interface Probe {
 
 const emptyForm = { name: "", baseUrl: "", model: "", key: "" };
 
-export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
+/** Loaded model ids plus the capability tags inferred from their names. */
+function taggedModelOptions(values: string[]) {
+  return values.map((value) => ({ value, tags: modelTags(value).map((tag) => tag.label) }));
+}
+
+export function ApiProvidersPane({ disabled, mode = "coding" }: { disabled: boolean; mode?: "coding" | "study" }) {
   const [data, setData] = useState<ListResponse | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -51,6 +61,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
   const [models, setModels] = useState<Record<string, string[]>>({});
   const [status, setStatus] = useState<Record<string, { level: "ok" | "warn" | "error"; text: string }>>({});
   const [modelEdits, setModelEdits] = useState<Record<string, string>>({});
+  const [modelReveal, setModelReveal] = useState<Record<string, number>>({});
   const [endpointEdits, setEndpointEdits] = useState<Record<string, string>>({});
   const [keyEditor, setKeyEditor] = useState<string | null>(null);
   const [keyDraft, setKeyDraft] = useState("");
@@ -58,6 +69,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
   // Result of "Test connection" in the add form. It belongs to the draft, not
   // to a saved provider, so it is cleared whenever the form is opened again.
   const [draftProbe, setDraftProbe] = useState<{ level: "warn" | "ok" | "error"; text: string } | null>(null);
+  const [draftModels, setDraftModels] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
 
   const load = async () => {
@@ -92,6 +104,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
   const startAdd = (entry: CatalogEntry) => {
     if (disabled) return;
     setDraftProbe(null);
+    setDraftModels([]);
     setAdding(entry);
     setForm({
       name: entry.kind === "custom" ? "" : entry.name,
@@ -142,7 +155,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
         kind: adding.kind,
         name,
         base_url: adding.kind === "custom" ? form.baseUrl.trim() : adding.base_url,
-        model: form.model.trim() || null,
+        models: modelMapFromSlug(form.model),
         max_tokens: null,
         timeout_secs: null,
       },
@@ -171,7 +184,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
           kind: adding.kind,
           name: form.name.trim() || "Connection test",
           base_url: adding.kind === "custom" ? form.baseUrl.trim() : adding.base_url,
-          model: form.model.trim() || null,
+          models: modelMapFromSlug(form.model),
           max_tokens: null,
           timeout_secs: null,
         },
@@ -182,8 +195,9 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
         level: result.status === "connected" ? "ok" : "error",
         text: `${result.message}${suffix}${result.models?.length ? ` ${result.models.length} model(s) listed.` : ""}`,
       });
-      if (result.models?.length && !form.model.trim()) {
-        setForm((current) => ({ ...current, model: result.models[0] }));
+      if (result.models?.length) {
+        setDraftModels(result.models);
+        if (!form.model.trim()) setForm((current) => ({ ...current, model: result.models[0] }));
       }
       toast(result.status === "connected" ? "success" : "warn", result.message);
     } catch (error) {
@@ -225,6 +239,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
     try {
       const list = await cmd.apiProviderModels(provider.id);
       setModels((current) => ({ ...current, [provider.id]: list }));
+      if (list.length) setModelReveal((current) => ({ ...current, [provider.id]: (current[provider.id] ?? 0) + 1 }));
       setStatus((current) => ({
         ...current,
         [provider.id]: {
@@ -242,15 +257,16 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
   };
 
   const saveModel = async (provider: ApiProviderView) => {
-    const next = (modelEdits[provider.id] ?? provider.model ?? "").trim();
-    if (next === (provider.model ?? "")) return;
+    const shown = modelSlug(provider, mode);
+    const next = (modelEdits[provider.id] ?? shown).trim();
+    if (next === shown) return;
     const saved = await saveProvider(
       {
         id: provider.id,
         kind: provider.kind,
         name: provider.name,
         base_url: provider.base_url,
-        model: next || null,
+        models: withModeSlug(provider, mode, next),
         max_tokens: provider.max_tokens ?? null,
         timeout_secs: provider.timeout_secs ?? null,
       },
@@ -278,7 +294,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
         kind: provider.kind,
         name: provider.name,
         base_url: next,
-        model: provider.model,
+        models: provider.models ?? modelMapFromSlug(modelSlug(provider, mode)),
         max_tokens: provider.max_tokens ?? null,
         timeout_secs: provider.timeout_secs ?? null,
       },
@@ -305,7 +321,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
         kind: provider.kind,
         name: provider.name,
         base_url: provider.base_url,
-        model: provider.model,
+        models: provider.models ?? modelMapFromSlug(modelSlug(provider, mode)),
         max_tokens: provider.max_tokens ?? null,
         timeout_secs: provider.timeout_secs ?? null,
       },
@@ -351,7 +367,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
     const explicit = status[provider.id];
     if (explicit) return explicit;
     if (!provider.has_key) return { level: "warn" as const, text: "API key required." };
-    if (!provider.model) return { level: "warn" as const, text: "Choose a model." };
+    if (!modelSlug(provider, mode)) return { level: "warn" as const, text: "Choose a model." };
     return { level: "warn" as const, text: "Not checked yet." };
   };
 
@@ -382,7 +398,8 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
       {data?.providers.map((provider) => {
         const view = statusFor(provider);
         const isDefault = data.default === provider.id;
-        const available = models[provider.id] ?? (provider.model ? [provider.model] : []);
+        const shown = modelSlug(provider, mode);
+        const available = taggedModelOptions(models[provider.id] ?? (shown ? [shown] : []));
         return (
           <div class="settings-group api-provider" key={provider.id}>
             <div class="settings-group-head">
@@ -419,20 +436,19 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
             <div class="field-row">
               <span>Model</span>
               <div class="field-controls">
-                <input
+                <Combobox
                   class="grow"
-                  aria-label={`${provider.name} model`}
-                  list={`api-models-${provider.id}`}
+                  ariaLabel={`${provider.name} model`}
                   placeholder="Load models or type a model id"
-                  value={modelEdits[provider.id] ?? provider.model ?? ""}
+                  value={modelEdits[provider.id] ?? shown}
+                  options={available}
                   disabled={disabled || busy === provider.id}
-                  onInput={(event: any) => setModelEdits((current) => ({ ...current, [provider.id]: event.currentTarget.value }))}
-                  onKeyDown={(event: KeyboardEvent) => { if (event.key === "Enter") void saveModel(provider); }}
+                  emptyLabel="Use Load models to list models from this provider."
+                  openSignal={modelReveal[provider.id]}
+                  onChange={(value) => setModelEdits((current) => ({ ...current, [provider.id]: value }))}
+                  onEnter={() => void saveModel(provider)}
                 />
-                <datalist id={`api-models-${provider.id}`}>
-                  {available.map((model) => <option key={model} value={model} />)}
-                </datalist>
-                <button class="ghost" disabled={disabled || busy === provider.id || (modelEdits[provider.id] ?? provider.model ?? "") === (provider.model ?? "")} onClick={() => void saveModel(provider)}>Save model</button>
+                <button class="ghost" disabled={disabled || busy === provider.id || (modelEdits[provider.id] ?? shown) === shown} onClick={() => void saveModel(provider)}>Save model</button>
               </div>
             </div>
             <div class="field-row">
@@ -516,7 +532,14 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
           )}
           <div class="field-row">
             <span>Model</span>
-            <input aria-label="API model" placeholder="Model id (can be set after saving)" value={form.model} onInput={(event: any) => setForm({ ...form, model: event.currentTarget.value })} />
+            <Combobox
+              ariaLabel="API model"
+              placeholder="Model id (can be set after saving)"
+              value={form.model}
+              options={taggedModelOptions(draftModels)}
+              emptyLabel="Test the connection to list models."
+              onChange={(value) => setForm((current) => ({ ...current, model: value }))}
+            />
           </div>
           <div class="field-row">
             <span>API key</span>
@@ -542,7 +565,7 @@ export function ApiProvidersPane({ disabled }: { disabled: boolean }) {
               title="Check this key without saving it"
               onClick={() => void testDraft()}
             >{testing ? "Testing…" : "Test connection"}</button>
-            <button class="ghost" disabled={busy !== null || testing} onClick={() => { setAdding(null); setForm(emptyForm); setDraftProbe(null); }}>Cancel</button>
+            <button class="ghost" disabled={busy !== null || testing} onClick={() => { setAdding(null); setForm(emptyForm); setDraftProbe(null); setDraftModels([]); }}>Cancel</button>
           </div>
         </div>
       )}

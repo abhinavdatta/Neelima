@@ -7,7 +7,8 @@ const REQUESTS_KEY = 'neelima.requests.v1';
 const ACTIVITY_LIMIT = 40;
 const REQUEST_LIMIT = 40;
 const DEDUPE_WINDOW_MS = 4000;
-const DEFAULTS = { enabledSites: ['chatgpt', 'claude', 'gemini'], permissionMode: 'approve_each_write', genericSites: [], paused: false };
+const LANGUAGE_KEY = 'neelima.languagePolicy.v1';
+const DEFAULTS = { enabledSites: ['chatgpt', 'claude', 'gemini'], permissionMode: 'approve_each_write', genericSites: [], paused: false, languageAssistance: true };
 let nativePort = null;
 let connectionError = 'Native host has not been contacted yet.';
 const pending = new Map();
@@ -23,7 +24,8 @@ async function getSettings() {
     enabledSites: Array.isArray(value.enabledSites) ? value.enabledSites.filter(x => ['chatgpt','claude','gemini'].includes(x)) : [...DEFAULTS.enabledSites],
     permissionMode: value.permissionMode === 'workspace_auto_write' ? 'workspace_auto_write' : 'approve_each_write',
     genericSites: Array.isArray(value.genericSites) ? [...new Set(value.genericSites.filter(validHostname).map(x => x.toLowerCase()))] : [],
-    paused: Boolean(value.paused)
+    paused: Boolean(value.paused),
+    languageAssistance: value.languageAssistance !== false
   };
 }
 async function saveSettings(settings) { await chrome.storage.local.set({ [SETTINGS_KEY]: settings }); }
@@ -295,6 +297,36 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           // for effective permissions and must never trust extension-stored modes.
           await saveSettings(next);
           await recordActivity('settings-updated', { status: 'saved', message: 'Extension preferences updated.' });
+          return { ok: true, settings: next };
+        }
+        case 'NEELIMA_GET_LANGUAGE': {
+          // Localization Phase 6: the desktop app is authoritative. The
+          // policy snapshot is cached so a disconnected extension still
+          // renders the last-known policy marked stale instead of guessing.
+          let policy = null;
+          let stale = false;
+          let error = '';
+          try {
+            const reply = await nativeRequest({ version: 1, request_id: uuid(), operation: 'language.get' }, 6000);
+            if (reply.error) throw new Error(reply.error.message || reply.error.code || 'language.get refused.');
+            policy = reply.result && typeof reply.result === 'object' ? reply.result : null;
+            if (!policy) throw new Error('language.get returned no policy.');
+            await chrome.storage.local.set({ [LANGUAGE_KEY]: { policy, at: new Date().toISOString() } });
+          } catch (e) {
+            error = e instanceof Error ? e.message : 'Native host did not respond.';
+            const stored = await chrome.storage.local.get(LANGUAGE_KEY);
+            const cached = stored[LANGUAGE_KEY];
+            if (cached && cached.policy) { policy = cached.policy; stale = true; }
+          }
+          return { ok: Boolean(policy), policy, stale, error, settings: await getSettings() };
+        }
+        case 'NEELIMA_SET_LANGUAGE_ASSISTANCE': {
+          // Extension-local preference only: the desktop backend keeps sole
+          // authority over the app's language settings.
+          const current = await getSettings();
+          const next = { ...current, languageAssistance: message.enabled !== false };
+          await saveSettings(next);
+          await recordActivity('language-assistance', { status: 'saved', message: next.languageAssistance ? 'Language assistance enabled.' : 'Language assistance disabled.' });
           return { ok: true, settings: next };
         }
         case 'NEELIMA_PROPOSE_TOOL': return await handleProposal(message, sender);

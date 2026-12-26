@@ -5,6 +5,7 @@
 // always occupies its 26px. Every value comes from live store state; nothing
 // here is simulated, and a missing fact is omitted rather than invented.
 import { useStore } from "../store";
+import { t } from "../i18n";
 import { workspaceName, viewLabel } from "../shell";
 import { Icon } from "./Icon";
 import { LiquidGlassLayer } from "./LiquidGlassLayer";
@@ -27,7 +28,7 @@ export function StatusBar() {
   const terminal = terminalStateLabel(s.terminalState, s.terminalOpen);
 
   return (
-    <footer class="status-bar" aria-label="Application status">
+    <footer class="status-bar" aria-label={t("status.applicationStatus")}>
       <LiquidGlassLayer theme={s.settings?.theme} />
       <div class="status-group status-left">
         <span class="status-item status-project" title={s.activeWorkspacePath ?? "No project folder selected"}>

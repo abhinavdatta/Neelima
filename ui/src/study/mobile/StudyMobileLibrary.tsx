@@ -1,4 +1,4 @@
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { Icon } from "../../components/Icon";
 import { StudyMenuTrigger, useStudyMenu } from "../StudyContextMenu";
 import type { StudyMenuAction } from "../StudyContextMenu";
@@ -56,6 +56,7 @@ export function StudyMobileLibrary({
 }) {
   const [newSubject, setNewSubject] = useState("");
   const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [pasteTitle, setPasteTitle] = useState("");
   const [pasteText, setPasteText] = useState("");
   const [newFront, setNewFront] = useState("");
@@ -341,19 +342,22 @@ export function StudyMobileLibrary({
             Files up to {Math.round(MAX_STUDY_FILE_BYTES / (1024 * 1024))} MB. Files stay on this computer; the first{" "}
             {MAX_DOCUMENT_TEXT.toLocaleString()} characters of text are used for questions and search.
           </p>
-          <label class="study-m-file-field">
-            <span>Choose a file</span>
-            <input
-              type="file"
-              aria-label="Import study material"
-              accept={STUDY_ACCEPT}
-              onChange={(event: any) => {
-                const file = event.currentTarget.files?.[0] ?? null;
-                void importFile(file);
-                event.currentTarget.value = "";
-              }}
-            />
-          </label>
+          <input
+            ref={fileInputRef}
+            class="study-m-file-input"
+            type="file"
+            aria-label="Import study material"
+            accept={STUDY_ACCEPT}
+            tabIndex={-1}
+            onChange={(event: any) => {
+              const file = event.currentTarget.files?.[0] ?? null;
+              void importFile(file);
+              event.currentTarget.value = "";
+            }}
+          />
+          <button class="study-m-secondary study-m-file-btn" type="button" onClick={() => fileInputRef.current?.click()}>
+            <Icon name="folder" size={17} /> Choose a file
+          </button>
           {importing ? <span class="study-m-dim" role="status">Reading the file…</span> : null}
           <details class="study-m-paste">
             <summary>Paste text instead</summary>

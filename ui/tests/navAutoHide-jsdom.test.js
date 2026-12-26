@@ -130,6 +130,7 @@ async function withDom(run) {
       root.remove();
     }
     dom.window.document.body.innerHTML = "";
+    await sleep(60);
     for (const key of keys) {
       if (previous[key] === undefined) delete globalThis[key];
       else globalThis[key] = previous[key];

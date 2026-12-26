@@ -2,8 +2,10 @@
 // results page. The backend still owns matching; the segmented control only
 // narrows the returned rows to the field the user chose.
 import { useMemo, useState } from "preact/hooks";
+import { t } from "../i18n";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
+import { openConversation } from "../conversations";
 import type { TaskMeta } from "../types";
 import { taskStatusLabel, taskStatusTone } from "../taskStatus";
 import { Icon } from "./Icon";
@@ -48,10 +50,12 @@ export function SearchPane() {
 
   const open = async (task: TaskMeta) => {
     try {
-      const entries = await cmd.historyOpen(task.id);
+      // Open the WHOLE conversation the hit belongs to (legacy groups hold one
+      // record per message) — never a per-message fragment.
+      const { entries, task: latest } = await openConversation(task.conversation_id || task.id);
       setState({
         entries: Array.isArray(entries) ? entries : [],
-        openTask: task,
+        openTask: latest,
         view: "chat",
         taskId: null,
         pendingCalls: [],
@@ -63,12 +67,12 @@ export function SearchPane() {
   };
 
   return (
-    <section class="pane page-pane search-page" aria-label="Search">
+    <section class="pane page-pane search-page" aria-label={t("common.search")}>
       <header class="page-head">
         <div>
-          <div class="eyebrow">Task history</div>
-          <h2 class="page-title">Search</h2>
-          <p class="page-sub">Find previous tasks by title and workspace.</p>
+          <div class="eyebrow">{t("tasks.taskHistory")}</div>
+          <h2 class="page-title">{t("common.search")}</h2>
+          <p class="page-sub">{t("tasks.findPrevious")}</p>
         </div>
       </header>
 
@@ -77,7 +81,7 @@ export function SearchPane() {
           <Icon name="search" size={17} />
           <input
             autoFocus
-            aria-label="Search task titles"
+            aria-label={t("tasks.searchTitle")}
             placeholder={mode === "title" ? "Search task titles…" : "Search workspaces…"}
             value={q}
             onInput={(event: any) => setQ(event.currentTarget.value)}
@@ -85,28 +89,28 @@ export function SearchPane() {
               if (event.key === "Enter") void run();
             }}
           />
-          <button class="btn-ok" onClick={() => void run()}>Search</button>
+          <button class="btn-ok" onClick={() => void run()}>{t("common.search")}</button>
         </div>
         <div class="search-filter-row">
-          <div class="segmented" role="group" aria-label="Search field">
+          <div class="segmented" role="group" aria-label={t("tasks.searchField")}>
             <button
               class={mode === "title" ? "active" : ""}
               aria-pressed={mode === "title"}
               onClick={() => setMode("title")}
-            >Title</button>
+            >{t("tasks.colTitle")}</button>
             <button
               class={mode === "workspace" ? "active" : ""}
               aria-pressed={mode === "workspace"}
               onClick={() => setMode("workspace")}
-            >Workspace</button>
+            >{t("tasks.colWorkspace")}</button>
           </div>
-          <span class="micro">Searches task titles and workspace names only.</span>
+          <span class="micro">{t("tasks.searchHint")}</span>
         </div>
       </section>
 
       <section class="card search-results-card">
         <div class="card-head">
-          <strong>Matching tasks</strong>
+          <strong>{t("tasks.matchingTasks")}</strong>
           <span class="micro">{results.length} {results.length === 1 ? "result" : "results"}</span>
         </div>
 
@@ -126,9 +130,9 @@ export function SearchPane() {
                   : "Start a task and its saved run will appear here."}
             </p>
             {searched || hasTasks ? (
-              <button class="btn-quiet" onClick={clear}>Clear filters</button>
+              <button class="btn-quiet" onClick={clear}>{t("tasks.clearFilters")}</button>
             ) : (
-              <button class="btn-quiet" onClick={() => setState({ view: "chat" })}>Start a task</button>
+              <button class="btn-quiet" onClick={() => setState({ view: "chat" })}>{t("tasks.startTask")}</button>
             )}
           </div>
         ) : (

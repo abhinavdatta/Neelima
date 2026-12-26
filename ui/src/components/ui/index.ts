@@ -22,6 +22,8 @@ export { Dialog } from "./Dialog";
 export type { DialogProps } from "./Dialog";
 export { Menu } from "./Menu";
 export type { MenuItem, MenuProps } from "./Menu";
+export { Combobox } from "./Combobox";
+export type { ComboboxProps } from "./Combobox";
 export { SelectionIndicator } from "./SelectionIndicator";
 export type { SelectionIndicatorProps } from "./SelectionIndicator";
 export { SplitPane } from "./SplitPane";

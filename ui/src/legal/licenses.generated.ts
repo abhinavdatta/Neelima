@@ -171,7 +171,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "android_system_properties",
-    "version": "0.1.6",
+    "version": "0.1.7",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -186,7 +186,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "anyhow",
-    "version": "1.0.104",
+    "version": "1.0.105",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -231,7 +231,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "async-executor",
-    "version": "1.14.0",
+    "version": "1.14.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -261,7 +261,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "async-lock",
-    "version": "3.4.2",
+    "version": "3.5.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -276,7 +276,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "async-process",
-    "version": "2.5.0",
+    "version": "2.6.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -306,7 +306,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "async-signal",
-    "version": "0.2.14",
+    "version": "0.2.15",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -321,7 +321,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "async-task",
-    "version": "4.7.1",
+    "version": "4.8.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -351,7 +351,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "atk",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -364,7 +364,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "atk-sys",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -437,13 +437,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "bit-set",
-    "version": "0.8.0",
+    "version": "0.11.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
     ],
     "author": "Alexis Beingessner <a.beingessner@gmail.com>",
-    "repository": "https://github.com/contain-rs/bit-set",
+    "repository": "https://github.com/contain-rs/bit-vec",
     "copyright": "",
     "notes": [
       "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
@@ -452,7 +452,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "bit-vec",
-    "version": "0.8.0",
+    "version": "0.10.2",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -497,7 +497,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "block-buffer",
-    "version": "0.10.4",
+    "version": "0.12.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -540,7 +540,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "brotli",
-    "version": "9.0.0",
+    "version": "9.1.6",
     "licence": "BSD-3-Clause AND MIT",
     "selected": [
       "BSD-3-Clause",
@@ -554,7 +554,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "brotli-decompressor",
-    "version": "6.0.1",
+    "version": "6.4.2",
     "licence": "BSD-3-Clause/MIT",
     "selected": [
       "MIT"
@@ -568,23 +568,8 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "bs58",
-    "version": "0.5.1",
-    "licence": "MIT/Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/Nullus157/bs58-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT/Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "bstr",
-    "version": "1.13.1",
+    "version": "1.14.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -599,7 +584,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "bumpalo",
-    "version": "3.20.3",
+    "version": "3.20.4",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -629,7 +614,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "byteorder",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "licence": "Unlicense OR MIT",
     "selected": [
       "MIT"
@@ -659,7 +644,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "bytes",
-    "version": "1.12.1",
+    "version": "1.12.2",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -672,7 +657,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "cairo-rs",
-    "version": "0.18.5",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -685,7 +670,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "cairo-sys-rs",
-    "version": "0.18.2",
+    "version": "0.22.9",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -713,7 +698,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "cargo_metadata",
-    "version": "0.19.2",
+    "version": "0.23.1",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -726,7 +711,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "cargo-platform",
-    "version": "0.1.9",
+    "version": "0.3.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -799,7 +784,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "chrono",
-    "version": "0.4.45",
+    "version": "0.4.46",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -814,7 +799,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "combine",
-    "version": "4.6.9",
+    "version": "4.6.10",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -841,8 +826,38 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "const-oid",
+    "version": "0.10.3",
+    "licence": "Apache-2.0 OR MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "RustCrypto Developers",
+    "repository": "https://github.com/RustCrypto/formats",
+    "copyright": "",
+    "notes": [
+      "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
+    "name": "constant_time_eq",
+    "version": "0.6.2",
+    "licence": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+    "selected": [
+      "MIT-0"
+    ],
+    "author": "Cesar Eduardo Barros <cesarb@cesarb.eti.br>",
+    "repository": "https://codeberg.org/cesarb/constant_time_eq",
+    "copyright": "",
+    "notes": [
+      "Expression \"CC0-1.0 OR MIT-0 OR Apache-2.0\" offers CC0-1.0, MIT-0, Apache-2.0; MIT-0 was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
     "name": "cookie",
-    "version": "0.18.2",
+    "version": "0.18.4",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -917,22 +932,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "cpufeatures",
-    "version": "0.2.17",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "RustCrypto Developers",
-    "repository": "https://github.com/RustCrypto/utils",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "cpufeatures",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -947,7 +947,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "crc32fast",
-    "version": "1.5.2",
+    "version": "1.5.6",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1022,7 +1022,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "crypto-common",
-    "version": "0.1.7",
+    "version": "0.2.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1037,7 +1037,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "cssparser",
-    "version": "0.37.0",
+    "version": "0.38.0",
     "licence": "MPL-2.0",
     "selected": [
       "MPL-2.0"
@@ -1063,7 +1063,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "ctor",
-    "version": "1.0.13",
+    "version": "1.0.15",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -1131,51 +1131,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "defmt",
-    "version": "1.2.0",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "The Knurling-rs developers",
-    "repository": "https://github.com/knurling-rs/defmt",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "defmt-macros",
-    "version": "1.2.0",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "The Knurling-rs developers",
-    "repository": "https://github.com/knurling-rs/defmt",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "defmt-parser",
-    "version": "1.1.0",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "The Knurling-rs developers",
-    "repository": "https://github.com/knurling-rs/defmt",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "deranged",
     "version": "0.5.9",
     "licence": "MIT OR Apache-2.0",
@@ -1218,7 +1173,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "digest",
-    "version": "0.10.7",
+    "version": "0.11.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1319,7 +1274,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "dom_query",
-    "version": "0.28.0",
+    "version": "0.30.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1492,7 +1447,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "erased-serde",
-    "version": "0.4.10",
+    "version": "0.4.12",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1507,7 +1462,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "errno",
-    "version": "0.3.14",
+    "version": "0.3.15",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1582,7 +1537,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "field-offset",
-    "version": "0.3.6",
+    "version": "0.3.7",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1610,7 +1565,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "flate2",
-    "version": "1.1.10",
+    "version": "1.1.11",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1698,7 +1653,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "form_urlencoded",
-    "version": "1.2.2",
+    "version": "1.2.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -1709,19 +1664,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     "notes": [
       "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
     ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "fsevent-sys",
-    "version": "4.1.0",
-    "licence": "MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Pierre Baillet <pierre@baillet.name>",
-    "repository": "https://github.com/octplane/fsevent-rust/tree/master/fsevent-sys",
-    "copyright": "",
-    "notes": []
   },
   {
     "ecosystem": "cargo",
@@ -1786,7 +1728,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "futures-lite",
-    "version": "2.6.1",
+    "version": "2.7.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -1861,7 +1803,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdk",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1874,7 +1816,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdk-pixbuf",
-    "version": "0.18.5",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1887,7 +1829,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdk-pixbuf-sys",
-    "version": "0.18.0",
+    "version": "0.22.9",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1900,7 +1842,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdk-sys",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1913,7 +1855,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdkwayland-sys",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1926,7 +1868,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdkx11",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -1939,26 +1881,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gdkx11-sys",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
     ],
     "author": "The gtk-rs Project Developers",
     "repository": "https://github.com/gtk-rs/gtk3-rs",
-    "copyright": "",
-    "notes": []
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "generic-array",
-    "version": "0.14.7",
-    "licence": "MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Bartłomiej Kamiński <fizyk20@gmail.com>; Aaron Trent <novacrazy@gmail.com>",
-    "repository": "https://github.com/fizyk20/generic-array.git",
     "copyright": "",
     "notes": []
   },
@@ -2008,7 +1937,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "getrandom",
-    "version": "0.4.3",
+    "version": "0.4.4",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -2023,7 +1952,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gio",
-    "version": "0.18.4",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2036,7 +1965,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gio-sys",
-    "version": "0.18.1",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2049,7 +1978,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "glib",
-    "version": "0.18.5",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2062,7 +1991,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "glib-macros",
-    "version": "0.18.5",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2075,7 +2004,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "glib-sys",
-    "version": "0.18.1",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2118,7 +2047,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "globset",
-    "version": "0.4.20",
+    "version": "0.4.22",
     "licence": "Unlicense OR MIT",
     "selected": [
       "MIT"
@@ -2133,7 +2062,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gobject-sys",
-    "version": "0.18.0",
+    "version": "0.22.9",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2146,7 +2075,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gtk",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2159,7 +2088,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gtk-sys",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2172,7 +2101,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "gtk3-macros",
-    "version": "0.18.2",
+    "version": "0.19.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2200,28 +2129,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "hashbrown",
-    "version": "0.17.1",
+    "version": "0.17.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
     ],
     "author": "",
     "repository": "https://github.com/rust-lang/hashbrown",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "heck",
-    "version": "0.4.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Without Boats <woboats@gmail.com>",
-    "repository": "https://github.com/withoutboats/heck",
     "copyright": "",
     "notes": [
       "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
@@ -2275,7 +2189,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "html5ever",
-    "version": "0.39.0",
+    "version": "0.40.1",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -2290,7 +2204,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "http",
-    "version": "1.5.0",
+    "version": "1.6.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -2345,8 +2259,23 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "hybrid-array",
+    "version": "0.4.16",
+    "licence": "MIT OR Apache-2.0",
+    "selected": [
+      "MIT"
+    ],
+    "author": "RustCrypto Developers",
+    "repository": "https://github.com/RustCrypto/hybrid-array",
+    "copyright": "",
+    "notes": [
+      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
     "name": "hyper",
-    "version": "1.12.0",
+    "version": "1.13.1",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2359,7 +2288,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "hyper-rustls",
-    "version": "0.27.10",
+    "version": "0.27.11",
     "licence": "Apache-2.0 OR ISC OR MIT",
     "selected": [
       "MIT"
@@ -2374,7 +2303,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "hyper-util",
-    "version": "0.1.21",
+    "version": "0.1.22",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2417,7 +2346,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "ico",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2430,7 +2359,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_collections",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2443,7 +2372,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_locale_core",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2456,7 +2385,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_normalizer",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2469,7 +2398,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_normalizer_data",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2482,7 +2411,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_properties",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2495,7 +2424,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_properties_data",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2508,7 +2437,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "icu_provider",
-    "version": "2.3.1",
+    "version": "2.4.0",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -2566,7 +2495,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "ignore",
-    "version": "0.4.33",
+    "version": "0.4.35",
     "licence": "Unlicense OR MIT",
     "selected": [
       "MIT"
@@ -2626,7 +2555,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "indexmap",
-    "version": "2.14.2",
+    "version": "2.15.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -2693,7 +2622,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "ipnet",
-    "version": "2.12.2",
+    "version": "2.12.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -2734,7 +2663,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "itoa",
-    "version": "1.0.18",
+    "version": "1.0.19",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -2749,7 +2678,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "javascriptcore-rs",
-    "version": "1.1.2",
+    "version": "2.1.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2762,7 +2691,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "javascriptcore-rs-sys",
-    "version": "1.1.1",
+    "version": "2.1.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -2771,81 +2700,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     "repository": "https://github.com/tauri-apps/javascriptcore-rs",
     "copyright": "",
     "notes": []
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "jiff",
-    "version": "0.2.38",
-    "licence": "Unlicense OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andrew Gallant <jamslam@gmail.com>",
-    "repository": "https://github.com/BurntSushi/jiff",
-    "copyright": "",
-    "notes": [
-      "Expression \"Unlicense OR MIT\" offers Unlicense, MIT; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "jiff-core",
-    "version": "0.1.1",
-    "licence": "Unlicense OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andrew Gallant <jamslam@gmail.com>",
-    "repository": "https://github.com/BurntSushi/jiff",
-    "copyright": "",
-    "notes": [
-      "Expression \"Unlicense OR MIT\" offers Unlicense, MIT; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "jiff-static",
-    "version": "0.2.38",
-    "licence": "Unlicense OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andrew Gallant <jamslam@gmail.com>",
-    "repository": "https://github.com/BurntSushi/jiff",
-    "copyright": "",
-    "notes": [
-      "Expression \"Unlicense OR MIT\" offers Unlicense, MIT; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "jiff-tzdb",
-    "version": "0.1.9",
-    "licence": "Unlicense OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andrew Gallant <jamslam@gmail.com>",
-    "repository": "https://github.com/BurntSushi/jiff",
-    "copyright": "",
-    "notes": [
-      "Expression \"Unlicense OR MIT\" offers Unlicense, MIT; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "jiff-tzdb-platform",
-    "version": "0.1.3",
-    "licence": "Unlicense OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andrew Gallant <jamslam@gmail.com>",
-    "repository": "https://github.com/BurntSushi/jiff",
-    "copyright": "",
-    "notes": [
-      "Expression \"Unlicense OR MIT\" offers Unlicense, MIT; MIT was selected."
-    ]
   },
   {
     "ecosystem": "cargo",
@@ -2910,7 +2764,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "js-sys",
-    "version": "0.3.106",
+    "version": "0.3.107",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -2925,7 +2779,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "json-patch",
-    "version": "4.2.0",
+    "version": "5.0.0",
     "licence": "MIT/Apache-2.0",
     "selected": [
       "MIT"
@@ -2940,7 +2794,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "jsonptr",
-    "version": "0.7.1",
+    "version": "0.8.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -3026,7 +2880,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "libappindicator",
-    "version": "0.9.0",
+    "version": "0.10.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -3041,7 +2895,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "libappindicator-sys",
-    "version": "0.9.0",
+    "version": "0.10.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -3086,7 +2940,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "libloading",
-    "version": "0.7.4",
+    "version": "0.9.1",
     "licence": "ISC",
     "selected": [
       "ISC"
@@ -3108,6 +2962,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     "repository": "https://gitlab.redox-os.org/redox-os/libredox.git",
     "copyright": "",
     "notes": []
+  },
+  {
+    "ecosystem": "cargo",
+    "name": "link-section",
+    "version": "0.19.5",
+    "licence": "Apache-2.0 OR MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "Matt Mastracci <matthew@mastracci.com>",
+    "repository": "https://github.com/mmastrac/linktime",
+    "copyright": "",
+    "notes": [
+      "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
+    ]
   },
   {
     "ecosystem": "cargo",
@@ -3153,7 +3022,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "log",
-    "version": "0.4.34",
+    "version": "0.4.35",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -3183,7 +3052,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "markup5ever",
-    "version": "0.39.0",
+    "version": "0.40.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -3198,7 +3067,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "memchr",
-    "version": "2.8.3",
+    "version": "2.8.4",
     "licence": "Unlicense OR MIT",
     "selected": [
       "MIT"
@@ -3239,7 +3108,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "mime",
-    "version": "0.3.17",
+    "version": "0.3.18",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -3284,7 +3153,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "mio",
-    "version": "1.2.4",
+    "version": "1.2.6",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3297,7 +3166,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "moxcms",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "licence": "BSD-3-Clause OR Apache-2.0",
     "selected": [
       "BSD-3-Clause"
@@ -3312,7 +3181,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "muda",
-    "version": "0.20.0",
+    "version": "0.22.3",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -3372,7 +3241,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "neelima",
-    "version": "0.8.5",
+    "version": "2.11.2",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3410,8 +3279,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "nix",
+    "version": "0.32.0",
+    "licence": "MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "",
+    "repository": "https://github.com/nix-rust/nix",
+    "copyright": "",
+    "notes": []
+  },
+  {
+    "ecosystem": "cargo",
     "name": "notify",
-    "version": "8.2.0",
+    "version": "8.2.2",
     "licence": "CC0-1.0",
     "selected": [
       "CC0-1.0"
@@ -3424,7 +3306,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "notify-types",
-    "version": "2.1.0",
+    "version": "2.3.1",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -3631,6 +3513,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "objc2-core-services",
+    "version": "0.3.2",
+    "licence": "Zlib OR Apache-2.0 OR MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "",
+    "repository": "https://github.com/madsmtm/objc2",
+    "copyright": "",
+    "notes": [
+      "Expression \"Zlib OR Apache-2.0 OR MIT\" offers Zlib, Apache-2.0, MIT; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
     "name": "objc2-core-text",
     "version": "0.3.2",
     "licence": "Zlib OR Apache-2.0 OR MIT",
@@ -3762,6 +3659,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "objc2-uniform-type-identifiers",
+    "version": "0.3.2",
+    "licence": "Zlib OR Apache-2.0 OR MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "",
+    "repository": "https://github.com/madsmtm/objc2",
+    "copyright": "",
+    "notes": [
+      "Expression \"Zlib OR Apache-2.0 OR MIT\" offers Zlib, Apache-2.0, MIT; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
     "name": "objc2-user-notifications",
     "version": "0.3.2",
     "licence": "Zlib OR Apache-2.0 OR MIT",
@@ -3808,7 +3720,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "open",
-    "version": "5.4.4",
+    "version": "5.4.5",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3849,7 +3761,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "pango",
-    "version": "0.18.3",
+    "version": "0.22.9",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3862,7 +3774,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "pango-sys",
-    "version": "0.18.0",
+    "version": "0.22.11",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3935,7 +3847,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "phf",
-    "version": "0.13.1",
+    "version": "0.14.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3948,7 +3860,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "phf_generator",
-    "version": "0.13.1",
+    "version": "0.14.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3961,7 +3873,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "phf_macros",
-    "version": "0.13.1",
+    "version": "0.14.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3974,7 +3886,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "phf_shared",
-    "version": "0.13.1",
+    "version": "0.14.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -3987,7 +3899,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "pin-project-lite",
-    "version": "0.2.17",
+    "version": "0.2.19",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -4032,7 +3944,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "plist",
-    "version": "1.10.1",
+    "version": "1.10.5",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -4041,21 +3953,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     "repository": "https://github.com/ebarnard/rust-plist/",
     "copyright": "",
     "notes": []
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "png",
-    "version": "0.17.16",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "The image-rs Developers",
-    "repository": "https://github.com/image-rs/image-png",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
   },
   {
     "ecosystem": "cargo",
@@ -4075,43 +3972,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "polling",
-    "version": "3.11.0",
+    "version": "3.12.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
     ],
     "author": "Stjepan Glavina <stjepang@gmail.com>; John Nunley <dev@notgull.net>",
     "repository": "https://github.com/smol-rs/polling",
-    "copyright": "",
-    "notes": [
-      "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "portable-atomic",
-    "version": "1.15.0",
-    "licence": "Apache-2.0 OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/taiki-e/portable-atomic",
-    "copyright": "",
-    "notes": [
-      "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "portable-atomic-util",
-    "version": "0.2.8",
-    "licence": "Apache-2.0 OR MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/taiki-e/portable-atomic-util",
     "copyright": "",
     "notes": [
       "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
@@ -4174,36 +4041,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "proc-macro-crate",
-    "version": "1.3.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Bastian Köcher <git@kchr.de>",
-    "repository": "https://github.com/bkchr/proc-macro-crate",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "proc-macro-crate",
-    "version": "2.0.2",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Bastian Köcher <git@kchr.de>",
-    "repository": "https://github.com/bkchr/proc-macro-crate",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "proc-macro-crate",
     "version": "3.5.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
@@ -4211,36 +4048,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     ],
     "author": "Bastian Köcher <git@kchr.de>",
     "repository": "https://github.com/bkchr/proc-macro-crate",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "proc-macro-error",
-    "version": "1.0.4",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "CreepySkeleton <creepy-skeleton@yandex.ru>",
-    "repository": "https://gitlab.com/CreepySkeleton/proc-macro-error",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "proc-macro-error-attr",
-    "version": "1.0.4",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "CreepySkeleton <creepy-skeleton@yandex.ru>",
-    "repository": "https://gitlab.com/CreepySkeleton/proc-macro-error",
     "copyright": "",
     "notes": [
       "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
@@ -4264,7 +4071,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "pxfm",
-    "version": "0.1.30",
+    "version": "0.2.2",
     "licence": "BSD-3-Clause OR Apache-2.0",
     "selected": [
       "BSD-3-Clause"
@@ -4382,7 +4189,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "r-efi",
-    "version": "6.0.0",
+    "version": "7.2.0",
     "licence": "MIT OR Apache-2.0 OR LGPL-2.1-or-later",
     "selected": [
       "MIT"
@@ -4397,7 +4204,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rand",
-    "version": "0.10.3",
+    "version": "0.10.5",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4427,7 +4234,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rand_pcg",
-    "version": "0.10.2",
+    "version": "0.10.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4482,38 +4289,8 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "ref-cast",
-    "version": "1.0.27",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "David Tolnay <dtolnay@gmail.com>",
-    "repository": "https://github.com/dtolnay/ref-cast",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "ref-cast-impl",
-    "version": "1.0.27",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "David Tolnay <dtolnay@gmail.com>",
-    "repository": "https://github.com/dtolnay/ref-cast",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "regex",
-    "version": "1.13.1",
+    "version": "1.13.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4528,7 +4305,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "regex-automata",
-    "version": "0.4.18",
+    "version": "0.4.19",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4543,7 +4320,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "regex-syntax",
-    "version": "0.8.11",
+    "version": "0.8.12",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4588,7 +4365,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rfd",
-    "version": "0.16.0",
+    "version": "0.18.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -4615,7 +4392,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rustc-hash",
-    "version": "2.1.3",
+    "version": "2.1.5",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -4630,7 +4407,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rustix",
-    "version": "1.1.5",
+    "version": "1.1.6",
     "licence": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
     "selected": [
       "Apache-2.0"
@@ -4643,7 +4420,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rustls",
-    "version": "0.23.46",
+    "version": "0.23.49",
     "licence": "Apache-2.0 OR ISC OR MIT",
     "selected": [
       "MIT"
@@ -4658,7 +4435,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rustls-pki-types",
-    "version": "1.15.1",
+    "version": "1.16.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4673,7 +4450,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "rustls-webpki",
-    "version": "0.103.15",
+    "version": "0.103.17",
     "licence": "ISC",
     "selected": [
       "ISC"
@@ -4743,32 +4520,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "schemars",
-    "version": "0.9.0",
-    "licence": "MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Graham Esau <gesau@hotmail.co.uk>",
-    "repository": "https://github.com/GREsau/schemars",
-    "copyright": "",
-    "notes": []
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "schemars",
-    "version": "1.2.3",
-    "licence": "MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Graham Esau <gesau@hotmail.co.uk>",
-    "repository": "https://github.com/GREsau/schemars",
-    "copyright": "",
-    "notes": []
-  },
-  {
-    "ecosystem": "cargo",
     "name": "schemars_derive",
     "version": "0.8.22",
     "licence": "MIT",
@@ -4798,7 +4549,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "selectors",
-    "version": "0.38.0",
+    "version": "0.41.0",
     "licence": "MPL-2.0",
     "selected": [
       "MPL-2.0"
@@ -4826,7 +4577,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4841,7 +4592,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde_core",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4856,7 +4607,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde_derive",
-    "version": "1.0.229",
+    "version": "1.0.230",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4886,7 +4637,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde_json",
-    "version": "1.0.154",
+    "version": "1.0.157",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4916,22 +4667,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde_spanned",
-    "version": "0.6.9",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/toml-rs/toml",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "serde_spanned",
-    "version": "1.1.2",
+    "version": "1.1.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4961,7 +4697,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde_with",
-    "version": "3.24.0",
+    "version": "3.25.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -4976,7 +4712,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "serde_with_macros",
-    "version": "3.24.0",
+    "version": "3.25.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5088,7 +4824,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "servo_arc",
-    "version": "0.4.3",
+    "version": "0.5.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5103,7 +4839,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "sha2",
-    "version": "0.10.9",
+    "version": "0.11.3",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5148,7 +4884,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "signal-hook-registry",
-    "version": "1.4.8",
+    "version": "1.4.9",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5189,7 +4925,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "siphasher",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5217,13 +4953,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "smallvec",
-    "version": "1.16.3",
+    "version": "1.16.6",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
     ],
     "author": "The Servo Project Developers",
-    "repository": "https://github.com/servo/rust-smallvec",
+    "repository": "https://github.com/smallvec/smallvec",
     "copyright": "",
     "notes": [
       "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
@@ -5232,7 +4968,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "socket2",
-    "version": "0.6.5",
+    "version": "0.6.7",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5246,28 +4982,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "softbuffer",
-    "version": "0.4.8",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/rust-windowing/softbuffer",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "soup3",
-    "version": "0.5.0",
+    "version": "0.9.0",
     "licence": "MIT",
     "selected": [
       "MIT"
     ],
-    "author": "",
+    "author": "The Gtk-rs Project Developers",
     "repository": "https://gitlab.gnome.org/World/Rust/soup3-rs",
     "copyright": "",
     "notes": []
@@ -5275,7 +4996,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "soup3-sys",
-    "version": "0.5.0",
+    "version": "0.9.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -5303,7 +5024,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "string_cache",
-    "version": "0.9.0",
+    "version": "0.11.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5359,21 +5080,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "syn",
-    "version": "1.0.109",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "David Tolnay <dtolnay@gmail.com>",
-    "repository": "https://github.com/dtolnay/syn",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "syn",
     "version": "2.0.119",
     "licence": "MIT OR Apache-2.0",
     "selected": [
@@ -5389,7 +5095,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "syn",
-    "version": "3.0.9",
+    "version": "3.0.10",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5404,7 +5110,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "sync_wrapper",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "licence": "Apache-2.0",
     "selected": [
       "Apache-2.0"
@@ -5443,7 +5149,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tao",
-    "version": "0.37.1",
+    "version": "0.38.0",
     "licence": "Apache-2.0",
     "selected": [
       "Apache-2.0"
@@ -5471,7 +5177,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri",
-    "version": "2.12.4",
+    "version": "2.13.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5486,7 +5192,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-codegen",
-    "version": "2.7.3",
+    "version": "2.8.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5501,7 +5207,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-macros",
-    "version": "2.7.3",
+    "version": "2.8.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5516,7 +5222,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-plugin-dialog",
-    "version": "2.8.3",
+    "version": "2.9.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5531,7 +5237,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-plugin-fs",
-    "version": "2.7.1",
+    "version": "2.8.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5561,7 +5267,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-plugin-opener",
-    "version": "2.7.2",
+    "version": "2.7.3",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5576,7 +5282,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-plugin-single-instance",
-    "version": "2.5.4",
+    "version": "2.5.5",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5591,7 +5297,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-runtime",
-    "version": "2.12.2",
+    "version": "2.13.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5606,7 +5312,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-runtime-wry",
-    "version": "2.12.2",
+    "version": "2.14.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5621,7 +5327,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tauri-utils",
-    "version": "2.10.2",
+    "version": "2.11.1",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -5784,7 +5490,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tinystr",
-    "version": "0.8.4",
+    "version": "0.8.5",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -5812,7 +5518,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tokio",
-    "version": "1.53.3",
+    "version": "1.54.2",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -5866,7 +5572,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "toml",
-    "version": "1.1.8+spec-1.1.0",
+    "version": "1.2.3+spec-1.1.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5881,22 +5587,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "toml_datetime",
-    "version": "0.6.3",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Alex Crichton <alex@alexcrichton.com>",
-    "repository": "https://github.com/toml-rs/toml",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "toml_datetime",
-    "version": "1.1.2+spec-1.1.0",
+    "version": "1.1.3+spec-1.1.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5911,37 +5602,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "toml_edit",
-    "version": "0.19.15",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andronik Ordian <write@reusable.software>; Ed Page <eopage@gmail.com>",
-    "repository": "https://github.com/toml-rs/toml",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "toml_edit",
-    "version": "0.20.2",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Andronik Ordian <write@reusable.software>; Ed Page <eopage@gmail.com>",
-    "repository": "https://github.com/toml-rs/toml",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "toml_edit",
-    "version": "0.25.17+spec-1.1.0",
+    "version": "0.25.22+spec-1.1.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5956,7 +5617,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "toml_parser",
-    "version": "1.1.5+spec-1.1.0",
+    "version": "1.1.7+spec-1.1.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -5971,7 +5632,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "toml_writer",
-    "version": "1.1.3+spec-1.1.0",
+    "version": "1.2.0+spec-1.1.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6038,7 +5699,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tracing",
-    "version": "0.1.44",
+    "version": "0.1.45",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -6051,7 +5712,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tracing-attributes",
-    "version": "0.1.31",
+    "version": "0.1.32",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -6064,7 +5725,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tracing-core",
-    "version": "0.1.36",
+    "version": "0.1.37",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -6077,7 +5738,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "tray-icon",
-    "version": "0.25.1",
+    "version": "0.27.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6101,6 +5762,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     "repository": "https://github.com/seanmonstar/try-lock",
     "copyright": "",
     "notes": []
+  },
+  {
+    "ecosystem": "cargo",
+    "name": "typed-path",
+    "version": "0.13.0",
+    "licence": "MIT OR Apache-2.0",
+    "selected": [
+      "MIT"
+    ],
+    "author": "Chip Senkbeil <chip@senkbeil.org>",
+    "repository": "https://github.com/chipsenkbeil/typed-path",
+    "copyright": "",
+    "notes": [
+      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
+    ]
   },
   {
     "ecosystem": "cargo",
@@ -6164,7 +5840,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "unicode-segmentation",
-    "version": "1.13.3",
+    "version": "1.14.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6192,7 +5868,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "url",
-    "version": "2.5.8",
+    "version": "2.5.9",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6219,8 +5895,23 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "utf_types",
+    "version": "1.0.0",
+    "licence": "Apache-2.0 OR MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "Henri Sivonen <hsivonen@hsivonen.fi>",
+    "repository": "https://github.com/hsivonen/utf_types",
+    "copyright": "",
+    "notes": [
+      "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
     "name": "utf8_iter",
-    "version": "1.0.4",
+    "version": "1.1.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -6235,12 +5926,12 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "uuid",
-    "version": "1.28.0",
+    "version": "1.29.3",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
     ],
-    "author": "Ashley Mannix<ashleymannix@live.com.au>; Dylan DPC<dylan.dpc@gmail.com>; Hunar Roop Kahlon<hunar.roop@gmail.com>",
+    "author": "",
     "repository": "https://github.com/uuid-rs/uuid",
     "copyright": "",
     "notes": [
@@ -6250,7 +5941,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "walkdir",
-    "version": "2.5.0",
+    "version": "2.5.1",
     "licence": "Unlicense/MIT",
     "selected": [
       "MIT"
@@ -6304,7 +5995,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "wasm-bindgen",
-    "version": "0.2.129",
+    "version": "0.2.130",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6319,7 +6010,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "wasm-bindgen-futures",
-    "version": "0.4.79",
+    "version": "0.4.80",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6334,7 +6025,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "wasm-bindgen-macro",
-    "version": "0.2.129",
+    "version": "0.2.130",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6349,7 +6040,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "wasm-bindgen-macro-support",
-    "version": "0.2.129",
+    "version": "0.2.130",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6364,7 +6055,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "wasm-bindgen-shared",
-    "version": "0.2.129",
+    "version": "0.2.130",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6409,7 +6100,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "web_atoms",
-    "version": "0.2.6",
+    "version": "0.3.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6424,7 +6115,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "web-sys",
-    "version": "0.3.106",
+    "version": "0.3.107",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -6454,7 +6145,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "webkit2gtk",
-    "version": "2.0.2",
+    "version": "3.1.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -6467,7 +6158,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "webkit2gtk-sys",
-    "version": "2.0.2",
+    "version": "3.1.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -6480,7 +6171,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "webpki-roots",
-    "version": "1.0.9",
+    "version": "1.0.12",
     "licence": "CDLA-Permissive-2.0",
     "selected": [
       "CDLA-Permissive-2.0"
@@ -6651,21 +6342,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "windows_aarch64_gnullvm",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "windows_aarch64_msvc",
     "version": "0.42.2",
     "licence": "MIT OR Apache-2.0",
@@ -6696,21 +6372,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "windows_aarch64_msvc",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "windows_i686_gnu",
     "version": "0.42.2",
     "licence": "MIT OR Apache-2.0",
@@ -6733,21 +6394,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
       "MIT"
     ],
     "author": "Microsoft",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "windows_i686_gnu",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
     "repository": "https://github.com/microsoft/windows-rs",
     "copyright": "",
     "notes": [
@@ -6771,21 +6417,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "windows_i686_gnullvm",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "windows_i686_msvc",
     "version": "0.42.2",
     "licence": "MIT OR Apache-2.0",
@@ -6808,21 +6439,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
       "MIT"
     ],
     "author": "Microsoft",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "windows_i686_msvc",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
     "repository": "https://github.com/microsoft/windows-rs",
     "copyright": "",
     "notes": [
@@ -6861,21 +6477,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "windows_x86_64_gnu",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "windows_x86_64_gnullvm",
     "version": "0.42.2",
     "licence": "MIT OR Apache-2.0",
@@ -6906,21 +6507,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "windows_x86_64_gnullvm",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "windows_x86_64_msvc",
     "version": "0.42.2",
     "licence": "MIT OR Apache-2.0",
@@ -6943,21 +6529,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
       "MIT"
     ],
     "author": "Microsoft",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "windows_x86_64_msvc",
-    "version": "0.53.1",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
     "repository": "https://github.com/microsoft/windows-rs",
     "copyright": "",
     "notes": [
@@ -7042,6 +6613,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "windows-link",
+    "version": "0.101.0",
+    "licence": "MIT OR Apache-2.0",
+    "selected": [
+      "MIT"
+    ],
+    "author": "",
+    "repository": "https://github.com/microsoft/windows-rs",
+    "copyright": "",
+    "notes": [
+      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
+    "name": "windows-link",
     "version": "0.2.1",
     "licence": "MIT OR Apache-2.0",
     "selected": [
@@ -7102,6 +6688,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "windows-sys",
+    "version": "0.101.0",
+    "licence": "MIT OR Apache-2.0",
+    "selected": [
+      "MIT"
+    ],
+    "author": "",
+    "repository": "https://github.com/microsoft/windows-rs",
+    "copyright": "",
+    "notes": [
+      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
+    "name": "windows-sys",
     "version": "0.45.0",
     "licence": "MIT OR Apache-2.0",
     "selected": [
@@ -7133,21 +6734,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
     "ecosystem": "cargo",
     "name": "windows-sys",
     "version": "0.59.0",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "Microsoft",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "windows-sys",
-    "version": "0.60.2",
     "licence": "MIT OR Apache-2.0",
     "selected": [
       "MIT"
@@ -7206,21 +6792,6 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
-    "name": "windows-targets",
-    "version": "0.53.5",
-    "licence": "MIT OR Apache-2.0",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/microsoft/windows-rs",
-    "copyright": "",
-    "notes": [
-      "Expression \"MIT OR Apache-2.0\" offers MIT, Apache-2.0; MIT was selected."
-    ]
-  },
-  {
-    "ecosystem": "cargo",
     "name": "windows-threading",
     "version": "0.2.1",
     "licence": "MIT OR Apache-2.0",
@@ -7252,20 +6823,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "winnow",
-    "version": "0.5.40",
-    "licence": "MIT",
-    "selected": [
-      "MIT"
-    ],
-    "author": "",
-    "repository": "https://github.com/winnow-rs/winnow",
-    "copyright": "",
-    "notes": []
-  },
-  {
-    "ecosystem": "cargo",
-    "name": "winnow",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -7317,7 +6875,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "wry",
-    "version": "0.57.0",
+    "version": "0.58.2",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -7403,7 +6961,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "yoke",
-    "version": "0.8.3",
+    "version": "0.8.4",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -7455,7 +7013,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zbus_names",
-    "version": "4.3.4",
+    "version": "4.3.5",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -7468,7 +7026,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zcheapstr",
-    "version": "1.1.0",
+    "version": "1.4.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -7507,7 +7065,22 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zeroize",
-    "version": "1.9.1",
+    "version": "1.9.2",
+    "licence": "Apache-2.0 OR MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "The RustCrypto Project Developers",
+    "repository": "https://github.com/RustCrypto/utils",
+    "copyright": "",
+    "notes": [
+      "Expression \"Apache-2.0 OR MIT\" offers Apache-2.0, MIT; MIT was selected."
+    ]
+  },
+  {
+    "ecosystem": "cargo",
+    "name": "zeroize_derive",
+    "version": "1.5.0",
     "licence": "Apache-2.0 OR MIT",
     "selected": [
       "MIT"
@@ -7535,7 +7108,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zerovec",
-    "version": "0.11.8",
+    "version": "0.11.9",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -7548,7 +7121,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zerovec-derive",
-    "version": "0.11.6",
+    "version": "0.11.7",
     "licence": "Unicode-3.0",
     "selected": [
       "Unicode-3.0"
@@ -7560,8 +7133,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "zip",
+    "version": "9.10.0",
+    "licence": "MIT",
+    "selected": [
+      "MIT"
+    ],
+    "author": "Mathijs van de Nes <git@mathijs.vd-nes.nl>; Marli Frost <marli@frost.red>; Ryan Levick <ryan.levick@gmail.com>; Chris Hennick <hennickc@amazon.com>",
+    "repository": "https://github.com/zip-rs/zip2",
+    "copyright": "",
+    "notes": []
+  },
+  {
+    "ecosystem": "cargo",
     "name": "zlib-rs",
-    "version": "0.6.8",
+    "version": "0.6.10",
     "licence": "Zlib",
     "selected": [
       "Zlib"
@@ -7586,8 +7172,21 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   },
   {
     "ecosystem": "cargo",
+    "name": "zopfli",
+    "version": "0.8.4",
+    "licence": "Apache-2.0",
+    "selected": [
+      "Apache-2.0"
+    ],
+    "author": "",
+    "repository": "https://github.com/zopfli-rs/zopfli",
+    "copyright": "",
+    "notes": []
+  },
+  {
+    "ecosystem": "cargo",
     "name": "zune-core",
-    "version": "0.5.4",
+    "version": "0.5.5",
     "licence": "MIT OR Apache-2.0 OR Zlib",
     "selected": [
       "MIT"
@@ -7602,7 +7201,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zune-jpeg",
-    "version": "0.5.15",
+    "version": "0.5.17",
     "licence": "MIT OR Apache-2.0 OR Zlib",
     "selected": [
       "MIT"
@@ -7617,7 +7216,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zvariant",
-    "version": "5.15.0",
+    "version": "5.15.1",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -7630,7 +7229,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "cargo",
     "name": "zvariant_derive",
-    "version": "5.15.0",
+    "version": "5.15.1",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -8117,7 +7716,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
       "MIT"
     ],
     "author": "",
-    "repository": "",
+    "repository": "https://github.com/Brooooooklyn/canvas",
     "copyright": "",
     "notes": []
   },
@@ -8156,7 +7755,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
       "MIT"
     ],
     "author": "",
-    "repository": "https://github.com/Brooooooklyn/canvas",
+    "repository": "",
     "copyright": "",
     "notes": []
   },
@@ -8204,7 +7803,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "npm",
     "name": "@xterm/addon-fit",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -8217,7 +7816,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "npm",
     "name": "@xterm/xterm",
-    "version": "5.5.0",
+    "version": "6.0.0",
     "licence": "MIT",
     "selected": [
       "MIT"
@@ -8349,7 +7948,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "npm",
     "name": "jszip",
-    "version": "3.10.1",
+    "version": "3.10.2",
     "licence": "(MIT OR GPL-3.0-or-later)",
     "selected": [
       "MIT"
@@ -8443,13 +8042,13 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
   {
     "ecosystem": "npm",
     "name": "preact",
-    "version": "10.29.8",
+    "version": "11.3.0",
     "licence": "MIT",
     "selected": [
       "MIT"
     ],
     "author": "",
-    "repository": "preactjs/preact",
+    "repository": "https://github.com/preactjs/preact",
     "copyright": "Copyright (c) 2015-present Jason Miller",
     "notes": []
   },
@@ -8586,7 +8185,7 @@ export const LICENCE_PACKAGES: LicencePackage[] = [
 ];
 
 export const LICENCE_SUMMARY: LicenceSummary = {
-  "cargo": 525,
+  "cargo": 498,
   "npm": 71,
   "needsReview": 0,
   "licenceIds": [

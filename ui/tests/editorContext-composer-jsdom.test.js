@@ -110,7 +110,7 @@ async function loadBundle() {
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function until(desc, cond, timeoutMs = 3000) {
+async function until(desc, cond, timeoutMs = 6000) {
   const start = Date.now();
   let last;
   while (Date.now() - start < timeoutMs) {

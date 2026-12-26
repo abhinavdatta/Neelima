@@ -213,7 +213,7 @@ code, pre { font: 12px/1.45 "Cascadia Code", Consolas, monospace; }
 .md-ul { list-style: disc; }
 .md-ol { list-style: decimal; }
 .md-ul li, .md-ol li { margin: .18em 0; padding-left: .1em; }
-.md-blockquote { margin: .72em 0; padding: .2em 0 .2em .95em; border-left: 3px solid #cfdcd7; color: #4c635b; white-space: pre-wrap; }
+.md-blockquote { margin: .72em 0; padding: .35em .8em; border: 1px solid #cfdcd7; border-radius: 8px; color: #4c635b; white-space: pre-wrap; }
 .md-code { margin: .75em 0; border: 1px solid #e4ece9; border-radius: 10px; overflow: hidden; background: #f6f9f8; }
 .md-code-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 9px; border-bottom: 1px solid #e7edeb; color: #728a81; font-size: 11px; }
 .md-code pre { margin: 0; padding: 10px 12px; max-height: 360px; overflow: auto; white-space: pre; background: transparent; color: #36433e; }
@@ -361,7 +361,7 @@ code, pre { font: 12px/1.45 "Cascadia Code", Consolas, monospace; }
 .approval-json summary { cursor: pointer; color: var(--text-2); font-size: 11.5px; width: fit-content; }
 .approval-json summary:hover { color: var(--text-1); }
 .approval-json .bounded-pre { margin-top: 4px; }
-.approval-card.bridge-approval { border-left: 3px solid var(--warn); }
+.approval-card.bridge-approval { border-color: var(--warn); }
 .approval-origin { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 8px; color: var(--text-2); font-size: 12px; }
 .origin-chip {
   display: inline-flex; align-items: center; gap: 5px; flex: none;
@@ -372,13 +372,14 @@ code, pre { font: 12px/1.45 "Cascadia Code", Consolas, monospace; }
 }
 
 .verdict-card {
-  border: 1px solid var(--line-1); border-left: 3px solid var(--text-2);
+  /* The state colour outlines the whole card — no left-only mark. */
+  border: 1px solid var(--text-2);
   border-radius: 10px; background: var(--surface-1); color: var(--text-1);
   padding: 9px 12px; margin-top: 6px; min-width: 0;
 }
-.verdict-card.verdict-verified { border-left-color: var(--ok); }
-.verdict-card.verdict-partial { border-left-color: var(--warn); }
-.verdict-card.verdict-unverified { border-left-color: var(--danger); }
+.verdict-card.verdict-verified { border-color: var(--ok); }
+.verdict-card.verdict-partial { border-color: var(--warn); }
+.verdict-card.verdict-unverified { border-color: var(--danger); }
 .verdict-head { display: flex; align-items: center; gap: 7px; }
 .verdict-head svg { flex: none; }
 .verdict-title { font-weight: 600; font-size: 12.5px; }
@@ -820,38 +821,38 @@ button { color: inherit; }
 [data-theme="dark"] .stream-block { border-color: #394842; background: rgba(37, 50, 45,.88); }
 [data-theme="dark"] .stream-head { color: #a2b6af; }
 [data-theme="dark"] .stream-block pre { color: #e3eae7; }
-.marketplace-tabs { display: flex; gap: 8px; margin: 10px 0 14px; border-bottom: 1px solid #e5ebe9; }
-.marketplace-tabs button { padding: 8px 12px; color: #728a81; border-bottom: 2px solid transparent; }
-.marketplace-tabs button.active { color: #121c18; border-color: #14a866; font-weight: 650; }
+/* Legacy Marketplace fallback styles, kept token-based so the Verde layer and
+   dark/custom themes stay consistent. Marketplace itself is styled under
+   .marketplace-pane in verde.css; Settings -> Skills reuses these row layouts. */
 .skills-import, .skill-preview, .skill-diff { display: flex; flex-direction: column; gap: 10px; }
-.skill-safety-note { padding: 10px 12px; border-radius: 9px; background: #fff4df; color: #755523; font-size: 12px; }
+.skill-safety-note { padding: 10px 12px; border-radius: 9px; border: 1px solid var(--v-line); background: var(--v-surface-2); color: var(--v-ink-2); font-size: 12px; }
 .skill-import-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-.skill-import-fields input, .skill-import-fields select, .skills-filters input, .skills-filters select { min-width: 0; width: 100%; padding: 9px 10px; border: 1px solid #e2e9e6; border-radius: 9px; background: #fff; color: #212c27; }
+.skill-import-fields input, .skill-import-fields select, .skills-filters input, .skills-filters select { min-width: 0; width: 100%; padding: 9px 10px; border: 1px solid var(--v-line-2); border-radius: 9px; background: var(--v-surface); color: var(--v-ink); }
 .skill-import-fields input:first-child { grid-column: 1 / -1; }
-.skill-preview { margin-top: 12px; padding-top: 12px; border-top: 1px solid #ecf3f0; overflow-wrap: anywhere; }
+.skill-preview { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--v-line); overflow-wrap: anywhere; }
 .skill-preview h4, .skill-diff h4 { margin: 0; }
 .skill-preview p { margin: 0; font-size: 12px; }
-.skill-markdown-preview, .skill-inspect pre, .skill-diff pre { max-height: 360px; overflow: auto; padding: 12px; border: 1px solid #e6edea; border-radius: 9px; background: #f8faf9; color: #36433e; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
+.skill-markdown-preview, .skill-inspect pre, .skill-diff pre { max-height: 360px; overflow: auto; padding: 12px; border: 1px solid var(--v-line); border-radius: 9px; background: var(--v-surface); color: var(--v-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; }
 .skill-diff-columns { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .skill-diff-columns pre { margin: 0; }
 .skills-list-head, .skills-filters, .installed-skill-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .skills-list-head { justify-content: space-between; }
 .skills-filters { margin: 8px 0 12px; }
 .skills-filters input, .skills-filters select { flex: 1 1 170px; }
-.installed-skill { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-top: 1px solid #ecf3f0; }
+.installed-skill { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 0; border-top: 1px solid var(--v-line); }
 .installed-skill-info { display: flex; flex: 1 1 280px; flex-direction: column; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 .installed-skill-title { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .skill-origin-chip { font-size: 10px; }
-.installed-skill-info span, .installed-skill-info small { color: #738b82; font-size: 11px; }
-.installed-skill-info .modified-warning { color: #8a5c18; }
+.installed-skill-info span, .installed-skill-info small { color: var(--v-muted); font-size: 11px; }
+.installed-skill-info .modified-warning { color: var(--v-warn); }
 .installed-skill-actions { justify-content: flex-end; }
 .installed-skill-actions label { font-size: 11px; }
 .skill-inspect { width: 100%; }
 .skills-market-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
-.skill-source { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 14px; border: 1px solid #e7eeeb; border-radius: 12px; color: inherit; text-decoration: none; background: rgba(255,255,255,.72); }
-.skill-source:hover { border-color: #bbcec7; background: #fff; }
-.skill-source span, .skill-source small { color: #748d84; overflow-wrap: anywhere; }
-.skill-source small { color: #0ea968; font-weight: 650; }
+.skill-source { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 14px; border: 1px solid var(--v-line); border-radius: 12px; color: inherit; text-decoration: none; background: var(--v-surface-2); }
+.skill-source:hover { border-color: var(--v-mint-line); background: var(--v-mint); }
+.skill-source span, .skill-source small { color: var(--v-muted); overflow-wrap: anywhere; }
+.skill-source small { color: var(--v-accent-deep); font-weight: 650; }
 .skill-source small svg { vertical-align: -2px; }
 
 .main-panel {
@@ -1606,6 +1607,16 @@ button { color: inherit; }
 }
 .settings-actions button { min-height: 36px; padding: 0 13px; }
 
+.settings-panel .shortcut-rows { display: flex; flex-direction: column; gap: 8px; }
+.settings-panel .shortcut-row { display: flex; align-items: baseline; gap: 16px; padding: 10px 0; border-bottom: 1px solid rgba(128, 160, 148,.16); }
+.settings-panel .shortcut-row:last-child { border-bottom: 0; }
+.settings-panel .shortcut-row > span:first-child { flex: 1; min-width: 0; }
+.settings-panel .shortcut-row > span:first-child b { color: var(--v-ink); }
+.settings-panel .shortcut-row > span:first-child .dim { display: block; font-size: 11px; margin-top: 2px; }
+.settings-panel .shortcut-key { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
+.settings-panel .shortcut-key kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; height: 22px; padding: 0 6px; border: 1px solid var(--v-line); border-radius: 5px; background: var(--v-surface); color: var(--v-ink); font-size: 11px; font-weight: 600; font-family: inherit; }
+.settings-panel .shortcut-key span { color: var(--v-muted); font-size: 11px; }
+
 /* Short windows: tighten the nav so all seven categories fit without scrolling
    away the last one, and let the panel keep its own scroll. */
 @media (max-height: 700px) {
@@ -1648,7 +1659,7 @@ button { color: inherit; }
   .settings-actions .dim { flex: 1 0 100%; }
 }
 
-/* 🥚 Konami party mode (easterEggs.ts): a soft inset glow that cycles colours
+/* Konami party mode (easterEggs.ts): a soft inset glow that cycles colours
    for 8 s, then the class is removed. Inset shadow only — zero layout impact. */
 @keyframes egg-party {
   0% { box-shadow: inset 0 0 0 2px #ff5f6d; }
@@ -2269,3 +2280,418 @@ html.party-mode #app { animation: egg-party 2s linear infinite; }
   #app .settings-panel > section.sound-settings .glow-option { min-height: 40px; }
   #app .settings-panel > section.sound-settings input[type="range"] { height: 32px; }
 }
+
+/* -------------------------------------------------------------------------
+   Data Controls (Settings → Safety & Data, merged from the former tab)
+   Reuses the theme tokens; no fixed palette so themes stay authoritative.
+   Layout: compact head, one pill nav, one card per job, cloud providers as
+   full-width cards so drive integrations are impossible to miss.
+   ------------------------------------------------------------------------- */
+.data-controls { display: flex; flex-direction: column; gap: 14px; }
+.data-controls .dc-head { display: flex; flex-direction: column; gap: 4px; padding: 0 2px; }
+.data-controls .dc-head h4 { margin: 0; font-size: 15px; font-weight: 600; color: var(--theme-text, #e8f2ec); }
+.data-controls .dc-head p { margin: 0; color: var(--theme-muted, #9fb3a8); font-size: 12.5px; line-height: 1.55; max-width: 78ch; }
+.data-controls .dc-nav {
+  display: flex; flex-wrap: wrap; gap: 4px; padding: 4px;
+  border: 1px solid color-mix(in srgb, var(--theme-border, #2a352e) 75%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--theme-surface, #141b17) 55%, transparent);
+}
+.data-controls .dc-nav button {
+  display: inline-flex; align-items: center; gap: 7px;
+  background: transparent; border: 0; color: var(--theme-muted, #9fb3a8);
+  padding: 7px 12px; border-radius: 9px; cursor: pointer; font-size: 12.5px;
+}
+.data-controls .dc-nav button:hover { color: var(--theme-text, #e8f2ec); background: color-mix(in srgb, var(--theme-accent, #22c07d) 8%, transparent); }
+.data-controls .dc-nav button.active {
+  color: var(--theme-text, #e8f2ec);
+  background: color-mix(in srgb, var(--theme-accent, #22c07d) 16%, transparent);
+}
+.data-controls .dc-card {
+  border: 1px solid var(--theme-border, #2a352e); border-radius: 12px;
+  padding: 14px 16px; margin: 0;
+  background: color-mix(in srgb, var(--theme-surface, #141b17) 60%, transparent);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.data-controls .dc-card-title h5 { margin: 0 0 4px; font-size: 13.5px; font-weight: 600; color: var(--theme-text, #e8f2ec); }
+.data-controls .dc-card-title p { margin: 0; color: var(--theme-muted, #9fb3a8); font-size: 12.5px; line-height: 1.55; }
+.data-controls .dc-card-title code { font-size: 11.5px; }
+.data-controls .dc-intro {
+  border: 1px solid color-mix(in srgb, var(--theme-accent, #22c07d) 32%, transparent);
+  background: color-mix(in srgb, var(--theme-accent, #22c07d) 7%, transparent);
+  border-radius: 12px; padding: 12px 14px; font-size: 12.5px; line-height: 1.55;
+  color: var(--theme-text, #e8f2ec);
+}
+.data-controls .dc-intro p { margin: 0; }
+.data-controls .dc-note {
+  border: 1px solid var(--theme-border, #2a352e); border-radius: 12px; padding: 12px 14px;
+  color: var(--theme-muted, #9fb3a8); font-size: 12.5px; line-height: 1.55;
+  background: color-mix(in srgb, var(--theme-surface, #141b17) 45%, transparent);
+}
+.data-controls .dc-note p { margin: 0; }
+.data-controls .dc-note b, .data-controls .dc-intro b { color: var(--theme-text, #e8f2ec); }
+.data-controls .dc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.data-controls .dc-scope { margin: 8px 0 0; padding: 8px 10px; border: 1px solid var(--theme-border, #2a352e); border-radius: 8px; display: flex; flex-direction: column; gap: 6px; }
+.data-controls .dc-scope legend { font-size: 11px; padding: 0 4px; }
+.data-controls .dc-scope label { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.45; color: var(--theme-text, #e8f2ec); }
+.data-controls .dc-scope input[type="radio"] { margin-top: 2px; accent-color: var(--theme-accent, #22c07d); }
+.data-controls .dc-input {
+  flex: 1 1 260px; min-width: 200px;
+  background: var(--theme-bg, #101613); border: 1px solid var(--theme-border, #2a352e);
+  color: var(--theme-text, #e8f2ec); border-radius: 8px; padding: 8px 10px; font-size: 13px;
+}
+.data-controls .dc-check { display: inline-flex; align-items: center; gap: 7px; color: var(--theme-muted, #9fb3a8); font-size: 12.5px; cursor: pointer; }
+.data-controls .dc-muted { margin: 0; color: var(--theme-muted, #9fb3a8); font-size: 12.5px; line-height: 1.55; }
+.data-controls .dc-muted code { font-size: 11.5px; word-break: break-all; }
+.data-controls .dc-error { margin: 0; color: #e5695f; font-size: 12.5px; }
+.data-controls .dc-warn { color: #d9a35f; font-size: 12.5px; margin: 0; }
+.data-controls .dc-warn p { margin: 4px 0; }
+.data-controls .dc-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px; margin: 2px 0;
+}
+.data-controls .dc-stats div {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 16px;
+  border: 1px solid var(--theme-border, #2a352e); border-radius: 10px;
+  background: color-mix(in srgb, var(--theme-surface, #141b17) 50%, transparent);
+}
+.data-controls .dc-stats b { font-size: 20px; color: var(--theme-accent, #22c07d); }
+.data-controls .dc-stats span { font-size: 11.5px; color: var(--theme-muted, #9fb3a8); }
+.data-controls .dc-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px;
+  border: 1px solid var(--theme-border, #2a352e); color: var(--theme-muted, #9fb3a8);
+}
+.data-controls .dc-badge.ok { border-color: var(--theme-accent, #22c07d); color: var(--theme-accent, #22c07d); }
+.data-controls .dc-badge.warn { border-color: #d9a35f; color: #d9a35f; }
+.data-controls .dc-badge.err { border-color: #e5695f; color: #e5695f; }
+.data-controls .dc-table { width: 100%; border-collapse: collapse; margin: 2px 0; font-size: 12.5px; }
+.data-controls .dc-table th {
+  text-align: left; color: var(--theme-muted, #9fb3a8); font-weight: 500;
+  padding: 6px 8px; border-bottom: 1px solid var(--theme-border, #2a352e);
+}
+.data-controls .dc-table td { padding: 7px 8px; border-bottom: 1px solid color-mix(in srgb, var(--theme-border, #2a352e) 50%, transparent); vertical-align: middle; }
+.data-controls .dc-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.data-controls .dc-preview { border: 1px solid var(--theme-border, #2a352e); border-radius: 10px; padding: 10px 12px; margin: 4px 0; }
+.data-controls .dc-preview-head { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12.5px; color: var(--theme-muted, #9fb3a8); margin-bottom: 8px; }
+.data-controls .dc-preview-head b { color: var(--theme-text, #e8f2ec); }
+.data-controls .dc-device-code { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: var(--theme-muted, #9fb3a8); }
+.data-controls .dc-device-code b { color: var(--theme-accent, #22c07d); letter-spacing: 2px; font-size: 15px; }
+.data-controls .dc-danger-block { border-color: color-mix(in srgb, #e5695f 45%, transparent); }
+.data-controls .dc-sha { word-break: break-all; }
+
+/* Cloud accounts: one full-width card per provider. */
+.data-controls .dc-cloud-list { display: flex; flex-direction: column; gap: 10px; }
+.data-controls .dc-cloud-card {
+  border: 1px solid var(--theme-border, #2a352e); border-radius: 12px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--theme-surface, #141b17) 60%, transparent);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.data-controls .dc-cloud-card-info { border-style: dashed; }
+.data-controls .dc-cloud-card-head { display: flex; align-items: center; gap: 12px; }
+.data-controls .dc-cloud-mark {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; border-radius: 10px; flex: 0 0 auto;
+  font-weight: 700; font-size: 16px;
+  background: color-mix(in srgb, var(--theme-accent, #22c07d) 16%, transparent);
+  color: var(--theme-accent, #22c07d);
+  border: 1px solid color-mix(in srgb, var(--theme-accent, #22c07d) 36%, transparent);
+}
+.data-controls .dc-cloud-mark.alt {
+  background: color-mix(in srgb, #d9a35f 14%, transparent);
+  color: #d9a35f;
+  border-color: color-mix(in srgb, #d9a35f 36%, transparent);
+}
+.data-controls .dc-cloud-title { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-width: 0; }
+.data-controls .dc-cloud-title b { color: var(--theme-text, #e8f2ec); font-size: 13.5px; }
+.data-controls .dc-cloud-title small { color: var(--theme-muted, #9fb3a8); font-size: 11.5px; }
+.data-controls .dc-pill {
+  display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex: 0 0 auto;
+  padding: 3px 10px; border-radius: 999px; font-size: 11px; white-space: nowrap;
+  border: 1px solid var(--theme-border, #2a352e); color: var(--theme-muted, #9fb3a8);
+}
+.data-controls .dc-pill.ok {
+  border-color: var(--theme-accent, #22c07d); color: var(--theme-accent, #22c07d);
+  background: color-mix(in srgb, var(--theme-accent, #22c07d) 10%, transparent);
+}
+.data-controls .dc-pill.info {
+  border-color: #d9a35f; color: #d9a35f;
+  background: color-mix(in srgb, #d9a35f 10%, transparent);
+}
+.data-controls .dc-cloud-hint { margin: 0; color: var(--theme-muted, #9fb3a8); font-size: 12.5px; line-height: 1.55; }
+.data-controls .dc-cloud-connect-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.data-controls .dc-cloud-connect { display: flex; flex-direction: column; gap: 8px; }
+.data-controls .dc-cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Merged-section divider (Safety & Data → Data controls). */
+.settings-merge-divider {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  margin: 26px 0 4px; padding-top: 18px;
+  border-top: 1px solid color-mix(in srgb, var(--theme-border, #2a352e) 80%, transparent);
+}
+.settings-merge-divider span {
+  font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: var(--theme-accent, #22c07d); font-weight: 600;
+}
+.settings-merge-divider small { color: var(--theme-muted, #9fb3a8); font-size: 12px; }
+
+@media (max-width: 700px) {
+  .data-controls .dc-nav button { flex: 1 1 auto; justify-content: center; }
+  .data-controls .dc-cloud-card-head { flex-wrap: wrap; }
+  .data-controls .dc-pill { margin-left: 0; }
+}
+
+/* -------------------------------------------------------------------------
+   Release History (Settings → About → Changelog)
+   Presentation layer for CHANGELOG.md; the file itself stays authoritative.
+   ------------------------------------------------------------------------- */
+.about-changelog .release-preamble { color: var(--theme-muted, #9fb3a8); font-size: 12px; line-height: 1.5; margin: 0 0 10px; }
+.about-changelog .release-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
+.about-changelog .release-search {
+  flex: 1 1 240px; min-width: 200px;
+  background: var(--theme-bg, #101613); border: 1px solid var(--theme-border, #2a352e);
+  color: var(--theme-text, #e8f2ec); border-radius: 8px; padding: 8px 10px; font-size: 12.5px;
+}
+.about-changelog .release-count { color: var(--theme-muted, #9fb3a8); font-size: 11.5px; white-space: nowrap; }
+.about-changelog .release-list { display: flex; flex-direction: column; gap: 6px; }
+.about-changelog .release-entry {
+  border: 1px solid var(--theme-border, #2a352e); border-radius: 10px;
+  background: var(--theme-surface, rgba(255, 255, 255, 0.02)); overflow: hidden;
+}
+.about-changelog .release-entry.tone-current { border-color: color-mix(in srgb, var(--theme-accent, #22c07d) 55%, transparent); }
+.about-changelog .release-entry.tone-planned { border-style: dashed; opacity: 0.92; }
+.about-changelog .release-entry.tone-development { border-style: dashed; border-color: color-mix(in srgb, var(--theme-accent, #22c07d) 45%, transparent); }
+.about-changelog .release-row {
+  display: flex; align-items: center; gap: 10px; padding: 9px 12px;
+  cursor: pointer; user-select: none; list-style: none;
+}
+.about-changelog .release-row::-webkit-details-marker { display: none; }
+.about-changelog .release-chevron { color: var(--theme-muted, #9fb3a8); display: inline-flex; transition: transform 120ms ease; }
+.about-changelog .release-entry.is-open .release-chevron { transform: rotate(180deg); }
+.about-changelog .release-id { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1; min-width: 0; }
+.about-changelog .release-id b { color: var(--theme-text, #e8f2ec); font-size: 12.5px; font-weight: 600; }
+.about-changelog .release-tag {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 10.5px; border: 1px solid var(--theme-border, #2a352e);
+  color: var(--theme-muted, #9fb3a8); white-space: nowrap;
+}
+.about-changelog .release-tag.tone-current { border-color: var(--theme-accent, #22c07d); color: var(--theme-accent, #22c07d); }
+.about-changelog .release-tag.tone-planned { border-style: dashed; }
+.about-changelog .release-tag.tone-development { border-color: color-mix(in srgb, var(--theme-accent, #22c07d) 45%, transparent); color: var(--theme-accent, #22c07d); }
+.about-changelog .release-row time { color: var(--theme-muted, #9fb3a8); font-size: 10.5px; white-space: nowrap; }
+.about-changelog .release-body { padding: 2px 14px 12px 34px; }
+.about-changelog .release-body ul { margin: 4px 0 10px; padding-left: 16px; }
+.about-changelog .release-body li { margin: 4px 0; font-size: 12.5px; line-height: 1.55; color: var(--theme-text, #e8f2ec); }
+.about-changelog .release-body .release-line,
+.about-changelog .release-body p { margin: 6px 0; font-size: 12.5px; line-height: 1.55; color: var(--theme-text, #e8f2ec); }
+.about-changelog .release-body .release-note { color: var(--theme-muted, #9fb3a8); font-size: 12px; }
+.about-changelog .release-body .release-subhead { margin: 10px 0 4px; font-size: 12.5px; color: var(--theme-accent, #22c07d); }
+.about-changelog .release-empty {
+  border: 1px dashed var(--theme-border, #2a352e); border-radius: 10px;
+  padding: 14px; color: var(--theme-muted, #9fb3a8); font-size: 12.5px;
+}
+.about-changelog .release-policy { margin: 12px 0 0; }
+.about-changelog .release-policy p { color: var(--theme-muted, #9fb3a8); font-size: 11.5px; line-height: 1.5; margin: 4px 0; }
+
+/* ------------------- v1.5/v1.6 runtime pause notices (Chat) ------------------- */
+#app .runtime-notice { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--v-warn) 55%, var(--v-line)); border-radius: 10px; background: color-mix(in srgb, var(--v-warn) 10%, var(--v-surface)); color: var(--v-ink-2); }
+#app .runtime-notice-text { display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; flex: 1 1 260px; }
+
+/* ---------------- Conversational Interface 2.0 core (2026-12-22) ----------------
+   Chat remake essentials: the per-conversation checkpoints section embedded in
+   the chat, the collapsible agent-activity timeline, the approval state chip,
+   and contextual message actions that appear on hover/focus instead of
+   cluttering every row. All surfaces use currentColor mixes so every theme,
+   variant and custom palette renders them without per-theme overrides. */
+
+/* ---- per-conversation checkpoints (chat + live coding share the rows) ---- */
+.chat-checkpoints, .live-coding-checkpoints {
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-surface-2);
+  color: var(--v-ink-2);
+  overflow: hidden;
+}
+.chat-checkpoints > summary, .live-coding-checkpoints > summary {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 11px; cursor: pointer; list-style: none;
+  font-size: 12.5px; user-select: none;
+}
+.chat-checkpoints > summary::-webkit-details-marker,
+.live-coding-checkpoints > summary::-webkit-details-marker { display: none; }
+.chat-checkpoints > summary::after, .live-coding-checkpoints > summary::after {
+  content: "›"; margin-left: auto; color: var(--v-muted);
+  font-size: 15px; line-height: 1; transform: rotate(90deg); transition: transform var(--motion-fast, 160ms) var(--motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+.chat-checkpoints[open] > summary::after, .live-coding-checkpoints[open] > summary::after { transform: rotate(90deg); }
+.chat-checkpoints:not([open]) > summary::after, .live-coding-checkpoints:not([open]) > summary::after { transform: rotate(0deg); }
+.chat-cp-head-icon { display: inline-flex; color: var(--v-muted); }
+.chat-cp-head-title { font-weight: 600; }
+.chat-cp-summary-actions { display: inline-flex; gap: 6px; margin-left: 4px; }
+.chat-cp-summary-actions .btn-quiet { min-height: 24px; padding: 1px 8px; font-size: 11.5px; }
+.chat-cp-body { padding: 2px 11px 9px; display: flex; flex-direction: column; gap: 7px; border-top: 1px solid var(--v-line); }
+.chat-cp-subhead { margin: 2px 0 -3px; color: var(--v-muted); }
+.chat-cp-group { display: flex; flex-direction: column; gap: 3px; }
+.chat-cp-row {
+  display: flex; align-items: center; gap: 9px; min-height: 30px;
+  padding: 3px 8px; border-radius: 8px;
+  background: transparent;
+  transition: background-color var(--motion-fast, 160ms) ease;
+}
+.chat-cp-row:hover { background: var(--v-mint); color: var(--v-accent-deep); }
+/* Owner rule: the accent belongs to the entire border, never one edge. */
+.chat-cp-row.linked { border: 1px solid color-mix(in srgb, var(--v-accent) 65%, transparent); }
+.chat-cp-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--v-line-2); }
+.chat-cp-row.linked .chat-cp-dot { background: var(--v-accent); }
+.chat-cp-main { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.25; }
+.chat-cp-main strong { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-cp-main .micro { color: var(--v-muted); }
+.chat-cp-time { color: var(--v-muted); white-space: nowrap; }
+.chat-cp-row .btn-quiet { min-height: 24px; padding: 1px 9px; font-size: 11.5px; }
+
+/* ---- agent activity timeline (consecutive tool-call entries) ---- */
+.activity-timeline {
+  border: 1px solid var(--v-line);
+  border-radius: 10px;
+  background: var(--v-surface-2);
+  color: var(--v-ink-2);
+  overflow: hidden;
+}
+.activity-timeline.is-running { border-color: color-mix(in srgb, var(--v-accent) 45%, var(--v-line)); }
+.activity-timeline > summary {
+  display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
+  padding: 8px 12px; cursor: pointer; list-style: none; user-select: none;
+  font-size: 12.5px;
+  transition: background-color var(--motion-fast, 160ms) ease;
+}
+.activity-timeline > summary::-webkit-details-marker { display: none; }
+.activity-timeline > summary:hover { background: var(--v-mint); color: var(--v-accent-deep); }
+.activity-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--v-faint); }
+.activity-timeline.is-running .activity-dot { background: var(--v-accent); }
+.activity-title { font-weight: 600; }
+.activity-meta { color: var(--v-muted); font-size: 11.5px; }
+.activity-tools { margin-left: auto; color: var(--v-faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
+.activity-body { display: flex; flex-direction: column; gap: 8px; padding: 2px 12px 12px; border-top: 1px solid var(--v-line); }
+.activity-item { display: flex; flex-direction: column; }
+.activity-item .tool-card { margin-top: 0; }
+.activity-item .tool-detail { padding-left: 15px; }
+.activity-item > .tool-card:first-child { margin-top: 0; }
+.activity-body .tool-card { margin: 0; }
+
+/* ---- approval state chip (CI-5: approval cards never read as messages) ---- */
+.approval-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.approval-head > span:first-child { flex: 1 1 auto; }
+.approval-state {
+  flex: none;
+  font-size: 10.5px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+  padding: 2px 9px; border-radius: 999px;
+  color: var(--v-warn);
+  border: 1px solid color-mix(in srgb, var(--v-warn) 55%, var(--v-line));
+  background: color-mix(in srgb, var(--v-warn) 12%, var(--v-surface));
+}
+
+/* ---- contextual message actions: appear on hover or keyboard focus ---- */
+.bubble-user .msg-actions, .msg-block .msg-actions {
+  opacity: 0;
+  transition: opacity var(--motion-fast, 160ms) ease;
+}
+.bubble-user:hover .msg-actions, .bubble-user:focus-within .msg-actions,
+.msg-block:hover .msg-actions, .msg-block:focus-within .msg-actions {
+  opacity: 1;
+}
+
+/* ---- live coding checkpoints reuse the chat rows ---- */
+.live-coding-checkpoints { margin-top: 4px; }
+.live-coding-checkpoints > summary { color: inherit; }
+
+/* ---- Shared settings utilities ------------------------------------------------
+   These classes are used by the settings panes (Data Controls, About ->
+   Languages) but shipped without any rules, so hint/warning text rendered as
+   plain body copy, button rows had no layout, and screen-reader-only table
+   headers were visible. Rules use the canonical --v-* tokens only. ---- */
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+.field-hint { margin: 4px 0 0; color: var(--v-muted); font-size: 11.5px; line-height: 1.55; }
+.field-warn { margin: 4px 0 0; color: var(--v-warn); font-size: 11.5px; line-height: 1.55; }
+.btn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+
+/* ---- About -> Languages (localization Phase 1) ---- */
+.languages-settings .lang-search { width: 100%; max-width: 420px; padding: 7px 10px; border-radius: var(--v-r-sm, 8px); border: 1px solid var(--v-line); background: var(--v-surface-2); color: var(--v-ink); font-size: 12.5px; }
+.languages-settings .lang-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.languages-settings .lang-row {
+  display: flex; align-items: center; gap: 12px; padding: 8px 12px;
+  border: 1px solid var(--v-line); border-radius: var(--v-r-sm, 8px);
+  background: transparent;
+}
+.languages-settings .lang-row.current { border-color: var(--v-accent); background: color-mix(in srgb, var(--v-accent) 6%, transparent); }
+.languages-settings .lang-id { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.languages-settings .lang-id strong { font-size: 13px; color: var(--v-ink); }
+.languages-settings .lang-sub { color: var(--v-muted); font-size: 11.5px; }
+.languages-settings .lang-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.languages-settings .lang-badge {
+  padding: 1px 8px; border-radius: 999px; border: 1px solid var(--v-line);
+  background: var(--v-surface-2); color: var(--v-muted);
+  font: 10px/1.6 var(--v-mono, monospace); text-transform: uppercase; letter-spacing: .04em;
+}
+.languages-settings .lang-badge.current { border-color: var(--v-accent); color: var(--v-accent); }
+.languages-settings .lang-completeness { color: var(--v-muted); font-size: 11.5px; white-space: nowrap; }
+.languages-settings .lang-apply { min-height: 26px; padding: 2px 12px; font-size: 11.5px; }
+.languages-settings .lang-table td { vertical-align: middle; }
+.languages-settings .lang-table .lang-sub { font-size: 11px; }
+.languages-settings .lang-details { margin: 10px 2px 0; padding: 10px 14px; border: 1px solid var(--v-line); border-radius: var(--v-r-sm, 8px); background: var(--v-surface-2); }
+.languages-settings .lang-details p { margin: 3px 0; font-size: 12.5px; color: var(--v-ink-2, var(--theme-text, #e8f2ec)); }
+.languages-settings .lang-pack-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.languages-settings .lang-pack-actions .btn-quiet:disabled { opacity: .55; cursor: not-allowed; }
+.languages-settings .lang-pack-report { margin-top: 10px; padding: 10px 14px; border-radius: var(--v-r-sm, 8px); background: var(--v-surface-2); }
+.languages-settings .lang-pack-report { border: 1px solid var(--v-line); }
+.languages-settings .lang-pack-report.ok { border-color: var(--v-ok-line, var(--v-line)); }
+.languages-settings .lang-pack-report.err { border-color: var(--v-danger); }
+.languages-settings .lang-pack-report p { margin: 3px 0; font-size: 12.5px; }
+.languages-settings .lang-modes { display: flex; flex-direction: column; gap: 6px; }
+.languages-settings .lang-mode {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px;
+  border: 1px solid var(--v-line); border-radius: var(--v-r-sm, 8px); cursor: pointer;
+}
+.languages-settings .lang-mode:has(input:checked) { border-color: var(--v-accent); background: color-mix(in srgb, var(--v-accent) 6%, transparent); }
+.languages-settings .lang-mode input { margin-top: 3px; }
+.languages-settings .lang-mode span { display: flex; flex-direction: column; gap: 2px; }
+.languages-settings .lang-mode b { font-size: 12.5px; color: var(--v-ink); }
+.languages-settings .lang-mode small { color: var(--v-muted); font-size: 11.5px; line-height: 1.5; }
+.languages-settings .lang-check { display: flex; margin: 4px 0; }
+.languages-settings .dc-subhead { margin: 10px 0 2px; font-size: 12.5px; color: var(--v-ink); }
+.languages-settings[dir="rtl"] .lang-row, .languages-settings[dir="rtl"] .lang-mode { text-align: right; }
+
+/* Translate tool (moved from its own Settings tab) — result card, input and
+   output text. The result card mirrors .lang-pack-report: surface step, 1 px
+   hairline, 8 px radius. Output text keeps pre-formatted whitespace but uses
+   the body text role (Inter), not the browser-default pre styling. */
+.languages-settings .translate-input { width: 100%; min-height: 96px; resize: vertical; font-family: var(--v-ui); line-height: 1.55; }
+.languages-settings .translate-result {
+  margin-top: 12px; padding: 12px 14px;
+  border: 1px solid var(--v-line); border-radius: var(--v-r-sm, 8px);
+  background: var(--v-surface-2);
+}
+.languages-settings .translate-text {
+  margin: 4px 0 0; font-family: var(--v-ui); font-size: 12.5px; line-height: 1.55;
+  color: var(--v-ink-2); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.languages-settings .translate-text:last-child { margin-bottom: 0; }
+
+/* Translation editor — source column, per-row input sizing and the inline
+   suggestion block reuse the same surface/hairline pattern. */
+.languages-settings .langedit-source { color: var(--v-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.languages-settings .langedit-input { width: 100%; min-width: 0; }
+.languages-settings .langedit-suggest {
+  margin-top: 8px; padding: 8px 10px;
+  border: 1px solid var(--v-line); border-radius: var(--v-r-sm, 8px);
+  background: var(--v-surface-2);
+}
+.languages-settings .langedit-suggest-text {
+  margin: 4px 0 8px; font-size: 12.5px; line-height: 1.55;
+  color: var(--v-ink); overflow-wrap: anywhere;
+}
+.languages-settings .langedit-table td:first-child code { font-size: 11px; }
+.languages-settings .langedit-table td:last-child { vertical-align: middle; }

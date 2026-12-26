@@ -105,13 +105,13 @@ export default function TaskManagerPane() {
       <SummaryCard label="System CPU" value={formatTaskManagerCpu(snapshot?.system.cpu_percent ?? null)} detail={snapshot?.system.cpu_name ?? "CPU usage warming up"} />
       <SummaryCard label="Physical memory" value={formatTaskManagerBytes(snapshot?.system.memory_used_bytes ?? null)} detail={snapshot ? `${formatTaskManagerCpu(snapshot.system.memory_percent)} used · ${formatTaskManagerBytes(snapshot.system.memory_available_bytes)} available of ${formatTaskManagerBytes(snapshot.system.memory_total_bytes)}` : "Measuring…"} />
       <SummaryCard label="Swap" value={formatTaskManagerBytes(snapshot?.system.swap_used_bytes ?? null)} detail={snapshot ? `${formatTaskManagerCpu(snapshot.system.swap_percent)} used · ${formatTaskManagerBytes(snapshot.system.swap_total_bytes)} total` : "Measuring…"} />
-      <SummaryCard label="Network" value={snapshot ? `${formatTaskManagerRate(snapshot.system.network_received_bytes_per_sec)} ↓` : "Measuring…"} detail={snapshot ? `${formatTaskManagerRate(snapshot.system.network_transmitted_bytes_per_sec)} ↑; interface totals may overlap` : "Measuring…"} />
+      <SummaryCard label="Network" value={snapshot ? `${formatTaskManagerRate(snapshot.system.network_received_bytes_per_sec)} down` : "Measuring…"} detail={snapshot ? `${formatTaskManagerRate(snapshot.system.network_transmitted_bytes_per_sec)} up · interface totals may overlap` : "Measuring…"} />
       <SummaryCard label="Neelima memory" value={knownMemoryRows ? formatTaskManagerBytes(totalMemory) : "Not available"} detail="Tracked process group working set" />
       <SummaryCard label="CPU usage" value={snapshot?.resources.cpu_percent != null
         ? formatTaskManagerCpu(snapshot.resources.cpu_percent)
         : "Measuring…"} detail="Tracked Neelima processes" />
       <SummaryCard label="GPU usage" value={formatTaskManagerCpu(snapshot?.resources.gpu_percent ?? null)} detail="Windows GPU engine counters" />
-      <SummaryCard label="Disk I/O" value={snapshot ? `${formatTaskManagerRate(snapshot.resources.disk_read_bytes_per_sec)} ↓` : "Measuring…"} detail={snapshot ? `${formatTaskManagerRate(snapshot.resources.disk_write_bytes_per_sec)} ↑` : "Process throughput"} />
+      <SummaryCard label="Disk I/O" value={snapshot ? `${formatTaskManagerRate(snapshot.resources.disk_read_bytes_per_sec)} read` : "Measuring…"} detail={snapshot ? `${formatTaskManagerRate(snapshot.resources.disk_write_bytes_per_sec)} write` : "Process throughput"} />
       <SummaryCard label="Active processes" value={String(runningCount)} detail={`${snapshot?.active_agent_tasks ?? 0} active agent task${snapshot?.active_agent_tasks === 1 ? "" : "s"}`} />
       <SummaryCard label="Embedded pages" value={String(snapshot?.browser_tabs.length ?? 0)} detail="Provider WebView sessions" />
       <SummaryCard label="Overall status" value={!snapshot ? "Starting" : snapshot.system.cpu_percent != null || snapshot.system.memory_total_bytes != null ? "Monitoring" : "Limited"} detail={!snapshot ? "Collecting first sample" : snapshot.system.cpu_percent != null || snapshot.system.memory_total_bytes != null ? "System resources available" : "System resource metrics unavailable"} />
@@ -124,7 +124,7 @@ export default function TaskManagerPane() {
           <div class="task-manager-system-grid">
             <div><h3>CPU cores</h3>{snapshot?.system.cores.length ? <ul>{snapshot.system.cores.map((core, index) => <li key={`${core.name}-${index}`}><span>{core.name || `Core ${index + 1}`}</span><b>{formatTaskManagerCpu(core.usage_percent)}</b></li>)}</ul> : <p class="task-manager-note">CPU samples are warming up.</p>}</div>
             <div><h3>Storage volumes</h3>{snapshot?.system.disks.length ? <ul>{snapshot.system.disks.map((disk) => <li key={`${disk.mount_point}-${disk.name}`}><span title={`${disk.file_system || "Filesystem unavailable"}${disk.removable ? " · removable" : ""}`}>{disk.mount_point || disk.name || "Volume"}<small>{disk.file_system || "Filesystem unavailable"}{disk.removable ? " · removable" : ""}</small></span><b>{formatTaskManagerBytes(disk.total_bytes - disk.available_bytes)} / {formatTaskManagerBytes(disk.total_bytes)}</b></li>)}</ul> : <p class="task-manager-note">No accessible storage volumes were reported.</p>}</div>
-            <div><h3>Network interfaces</h3>{snapshot?.system.network_interfaces.length ? <ul>{snapshot.system.network_interfaces.map((network) => <li key={network.name}><span>{network.name}</span><b>↓ {formatTaskManagerRate(network.received_bytes_per_sec)} · ↑ {formatTaskManagerRate(network.transmitted_bytes_per_sec)}</b></li>)}</ul> : <p class="task-manager-note">No network interfaces were reported.</p>}</div>
+            <div><h3>Network interfaces</h3>{snapshot?.system.network_interfaces.length ? <ul>{snapshot.system.network_interfaces.map((network) => <li key={network.name}><span>{network.name}</span><b>down {formatTaskManagerRate(network.received_bytes_per_sec)} · up {formatTaskManagerRate(network.transmitted_bytes_per_sec)}</b></li>)}</ul> : <p class="task-manager-note">No network interfaces were reported.</p>}</div>
           </div>
         </section>
         <section class="task-manager-chart-grid" aria-label="Resource usage graphs">
@@ -138,10 +138,10 @@ export default function TaskManagerPane() {
           <div class="task-manager-table-wrap">
             <table class="task-manager-table">
               <thead><tr>
-                <th><button type="button" onClick={() => toggleSort("name")}>Process{sort === "name" ? (direction === "asc" ? " ↑" : " ↓") : ""}</button></th>
+                <th><button type="button" onClick={() => toggleSort("name")}>Process{sort === "name" ? <Icon name={direction === "asc" ? "chevron-up" : "chevron-down"} size={11} class="task-sort-icon" /> : ""}</button></th>
                 <th>PID</th><th>Parent</th><th>Type</th>
-                <th><button type="button" onClick={() => toggleSort("cpu")}>CPU{sort === "cpu" ? (direction === "asc" ? " ↑" : " ↓") : ""}</button></th>
-                <th>GPU</th><th><button type="button" onClick={() => toggleSort("memory")}>Memory{sort === "memory" ? (direction === "asc" ? " ↑" : " ↓") : ""}</button></th><th>Disk I/O</th>
+                <th><button type="button" onClick={() => toggleSort("cpu")}>CPU{sort === "cpu" ? <Icon name={direction === "asc" ? "chevron-up" : "chevron-down"} size={11} class="task-sort-icon" /> : ""}</button></th>
+                <th>GPU</th><th><button type="button" onClick={() => toggleSort("memory")}>Memory{sort === "memory" ? <Icon name={direction === "asc" ? "chevron-up" : "chevron-down"} size={11} class="task-sort-icon" /> : ""}</button></th><th>Disk I/O</th>
                 <th>Status</th><th>Actions</th>
               </tr></thead>
               <tbody>{processes.map((process) => <tr

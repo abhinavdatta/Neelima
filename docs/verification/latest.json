@@ -1,0 +1,107 @@
+{
+  "schema": "neelima-verification-report",
+  "app_version": "2.4.0",
+  "started_at_ms": "1797946189378",
+  "finished_at_ms": "1797946407639",
+  "environment_note": "node v24.16.0, win32",
+  "verdict": "FAIL",
+  "summary": {
+    "pass": 7,
+    "fail": 1,
+    "skipped": 0,
+    "blocked": 2,
+    "not_run": 2
+  },
+  "checks": [
+    {
+      "id": "build-typescript",
+      "title": "TypeScript build (tsc --noEmit)",
+      "state": "PASS",
+      "durationMs": 2719,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\build-typescript-1797946192097.log",
+      "exitCode": 0
+    },
+    {
+      "id": "tests-ui",
+      "title": "UI test suite (node --test, jsdom)",
+      "state": "FAIL",
+      "durationMs": 46955,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\tests-ui-1797946239053.log",
+      "exitCode": 1,
+      "detail": "✔ mixed claims keep a failed entry inside the unverified list (0.2822ms)\n✔ mentions with no recorded operations become Unverified (0.5662ms)\n✔ ordinary system text is not a verdict (0.321ms)\n✔ duplicate claims are de-duplicated without changing order (0.354ms)\n✔ a near-miss prefix is not accepted (1.7153ms)\n✔ the report keeps the canonical check order and fills missing checks as NOT RUN (8.0466ms)\n✔ the summary counts every state and the verdict rules are honest (0.8996ms)\n✔ failures carry evidence and the diagnosis prompt names them (0.5549ms)\n✔ bad runner output is rejected instead of written into the report (11.06ms)\n✔ markdown rendering is deterministic and carries the state table (7.38ms)\n✔ history lines are compact JSON with the run verdict (0.4719ms)\n✔ startup resolution of the first workspace is not a switch (7.6319ms)\n✔ re-selecting the same workspace keeps the task view (0.3268ms)\n✔ a different workspace invalidates the displayed task (0.207ms)\n✔ the cleared patch drops the task association but not the draft (1.0333ms)\nℹ tests 755\nℹ suites 0\nℹ pass 754\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 45723.4846\n\n✖ failing tests:\n\ntest at ui\\tests\\editorContext-composer-jsdom.test.js:797:1\n✖ a failed continuation keeps the draft and the chips (3242.3221ms)\n  Error: condition not met within 3000ms: chip added — AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n  \n    assert.ok(q(\"[data-prompt-skill]\"))\n  \n      at until (file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:125:9)\n      at async file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:809:5\n      at async withDom (file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:144:5)\n      at async TestContext.<anonymous> (file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:799:3)\n      at async Test.run (node:internal/test_runner/test:1313:7)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:897:7)\nnpm notice run test:ui\nnpm notice run node --test ui/tests/chatMarkdown.test.js ui/tests/rich-engine-jsdom.test.js ui/tests/changelog-data.test.js ui/tests/release-history-jsdom.test.js ui/tests/chatText.test.js ui/tests/capsule-attachments-jsdom.test.js ui/tests/chat-jsdom.test.js ui/tests/composer-menu-keyboard-jsdom.test.js ui/tests/focus-trap.test.js ui/tests/boot-gate.test.js ui/tests/boot-failure-jsdom.test.js ui/tests/provider-status.test.js ui/tests/provider-wait-card.test.js ui/tests/context-preview.test.js ui/tests/refreshedPalette.test.js ui/tests/themeStyle.test.js ui/tests/context-picker.test.js ui/tests/attachments.test.js ui/tests/agent-state.test.js ui/tests/file-edit.test.js ui/tests/uiPrimitives.test.js ui/tests/tabs-jsdom.test.js ui/tests/tasks-search-jsdom.test.js ui/tests/approval-lifecycle.test.js ui/tests/verdict.test.js ui/tests/approvalSummary.test.js ui/tests/approval-announcements.test.js ui/tests/focus-restore-jsdom.test.js ui/tests/editorSetup.test.js ui/tests/editorHost-jsdom.test.js ui/tests/editorTabs.test.js ui/tests/editorTabs-jsdom.test.js ui/tests/savePipeline-jsdom.test.js ui/tests/fileTree.test.js ui/tests/fileTree-jsdom.test.js ui/tests/previewCache.test.js ui/tests/splitPane.test.js ui/tests/settings-jsdom.test.js ui/tests/data-logs-jsdom.test.js ui/tests/error-help-jsdom.test.js ui/tests/skills-model.test.js ui/tests/skills-install-origin-jsdom.test.js ui/tests/skill-editor-jsdom.test.js ui/tests/skill-author-jsdom.test.js ui/tests/skill-author-web-jsdom.test.js ui/tests/authoring-web.test.js ui/tests/terminalDock.test.js ui/tests/shell.test.js ui/tests/shell-jsdom.test.js ui/tests/statusBar.test.js ui/tests/task-manager.test.js ui/tests/fileMenu.test.js ui/tests/workspace-switch.test.js ui/tests/mode-state.test.js ui/tests/agentChanges.test.js ui/tests/terminal.test.js ui/tests/terminal-jsdom.test.js ui/tests/terminalTheme.test.js ui/tests/terminal-focus-css.test.js ui/tests/interaction-states-css.test.js ui/tests/motion-css.test.js ui/tests/motion-system-css.test.js ui/tests/projectSearch.test.js ui/tests/editorSettings.test.js ui/tests/navAutoHide.test.js ui/tests/navAutoHide-jsdom.test.js ui/tests/aurora-css.test.js ui/tests/activityRail.test.js ui/tests/platform.test.js ui/tests/motion-system-jsdom.test.js ui/tests/developer-access.test.js ui/tests/context-menu-bounds.test.js ui/tests/developer-diagnostics.test.js ui/tests/toast-css.test.js ui/tests/executionHistory.test.js ui/tests/executionHistory-jsdom.test.js ui/tests/editorContext.test.js ui/tests/editorContext-composer-jsdom.test.js ui/tests/editorContext-selection-jsdom.test.js ui/tests/splash-state.test.js ui/tests/legal-jsdom.test.js ui/tests/legal-inventory.test.js ui/tests/mode-header-css.test.js ui/tests/study-data.test.js ui/tests/study-mobile.test.js ui/tests/study-context-menu.test.js ui/tests/conversation-lifecycle-jsdom.test.js ui/tests/checkpoints-pane-jsdom.test.js ui/tests/audit-repairs-regression.test.js ui/tests/verification-report.test.js ui/tests/live-coding.test.js"
+    },
+    {
+      "id": "tests-adapters",
+      "title": "Adapter runtime suites",
+      "state": "PASS",
+      "durationMs": 30312,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\tests-adapters-1797946269369.log",
+      "exitCode": 0
+    },
+    {
+      "id": "tests-extension",
+      "title": "Browser extension suites",
+      "state": "PASS",
+      "durationMs": 5340,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\tests-extension-1797946274712.log",
+      "exitCode": 0
+    },
+    {
+      "id": "tests-rust",
+      "title": "Rust unit/integration tests (cargo test)",
+      "state": "PASS",
+      "durationMs": 129410,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\tests-rust-1797946404358.log",
+      "exitCode": 0
+    },
+    {
+      "id": "changelog-data",
+      "title": "Generated changelog data is fresh",
+      "state": "PASS",
+      "durationMs": 666,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\changelog-data-1797946405025.log",
+      "exitCode": 0
+    },
+    {
+      "id": "legal-installer",
+      "title": "Installer legal copies are current",
+      "state": "PASS",
+      "durationMs": 637,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\legal-installer-1797946405663.log",
+      "exitCode": 0
+    },
+    {
+      "id": "legal-inventory",
+      "title": "Legal licence inventory regeneration check",
+      "state": "PASS",
+      "durationMs": 1596,
+      "evidence": "C:\\Users\\abhi0\\Desktop\\New folder\\zodecpy\\docs\\verification\\evidence\\legal-inventory-1797946407357.log",
+      "exitCode": 0
+    },
+    {
+      "id": "browser-playwright",
+      "title": "Browser smoke test (Playwright)",
+      "state": "BLOCKED",
+      "detail": "Playwright is not installed in this environment; the jsdom suites cover the DOM contract instead"
+    },
+    {
+      "id": "visual-regression",
+      "title": "Screenshot capture and visual regression comparison (Playwright)",
+      "state": "BLOCKED",
+      "detail": "Playwright is not installed in this environment; the jsdom suites cover the DOM contract instead"
+    },
+    {
+      "id": "native-desktop",
+      "title": "Native desktop application testing",
+      "state": "NOT RUN",
+      "detail": "manual native acceptance checklist outstanding"
+    },
+    {
+      "id": "providers-live",
+      "title": "Live AI provider communication",
+      "state": "NOT RUN",
+      "detail": "requires credentials and connectivity; never assumed by the engine"
+    }
+  ],
+  "diagnosis_prompt": "You are diagnosing a Neelima verification run. For each failing check below,\nidentify the most likely root cause from the evidence, name the affected files\nif the evidence points at them, and propose the smallest reliable fix.\nEnvironment: node v24.16.0, win32.\n## UI test suite (node --test, jsdom) (tests-ui) — FAIL\nExit code: 1\nOutput tail:\n```\n✔ mixed claims keep a failed entry inside the unverified list (0.2822ms)\n✔ mentions with no recorded operations become Unverified (0.5662ms)\n✔ ordinary system text is not a verdict (0.321ms)\n✔ duplicate claims are de-duplicated without changing order (0.354ms)\n✔ a near-miss prefix is not accepted (1.7153ms)\n✔ the report keeps the canonical check order and fills missing checks as NOT RUN (8.0466ms)\n✔ the summary counts every state and the verdict rules are honest (0.8996ms)\n✔ failures carry evidence and the diagnosis prompt names them (0.5549ms)\n✔ bad runner output is rejected instead of written into the report (11.06ms)\n✔ markdown rendering is deterministic and carries the state table (7.38ms)\n✔ history lines are compact JSON with the run verdict (0.4719ms)\n✔ startup resolution of the first workspace is not a switch (7.6319ms)\n✔ re-selecting the same workspace keeps the task view (0.3268ms)\n✔ a different workspace invalidates the displayed task (0.207ms)\n✔ the cleared patch drops the task association but not the draft (1.0333ms)\nℹ tests 755\nℹ suites 0\nℹ pass 754\nℹ fail 1\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 45723.4846\n\n✖ failing tests:\n\ntest at ui\\tests\\editorContext-composer-jsdom.test.js:797:1\n✖ a failed continuation keeps the draft and the chips (3242.3221ms)\n  Error: condition not met within 3000ms: chip added — AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:\n  \n    assert.ok(q(\"[data-prompt-skill]\"))\n  \n      at until (file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:125:9)\n      at async file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:809:5\n      at async withDom (file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:144:5)\n      at async TestContext.<anonymous> (file:///C:/Users/abhi0/Desktop/New%20folder/zodecpy/ui/tests/editorContext-composer-jsdom.test.js:799:3)\n      at async Test.run (node:internal/test_runner/test:1313:7)\n      at async Test.processPendingSubtests (node:internal/test_runner/test:897:7)\nnpm notice run test:ui\nnpm notice run node --test ui/tests/chatMarkdown.test.js ui/tests/rich-engine-jsdom.test.js ui/tests/changelog-data.test.js ui/tests/release-history-jsdom.test.js ui/tests/chatText.test.js ui/tests/capsule-attachments-jsdom.test.js ui/tests/chat-jsdom.test.js ui/tests/composer-menu-keyboard-jsdom.test.js ui/tests/focus-trap.test.js ui/tests/boot-gate.test.js ui/tests/boot-failure-jsdom.test.js ui/tests/provider-status.test.js ui/tests/provider-wait-card.test.js ui/tests/context-preview.test.js ui/tests/refreshedPalette.test.js ui/tests/themeStyle.test.js ui/tests/context-picker.test.js ui/tests/attachments.test.js ui/tests/agent-state.test.js ui/tests/file-edit.test.js ui/tests/uiPrimitives.test.js ui/tests/tabs-jsdom.test.js ui/tests/tasks-search-jsdom.test.js ui/tests/approval-lifecycle.test.js ui/tests/verdict.test.js ui/tests/approvalSummary.test.js ui/tests/approval-announcements.test.js ui/tests/focus-restore-jsdom.test.js ui/tests/editorSetup.test.js ui/tests/editorHost-jsdom.test.js ui/tests/editorTabs.test.js ui/tests/editorTabs-jsdom.test.js ui/tests/savePipeline-jsdom.test.js ui/tests/fileTree.test.js ui/tests/fileTree-jsdom.test.js ui/tests/previewCache.test.js ui/tests/splitPane.test.js ui/tests/settings-jsdom.test.js ui/tests/data-logs-jsdom.test.js ui/tests/error-help-jsdom.test.js ui/tests/skills-model.test.js ui/tests/skills-install-origin-jsdom.test.js ui/tests/skill-editor-jsdom.test.js ui/tests/skill-author-jsdom.test.js ui/tests/skill-author-web-jsdom.test.js ui/tests/authoring-web.test.js ui/tests/terminalDock.test.js ui/tests/shell.test.js ui/tests/shell-jsdom.test.js ui/tests/statusBar.test.js ui/tests/task-manager.test.js ui/tests/fileMenu.test.js ui/tests/workspace-switch.test.js ui/tests/mode-state.test.js ui/tests/agentChanges.test.js ui/tests/terminal.test.js ui/tests/terminal-jsdom.test.js ui/tests/terminalTheme.test.js ui/tests/terminal-focus-css.test.js ui/tests/interaction-states-css.test.js ui/tests/motion-css.test.js ui/tests/motion-system-css.test.js ui/tests/projectSearch.test.js ui/tests/editorSettings.test.js ui/tests/navAutoHide.test.js ui/tests/navAutoHide-jsdom.test.js ui/tests/aurora-css.test.js ui/tests/activityRail.test.js ui/tests/platform.test.js ui/tests/motion-system-jsdom.test.js ui/tests/developer-access.test.js ui/tests/context-menu-bounds.test.js ui/tests/developer-diagnostics.test.js ui/tests/toast-css.test.js ui/tests/executionHistory.test.js ui/tests/executionHistory-jsdom.test.js ui/tests/editorContext.test.js ui/tests/editorContext-composer-jsdom.test.js ui/tests/editorContext-selection-jsdom.test.js ui/tests/splash-state.test.js ui/tests/legal-jsdom.test.js ui/tests/legal-inventory.test.js ui/tests/mode-header-css.test.js ui/tests/study-data.test.js ui/tests/study-mobile.test.js ui/tests/study-context-menu.test.js ui/tests/conversation-lifecycle-jsdom.test.js ui/tests/checkpoints-pane-jsdom.test.js ui/tests/audit-repairs-regression.test.js ui/tests/verification-report.test.js ui/tests/live-coding.test.js\n```"
+}

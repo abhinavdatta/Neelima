@@ -1,0 +1,18 @@
+
+/* ---- Syntax highlighting tokens (Chat Rendering Engine code blocks) ---- */
+.rich-code-pre .hl-kw { color: #7ec4a2; font-weight: 600; }
+.rich-code-pre .hl-str { color: #d9b97c; }
+.rich-code-pre .hl-num { color: #c39be0; }
+.rich-code-pre .hl-com { color: #6f7f76; font-style: italic; }
+.rich-code-pre .hl-fn { color: #8fb6e8; }
+.rich-code-pre .hl-punct { color: #93a89d; }
+
+/* ---- Link preview cards (on-demand metadata) ---- */
+.rich-link-card { display: flex; gap: 12px; align-items: stretch; }
+.rich-link-card-image { max-width: 132px; max-height: 96px; border-radius: 8px; object-fit: cover; }
+.rich-link-card-error { color: #d9a35f; font-size: 12px; margin-top: 4px; }
+
+/* ---- User pasted images: open in the shared lightbox ---- */
+.bubble-image-btn { display: inline-block; padding: 0; border: none; background: none; cursor: zoom-in; }
+.bubble-image-btn:focus-visible { outline: 2px solid var(--theme-accent, #22c07d); border-radius: 10px; }
+.bubble-image-btn .bubble-image { pointer-events: none; }

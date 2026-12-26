@@ -390,6 +390,43 @@ test("desktop subject and document menus run real actions, validation and confir
   assert.ok(stored().conversations.some((c) => c.id === "chat1"), "conversation is preserved");
 });
 
+test("Study left navigation hides and reopens and has its own left-click menu", async (t) => {
+  t.after(cleanup);
+  const root = await mount();
+  const sidebar = q(".study-sidebar", root);
+  assert.ok(sidebar, "left navigation starts open");
+
+  const navTrigger = byAria(sidebar, "More actions for Study navigation");
+  assert.ok(navTrigger, "dedicated left-click menu trigger exists");
+  const menu = await openMenu(navTrigger, root);
+  assert.deepEqual(menuLabels(menu), [
+    "New chat",
+    "Home",
+    "Library",
+    "Search",
+    "Collapse all subjects",
+    "Expand all subjects",
+    "Hide navigation",
+    "Settings",
+  ]);
+  click(byText(menu, "Hide navigation"));
+  await until("sidebar hidden from its menu", () => assert.equal(q(".study-sidebar", root), null));
+  assert.ok(q(".study-workspace.nav-closed", root), "workspace records the hidden navigation state");
+
+  const show = byAria(root, "Show navigation");
+  assert.ok(show, "left-side button reopens the navigation");
+  assert.equal(q(".mode-header-actions .study-nav-toggle", root), null, "the mode header no longer holds the navigation toggle");
+  click(show);
+  await until("sidebar reopened", () => assert.ok(q(".study-sidebar", root)));
+  assert.equal(q(".study-workspace.nav-closed", root), null);
+
+  const secondMenu = await openMenu(byAria(q(".study-sidebar", root), "More actions for Study navigation"), root);
+  click(byText(secondMenu, "Hide navigation"));
+  await until("sidebar hidden from its menu again", () => assert.equal(q(".study-sidebar", root), null));
+  click(byAria(root, "Show navigation"));
+  await until("sidebar reopened from left side", () => assert.ok(q(".study-sidebar", root)));
+});
+
 test("desktop card, conversation and session menus use real operations", async (t) => {
   t.after(cleanup);
   const root = await mount();
@@ -688,6 +725,65 @@ test("selection context sends only the chosen page and supports context modes", 
   assert.ok(messageLabels.includes("Copy as Markdown"));
   click(byText(q(".context-menu.study-context-menu", root), "Copy response"));
   await until("response copied", () => assert.ok(globalThis.__copiedText));
+});
+
+test("context-menu AI actions send the chosen selection to studyAsk immediately", async (t) => {
+  t.after(cleanup);
+  const root = await mount();
+  globalThis.__studyStub.pageTexts = { 1: "ALPHA", 2: "BRAVO CHARLIE", 3: "DELTA" };
+  const sidebar = q(".study-sidebar", root);
+  click(qa(".study-tree-doc", sidebar).find((el) => el.textContent.includes("Physics PDF")));
+  await until("pdf reader", () => assert.ok(q(".study-reader [data-testid=pdf-page]", root)));
+  await until("provider ready", () => assert.ok(q(".study-model-button", root)?.textContent.includes("Ollama")));
+  click(byAria(root, "Next page"));
+  await until("page 2", () => assert.equal(q(".study-pager input", root).value, "2"));
+
+  const navToggle = q(".study-reader-bar .study-nav-toggle", root);
+  assert.ok(navToggle, "the navigation toggle sits in the reader bar");
+  assert.equal(navToggle.getAttribute("aria-label"), "Hide navigation");
+  assert.equal(q(".study-reader-bar .study-zoom-group", root)?.previousElementSibling, navToggle, "the toggle is beside the zoom group");
+
+  const page = q(".study-reader [data-testid=pdf-page]", root);
+  const range = globalThis.document.createRange();
+  range.selectNodeContents(page);
+  const selection = globalThis.window.getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+  page.dispatchEvent(new globalThis.window.MouseEvent("mouseup", { bubbles: true }));
+  await until("selected text context", () => assert.match(q(".study-context-label", root)?.textContent ?? "", /Selected text · Page 2/));
+
+  rightClick(q(".study-page-scroll", root), 80, 80);
+  await until("selection viewer menu", () => assert.ok(q(".context-menu.study-context-menu", root)));
+  const selectionMenu = q(".context-menu.study-context-menu", root);
+  assert.ok(menuLabels(selectionMenu).includes("Ask AI about selection"));
+  click(byText(selectionMenu, "Ask AI about selection"));
+  await until("studyAsk from selection menu", () => assert.ok(globalThis.__studyStub.calls.some((call) => call.name === "studyAsk")));
+  const first = globalThis.__studyStub.calls.filter((call) => call.name === "studyAsk")[0].args[0];
+  assert.match(first.question, /Explain this selection/);
+  assert.match(first.document.text, /page 2/);
+  assert.equal(first.document.text.includes("ALPHA"), false, "the rest of the document is not sent");
+  await until("assistant answer saved", () => {
+    const chat = stored().conversations.find((item) => item.id === "chat1");
+    assert.ok(chat.messages.some((message) => message.role === "user" && message.text === "Explain this selection."));
+    assert.ok(chat.messages.some((message) => message.role === "assistant" && /empty answer/.test(message.text)));
+  });
+
+  // Remove the selection, then ask about the current page from the viewer menu.
+  click(byAria(root, "Remove selected context"));
+  await until("selection cleared", () => assert.equal(q(".study-context-card", root), null));
+  selection.removeAllRanges();
+  rightClick(q(".study-page-scroll", root), 80, 80);
+  await until("page viewer menu", () => assert.ok(q(".context-menu.study-context-menu", root)));
+  const pageMenu = q(".context-menu.study-context-menu", root);
+  assert.ok(menuLabels(pageMenu).includes("Ask AI about this page"));
+  click(byText(pageMenu, "Ask AI about this page"));
+  await until("second studyAsk", () => assert.equal(globalThis.__studyStub.calls.filter((call) => call.name === "studyAsk").length, 2));
+  const second = globalThis.__studyStub.calls.filter((call) => call.name === "studyAsk")[1].args[0];
+  assert.match(second.question, /Explain this page/);
+  assert.match(second.document.text, /BRAVO CHARLIE/);
+  assert.equal(second.document.text.includes("ALPHA"), false, "unselected page 1 is absent");
+  assert.equal(second.document.text.includes("DELTA"), false, "unselected page 3 is absent");
+  await until("page context shown", () => assert.match(q(".study-context-label", root)?.textContent ?? "", /Selected page · 2/));
 });
 
 test("selection builders keep only chosen text, pages, slides and ranges", () => {

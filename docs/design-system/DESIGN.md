@@ -258,6 +258,11 @@ inside an 18 px radius; toolbar rows 34–40 px high.
 - Three-column grid: `var(--study-sidebar-w) 4px minmax(0, 1fr) 4px var(--study-aside-w)`.
 - `--study-sidebar-w: clamp(208px, 14.5vw, 248px)`;
   `--study-aside-w: clamp(320px, 25vw, 408px)`.
+- The left navigation can be hidden from its own left-click menu. The reader toolbar
+  `.study-nav-toggle` sits at the left edge of `.study-reader-bar`, beside the zoom group,
+  and hides or reopens the sidebar. `.study-workspace.nav-closed` removes the sidebar and
+  left resizer from the grid; on Home, Library and Search a left-side `.study-nav-reopen`
+  button reopens it.
 - Resizers 4 px, accent tint on hover/focus.
 - Reader page: PDF sheet white, radius 2 px; document page max-widths 760–820 px.
 - Settings and Study cards use the same 12 px radius and hairline borders.

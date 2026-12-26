@@ -139,6 +139,35 @@ test("the timer derives elapsed time, pauses, resumes and saves exactly once", (
   assert.equal(again.data.sessions.length, 1);
 });
 
+test("a countdown length counts down, expires once and survives pause, reset and normalize", () => {
+  const created = withSubject();
+  const empty = study.emptyStudyData();
+  assert.equal(empty.timer.targetSeconds, 0, "the timer starts as a count-up stopwatch");
+
+  const target = study.setTimerTarget(created.data, 25 * 60);
+  const started = study.startTimer(target, created.value.id, "focus", T0);
+  assert.equal(started.timer.targetSeconds, 1500);
+  assert.equal(study.timerRemaining(started.timer, T0), 1500);
+  assert.equal(study.timerRemaining(started.timer, T0 + 60_000), 1440);
+  assert.equal(study.timerRemaining(started.timer, T0 + 1500_000), 0);
+
+  const paused = study.pauseTimer(started, T0 + 120_000);
+  assert.equal(study.resumeTimer(paused, T0 + 600_000).timer.targetSeconds, 1500);
+  const expired = study.expireTimer(started);
+  assert.equal(expired.timer.startedAt, null);
+  assert.equal(expired.timer.accumulatedSeconds, 1500, "expiry pauses at the countdown target");
+  assert.equal(study.resetTimer(expired).timer.targetSeconds, 1500, "discard keeps the chosen length");
+  assert.equal(study.setTimerTarget(created.data, -5).timer.targetSeconds, 0, "negative lengths clamp to 0");
+
+  const restored = study.normalizeStudyData(
+    { timer: { startedAt: null, accumulatedSeconds: 0, targetSeconds: 900 } },
+    T0,
+  );
+  assert.equal(restored.timer.targetSeconds, 900);
+  const old = study.normalizeStudyData({ timer: { accumulatedSeconds: 30 } }, T0);
+  assert.equal(old.timer.targetSeconds, 0, "older records load as count-up timers");
+});
+
 test("removing a subject also removes its material and sessions and clears the timer", () => {
   const created = withSubject();
   const other = study.addSubject(created.data, "Chemistry", T0);

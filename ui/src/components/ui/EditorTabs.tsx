@@ -6,6 +6,7 @@ import { Icon } from "../Icon";
 import { ContextMenu, type ContextMenuItem } from "../ContextMenu";
 import { tabBarClass, tabClass } from "../../uiPrimitives";
 import { TAB_COLORS, normalizeTabColor, type TabColorId, type TabGroup } from "../../editorTabs";
+import type { TabPreviewMeta } from "../../tabPreview";
 
 export interface TabGroupRef {
   id: string;
@@ -21,7 +22,8 @@ export interface TabItem {
   dirty?: boolean;
   color?: TabColorId | null;
   group?: TabGroupRef | null;
-  preview?: string;
+  /** Structured English metadata for the hover preview card (no raw text). */
+  meta?: TabPreviewMeta;
   customLabel?: string;
   fileName?: string;
 }
@@ -65,6 +67,12 @@ interface MenuState {
 }
 
 const HOVER_DELAY_MS = 500;
+
+function formatPreviewBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function Tabs(props: TabsProps) {
   const [hover, setHover] = useState<HoverState | null>(null);
@@ -572,7 +580,22 @@ export function Tabs(props: TabsProps) {
             {hoverItem.dirty ? <span class="editor-tab-preview-dirty">Unsaved changes</span> : null}
           </div>
           <div class="editor-tab-preview-path">{hoverItem.title ?? hoverItem.label}</div>
-          {hoverItem.preview ? <pre class="editor-tab-preview-body">{hoverItem.preview}</pre> : null}
+          {hoverItem.meta ? (
+            <div class="editor-tab-preview-meta">
+              <div class="editor-tab-preview-row">
+                <span class="editor-tab-preview-k">Language</span>
+                <span class="editor-tab-preview-v">{hoverItem.meta.language}</span>
+              </div>
+              <div class="editor-tab-preview-row">
+                <span class="editor-tab-preview-k">Lines</span>
+                <span class="editor-tab-preview-v">{hoverItem.meta.empty ? "Empty file" : hoverItem.meta.lines.toLocaleString()}</span>
+              </div>
+              <div class="editor-tab-preview-row">
+                <span class="editor-tab-preview-k">Size</span>
+                <span class="editor-tab-preview-v">{formatPreviewBytes(hoverItem.meta.bytes)}</span>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {menu && menu.id ? (

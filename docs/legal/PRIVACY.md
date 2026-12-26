@@ -24,7 +24,10 @@ changes: Initial draft (2026-12-02). Draft 2 (2026-12-02) — review revision: c
   snapshots are stored on your own computer.
 - Data leaves your computer only when you use a feature that requires it: an
   external AI provider you selected, GitHub when you browse or install a
-  skill, or Microsoft when the installer downloads the WebView2 runtime.
+  skill, Microsoft when the installer downloads the WebView2 runtime, or
+  GitHub's public releases API when you press "Check for updates" in
+  Settings › About (user-triggered only; the request contains no personal
+  data and nothing from it is stored).
 - If you use Ollama or LM Studio at their default local addresses, prompts are
   sent to that runtime on your own machine and do not leave your computer
   through Neelima. If you point Neelima at a runtime on another machine, they
@@ -117,7 +120,7 @@ per provider, stored under `provider-profiles\<profile-id>\` in the application
 data directory. Cookies, local storage and sign-in sessions for those sites live
 there, which is why a provider can stay signed in between launches.
 
-You can clear a provider's session from Settings → Providers, which wipes that
+You can clear a provider's session from Settings › Providers, which wipes that
 profile directory. Removing the application's data directory removes all of
 them.
 
@@ -221,7 +224,9 @@ Verified in the current implementation:
 
 - no telemetry, analytics, crash-reporting or session-replay SDK;
 - no Neelima user account or sign-in;
-- no automatic update check or "phone home";
+- no automatic update check or "phone home"; the only update lookup is the
+  manual button in Settings › About, which asks GitHub's releases API and
+  stores nothing;
 - no background uploading of logs, reports or transcripts;
 - no advertising identifiers;
 - no request to a Neelima-operated endpoint, because none exists.

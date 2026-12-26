@@ -45,9 +45,10 @@ export function viewLabel(view: string): string {
   return ({
     provider: "Provider sign-in",
     automations: "Automations",
-    marketplace: "Plugin marketplace",
+    marketplace: "Marketplace",
     search: "Search your task history",
     tasks: "Tasks · execution history",
+    // v2.6.0: the checkpoints view is gone — checkpoints live inside each chat.
     "task-manager": "Task Manager",
     "console-logs": "Console Logs",
     task: "Past task · read only",

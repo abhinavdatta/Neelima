@@ -177,10 +177,26 @@ export async function prepareStudyImport(file: File, existing: StudyDocument[]):
   };
 }
 
+/** Common Word paragraph styles mapped to semantic HTML blocks. Mammoth's
+ *  built-in map already covers standard headings; this adds quotes, titles and
+ *  heading variants that some templates name differently. */
+const DOCX_STYLE_MAP = [
+  "p[style-name='Title'] => h1.doc-title:fresh",
+  "p[style-name='Subtitle'] => p.doc-subtitle:fresh",
+  "p[style-name='Quote'] => blockquote:fresh",
+  "p[style-name='Intense Quote'] => blockquote.doc-intense-quote:fresh",
+  "p[style-name='Heading 1'] => h1:fresh",
+  "p[style-name='Heading 2'] => h2:fresh",
+  "p[style-name='Heading 3'] => h3:fresh",
+  "p[style-name='Heading 4'] => h4:fresh",
+  "p[style-name='Heading 5'] => h5:fresh",
+  "p[style-name='Heading 6'] => h6:fresh",
+];
+
 /** Convert a stored .docx package to sanitized, readable HTML. */
 export async function loadDocxHtml(bytes: ArrayBuffer): Promise<string> {
   const mammoth: any = await import("mammoth");
-  const result = await mammoth.convertToHtml({ arrayBuffer: bytes });
+  const result = await mammoth.convertToHtml({ arrayBuffer: bytes }, { styleMap: DOCX_STYLE_MAP });
   const html = sanitizeDocxHtml(String(result?.value ?? ""));
   if (!html.trim()) throw new Error("This Word document has no readable content.");
   return html;

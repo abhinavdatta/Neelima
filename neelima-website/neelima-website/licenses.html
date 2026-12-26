@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open-source licenses — Neelima</title>
+  <meta name="description" content="Third-party services, bundled libraries and licences used by Neelima: external AI providers, embedded web interfaces, local runtimes, WebView2 and the open-source inventory.">
+  <meta name="theme-color" content="#101613">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="assets/css/site.css">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Neelima">
+  <meta property="og:title" content="Open-source licenses — Neelima">
+  <meta property="og:description" content="Third-party services, bundled libraries and licences used by Neelima.">
+  <meta property="og:image" content="assets/img/coding-home.jpg">
+  <link rel="canonical" href="https://abhinavdatta.github.io/Neelima/licenses.html">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="index.html" aria-label="Neelima home">
+        <svg class="brand-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+          <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="#0d1512"/>
+          <rect x="6" y="6" width="20" height="20" rx="5.5" fill="#22c07d"/>
+          <path d="M11 21 V11 H13.2 L18.8 17.8 V11 H21 V21 H18.8 L13.2 14.2 V21 Z" fill="#06120c"/>
+        </svg>
+        <span>Neelima</span>
+      </a>
+      <nav class="site-nav" aria-label="Main navigation">
+        <a href="index.html">Home</a>
+        <a href="index.html#about">About Neelima</a>
+        <a href="index.html#capabilities">Capabilities</a>
+        <a href="index.html#screenshots">Screenshots</a>
+        <a href="index.html#faq">FAQ</a>
+        <a href="index.html#download">Download</a>
+        <a class="nav-gh" href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer" aria-label="Neelima on GitHub">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.03 10.03 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+        </a>
+      </nav>
+      <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="mobile-menu" aria-label="Open menu">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-menu" id="mobile-menu" aria-label="Mobile navigation">
+      <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="index.html#about">About Neelima</a></li>
+        <li><a href="index.html#capabilities">Capabilities</a></li>
+        <li><a href="index.html#screenshots">Screenshots</a></li>
+        <li><a href="index.html#faq">FAQ</a></li>
+        <li><a href="index.html#download">Download</a></li>
+        <li>
+          <a class="menu-gh" href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">
+            <svg class="icon icon-sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" stroke="none" d="M12 2C6.48 2 2 6.58 2 12.25c0 4.53 2.87 8.37 6.84 9.73.5.09.68-.22.68-.49 0-.24-.01-.88-.01-1.73-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.9-.63.07-.62.07-.62 1 .07 1.53 1.05 1.53 1.05.89 1.56 2.34 1.11 2.91.85.09-.66.35-1.11.63-1.37-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.7 0 0 .84-.28 2.75 1.05a9.36 9.36 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.4.2 2.44.1 2.7.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.03 10.03 0 0 0 22 12.25C22 6.58 17.52 2 12 2Z"/></svg>
+            GitHub repository
+          </a>
+        </li>
+      </ul>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="page-hero">
+      <div class="wrap-text">
+        <p class="eyebrow">Legal</p>
+        <h1>Open-source licenses</h1>
+        <p class="page-meta">Third-party services, bundled libraries and licences &mdash; adapted from <code>docs/legal/THIRD-PARTY.md</code> (version 1.0-draft.1)</p>
+      </div>
+    </section>
+
+    <section class="doc">
+      <div class="wrap-text">
+        <div class="doc-note">
+          <p><strong>Draft status.</strong> This document lists the external services the application can contact and the software it bundles. It is descriptive, not an endorsement, and it is not legal advice. Neelima is not affiliated with, endorsed by, or sponsored by any of the services listed here; names and marks belong to their owners.</p>
+        </div>
+
+<p>Neelima is not affiliated with, endorsed by, or sponsored by any of the services listed here. Names and marks belong to their owners.</p>
+<h2>1. External AI providers (API)</h2>
+<p>These are contacted only if you configure them and send a request.</p>
+<table><thead><tr><th>Service</th><th>Purpose</th><th>Official pages</th></tr></thead><tbody><tr><td>OpenAI</td><td>API models</td><td>https://openai.com/policies/terms-of-use/ · https://openai.com/policies/privacy-policy/</td></tr><tr><td>Anthropic</td><td>API models (Claude)</td><td>https://www.anthropic.com/legal/consumer-terms · https://www.anthropic.com/legal/privacy</td></tr><tr><td>Google (Gemini API)</td><td>API models</td><td>https://ai.google.dev/gemini-api/terms · https://policies.google.com/privacy</td></tr><tr><td>DeepSeek</td><td>API models</td><td>https://api-docs.deepseek.com/ · https://www.deepseek.com/</td></tr><tr><td>NVIDIA NIM</td><td>API models</td><td>https://www.nvidia.com/en-us/about-nvidia/privacy-policy/ · https://build.nvidia.com/</td></tr><tr><td>OpenRouter</td><td>API model routing</td><td>https://openrouter.ai/terms · https://openrouter.ai/privacy</td></tr><tr><td>Custom endpoint</td><td>any OpenAI-compatible HTTPS endpoint you configure</td><td>your provider&#x27;s own terms</td></tr></tbody></table>
+<p>Providers may change endpoints, models, pricing or terms at any time. Check the provider&#x27;s current terms before use.</p>
+<h2>2. Embedded AI web interfaces</h2>
+<p>These load inside Neelima in an isolated browser profile, using your own account and sign-in. Their terms govern that use, including whether automated or embedded access is permitted.</p>
+<table><thead><tr><th>Service</th><th>Web address</th><th>Official pages</th></tr></thead><tbody><tr><td>ChatGPT</td><td>https://chatgpt.com</td><td>https://openai.com/policies/terms-of-use/ · https://openai.com/policies/privacy-policy/</td></tr><tr><td>Claude</td><td>https://claude.ai</td><td>https://www.anthropic.com/legal/consumer-terms · https://www.anthropic.com/legal/privacy</td></tr><tr><td>Gemini</td><td>https://gemini.google.com</td><td>https://policies.google.com/terms · https://policies.google.com/privacy</td></tr></tbody></table>
+<p>Sign-in for these sites may redirect through their own authentication domains (for example Google accounts). Those redirects are the provider&#x27;s, not Neelima&#x27;s.</p>
+<h2>3. Local model runtimes</h2>
+<table><thead><tr><th>Runtime</th><th>Default endpoint</th><th>Notes</th></tr></thead><tbody><tr><td>Ollama</td><td>http://localhost:11434</td><td>runs on your machine; not contacted unless you select it</td></tr><tr><td>LM Studio</td><td>http://localhost:1234</td><td>runs on your machine; not contacted unless you select it</td></tr></tbody></table>
+<p>Local runtimes are separate software with their own licences and terms. Neelima does not bundle or redistribute them.</p>
+<h2>4. GitHub</h2>
+<p>Used for skill discovery and download only.</p>
+<ul><li>API: <code>https://api.github.com</code></li><li>Raw content: <code>https://raw.githubusercontent.com</code></li><li>Official pages: https://docs.github.com/en/site-policy/github-terms/github-terms-of-service · https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement</li></ul>
+<p>Requests are anonymous: Neelima does not ask for or store a GitHub token. Downloaded skills remain the property of their authors and are governed by their own licences.</p>
+<h2>5. Microsoft WebView2</h2>
+<p>The Windows build renders its interface with the Microsoft Edge WebView2 runtime. If the runtime is missing, the installer downloads it from Microsoft during installation.</p>
+<ul><li>Product information: https://developer.microsoft.com/en-us/microsoft-edge/webview2/</li><li>Microsoft privacy: https://privacy.microsoft.com/</li></ul>
+<p>WebView2 is proprietary Microsoft software and is not part of Neelima&#x27;s open source inventory.</p>
+<h2>6. Git</h2>
+<p>Workspace checkpoints invoke a local <code>git</code> executable when one is available. Git is separate software (GPL-2.0), installed on your system, not linked into Neelima and not redistributed with it.</p>
+<h2>7. Bundled software and libraries</h2>
+<p>Neelima bundles open-source libraries, web fonts and an icon set. Required notices and full licence texts ship with the application in the installed <code>licenses</code> directory and are also shown in Settings › Legal &amp; Open Source › Open Source Licenses.</p>
+<table><thead><tr><th>Component group</th><th>Licence</th><th>Notice</th></tr></thead><tbody><tr><td>Inter, JetBrains Mono, Plus Jakarta Sans, Space Grotesk</td><td>SIL OFL 1.1</td><td><code>THIRD-PARTY-NOTICES.md</code>, <code>OFL-*.txt</code></td></tr><tr><td>cssparser, cssparser-macros, dtoa-short, option-ext, selectors</td><td>MPL-2.0</td><td><code>THIRD-PARTY-NOTICES.md</code>, <code>MPL-2.0.txt</code></td></tr><tr><td>ICU4X crates, unicode-ident</td><td>Unicode-3.0</td><td><code>THIRD-PARTY-NOTICES.md</code>, <code>Unicode-3.0.txt</code></td></tr><tr><td><code>history</code> glyph derived from Google Material Icons</td><td>Apache-2.0</td><td><code>THIRD-PARTY-NOTICES.md</code>, <code>Apache-2.0.txt</code></td></tr><tr><td>Remaining Rust crates and npm packages</td><td>mostly MIT / Apache-2.0 / ISC / BSD / Zlib</td><td>generated inventory in the application</td></tr></tbody></table>
+<p>The generated inventory records each distributed package&#x27;s version, licence expression, selected licence, upstream repository and full licence text.</p>
+<h2>8. Screenshot engine references</h2>
+<p>The Study Mode screenshot engine in <code>ui/src/screenshot/</code> is Neelima&#x27;s own code. Its design studied two open-source projects:</p>
+<table><thead><tr><th>Project</th><th>Licence</th><th>How it is used</th></tr></thead><tbody><tr><td>simov/screenshot-capture (https://github.com/simov/screenshot-capture)</td><td>MIT</td><td>Its canvas crop scaled by device pixel ratio, binary clipboard image write and PNG/JPG export techniques were adapted for the screenshot engine.</td></tr><tr><td>Flameshot (https://github.com/flameshot-org/flameshot)</td><td>GPL-3.0-or-later</td><td>Design and algorithm reference only for region selection, annotation tools and the toolbar. No Flameshot code is copied, adapted or bundled, and Flameshot is not distributed with Neelima.</td></tr></tbody></table>
+<p>Neelima does not bundle Flameshot, does not install the simov/screenshot-capture browser extension and does not ship code from either project as a package.</p>
+<h2>9. Not integrated</h2>
+<p><strong>SkillsClaude is not integrated into Neelima.</strong> It was investigated as a possible catalogue provider and abandoned: its published rules do not permit the access pattern that a native catalogue browser would require. No SkillsClaude endpoint is contacted by the application.</p>
+
+        <div class="doc-note">
+          <p>This page is the website summary. The authoritative document lives in the repository at <a href="https://github.com/abhinavdatta/Neelima/blob/main/docs/legal/THIRD-PARTY.md" target="_blank" rel="noopener noreferrer">docs/legal/THIRD-PARTY.md</a>, and the generated inventory (each package&#x27;s version, licence expression, upstream repository and full licence text) also ships inside the application under Settings, Legal &amp; Open Source. Where the documents differ, the repository document is authoritative.</p>
+        </div>
+
+        <p>Related pages on this site: <a href="privacy.html">Privacy Policy</a> and <a href="terms.html">Terms and Conditions</a>.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html" aria-label="Neelima home">
+            <svg class="brand-mark" width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+              <rect x="0.5" y="0.5" width="31" height="31" rx="8" fill="#0d1512"/>
+              <rect x="6" y="6" width="20" height="20" rx="5.5" fill="#22c07d"/>
+              <path d="M11 21 V11 H13.2 L18.8 17.8 V11 H21 V21 H18.8 L13.2 14.2 V21 Z" fill="#06120c"/>
+            </svg>
+            <span>Neelima</span>
+          </a>
+          <p>A local-first desktop AI workspace for Windows. No account, no telemetry; you bring your own model.</p>
+        </div>
+        <nav class="footer-col" aria-label="Website links">
+          <h4>Website</h4>
+          <ul>
+            <li><a href="index.html">Home</a></li>
+            <li><a href="index.html#about">About Neelima</a></li>
+            <li><a href="index.html#capabilities">Capabilities</a></li>
+            <li><a href="index.html#screenshots">Screenshots</a></li>
+            <li><a href="index.html#faq">FAQ</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-label="Resource links">
+          <h4>Resources</h4>
+          <ul>
+            <li><a href="index.html#download">Download</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima" target="_blank" rel="noopener noreferrer">GitHub repository</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Changelog</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima#readme" target="_blank" rel="noopener noreferrer">Documentation</a></li>
+            <li><a href="https://github.com/abhinavdatta/Neelima/issues" target="_blank" rel="noopener noreferrer">Support and contact</a></li>
+          </ul>
+        </nav>
+        <nav class="footer-col" aria-label="Legal links">
+          <h4>Legal</h4>
+          <ul>
+            <li><a href="sitemap.html">Sitemap</a></li>
+            <li><a href="terms.html">Terms and Conditions</a></li>
+            <li><a href="privacy.html">Privacy Policy</a></li>
+            <li><a href="licenses.html" aria-current="page">Open-source licenses</a></li>
+          </ul>
+        </nav>
+      </div>
+      <div class="footer-base">
+        <span class="legal-line">MIT licensed &middot; Copyright Abhinav Datta</span>
+        <span>Built by Abhinav Datta &middot; <span id="footer-year">2026</span></span>
+      </div>
+      <p class="dl-note">Open-source license inventory: the summary lives in the repository at <code>docs/legal/THIRD-PARTY.md</code>; the full inventory also ships in the application under Settings, Legal &amp; Open Source.</p>
+    </div>
+  </footer>
+
+  <div class="notice notice-privacy" role="status" aria-label="First visit notice">
+    <span class="notice-title">First visit</span>
+    <p>This site describes the Neelima application. Before using anything here, please read the <a href="privacy.html">Privacy Policy</a> and the <a href="terms.html">Terms</a>.</p>
+    <div class="notice-actions">
+      <button class="btn btn-primary" type="button" data-ack>Acknowledge</button>
+    </div>
+  </div>
+
+  <div class="notice notice-cookies" role="status" aria-label="Cookie notice">
+    <span class="notice-title">About cookies here</span>
+    <p>This website does not use advertising, analytics or tracking cookies or scripts. Nothing here collects data about you.</p>
+    <div class="notice-actions">
+      <button class="btn" type="button" data-got>Got it</button>
+    </div>
+  </div>
+
+  <script src="assets/js/site.js" defer></script>
+</body>
+</html>

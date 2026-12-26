@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "../../components/Icon";
 import { PdfReader } from "../PdfReader";
-import { StudyDocumentView } from "../StudyDocumentView";
+import { StudyDocumentView, StudyPlainTextView } from "../StudyDocumentView";
 import { MAX_DOCUMENT_NOTES } from "../studyData";
 import type { StudyDocument } from "../studyData";
 import { documentFormat, formatLabel } from "../studyFormats";
@@ -214,11 +214,11 @@ export function StudyMobileReader({
                 <PdfReader documentId={document.id} page={page} zoom={zoom} onPages={onPages} />
               </div>
             ) : isPlainText ? (
-              <article class="study-m-text-page" style={`font-size:${Math.max(14, Math.min(25, 16 * zoom))}px`}>
-                {document.text.split(/\n{2,}/).slice(0, 600).map((paragraph, index) => (
-                  <p key={index}>{paragraph}</p>
-                ))}
-              </article>
+              <StudyPlainTextView
+                text={document.text}
+                className="study-m-text-page"
+                fontSize={Math.max(14, Math.min(25, 16 * zoom))}
+              />
             ) : (
               <StudyDocumentView
                 key={document.id}

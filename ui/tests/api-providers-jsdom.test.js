@@ -94,6 +94,7 @@ const entry = `
 import { options } from "preact";
 options.debounceRendering = (fn) => fn();
 export { ApiProvidersPane } from "./src/components/ApiProvidersPane.tsx";
+export { modelTags } from "./src/modelCapabilities.ts";
 export { getState, setState } from "./src/store.ts";
 export { h, render } from "preact";
 `;
@@ -263,7 +264,11 @@ test("adds a provider with one key submission and never renders the key back", a
       assert.equal(save.args[1], "sk-live-1234567890");
       assert.equal(save.args[0].kind, "openai");
       assert.equal(save.args[0].name, "Work key");
-      assert.equal(save.args[0].model, "gpt-4o");
+      // The save payload carries the per-mode models map (both modes inherit
+      // the single form input); the legacy `model` string is never sent.
+      assert.equal(save.args[0].models?.coding?.slug, "gpt-4o");
+      assert.equal(save.args[0].models?.study?.slug, "gpt-4o");
+      assert.equal(save.args[0].model, undefined);
     });
     await until("saved row", () => assert.match(root.textContent, /Work key/));
     await until("auto validation", () => assert.match(root.textContent, /Connected — 2 model\(s\) available\./));
@@ -292,7 +297,8 @@ test("NVIDIA and OpenRouter presets save their real kind and fixed endpoint", as
       assert.ok(save, "apiProviderSave was called");
       assert.equal(save.args[0].kind, "openrouter");
       assert.equal(save.args[0].base_url, "https://openrouter.ai/api/v1");
-      assert.equal(save.args[0].model, "anthropic/claude-sonnet-4");
+      assert.equal(save.args[0].models?.coding?.slug, "anthropic/claude-sonnet-4");
+      assert.equal(save.args[0].models?.study?.slug, "anthropic/claude-sonnet-4");
     });
   });
 });
@@ -358,6 +364,61 @@ test("default selection and removal go through their own commands", async () => 
     });
     await until("row gone", () => assert.doesNotMatch(root.textContent, /Claude key/));
   });
+});
+
+test("Load models opens a themed listbox instead of a native datalist", async () => {
+  const bundle = await loadBundle();
+  await withDom(async () => {
+    const root = await mount(bundle, [
+      {
+        id: "a33333333333",
+        kind: "openai",
+        name: "OpenAI work",
+        base_url: "https://api.openai.com/v1",
+        models: { coding: { slug: "gpt-4o" }, study: { slug: "gpt-4o" } },
+        has_key: true,
+      },
+    ]);
+
+    await until("provider model field", () => assert.ok(q('input[aria-label="OpenAI work model"]')));
+    assert.equal(q("datalist"), null, "the native datalist popup is gone");
+    assert.equal(q('input[list]'), null, "no input points at a native datalist");
+
+    click(buttonByText(root, "Load models"));
+    await until("loaded model options", () => assert.equal(qa('[role="option"]').length, 2));
+    const list = q('[role="listbox"]');
+    assert.ok(list, "the loaded models render in a themed listbox");
+    assert.match(list.textContent, /gpt-4o-mini/);
+    assert.match(list.textContent, /Vision/, "capability tags sit beside the model names");
+    const mini = qa('[role="option"]').find((el) => (el.textContent || "").includes("gpt-4o-mini"));
+    assert.match(mini?.textContent ?? "", /Fast/, "small models get the Fast tag");
+
+    const option = qa('[role="option"]').find((el) => (el.textContent || "").includes("gpt-4o-mini"));
+    click(option);
+    await until("chosen model in input", () => assert.equal(q('input[aria-label="OpenAI work model"]').value, "gpt-4o-mini"));
+    await until("list closed", () => assert.equal(q('[role="listbox"]'), null));
+
+    click(buttonByText(root, "Save model"));
+    await until("model save payload", () => {
+      const save = globalThis.__apiStub.calls.find((c) => c.name === "apiProviderSave");
+      assert.ok(save, "apiProviderSave was called");
+      assert.equal(save.args[0].models?.coding?.slug, "gpt-4o-mini");
+      assert.equal(save.args[0].models?.study?.slug, "gpt-4o");
+      assert.equal(save.args[0].model, undefined);
+    });
+  });
+});
+
+test("model capability tags cover vision, reasoning, code and audio names", async () => {
+  const bundle = await loadBundle();
+  const labels = (id) => bundle.modelTags(id).map((tag) => tag.label);
+  assert.deepEqual(labels("meta/llama-3.2-11b-vision-instruct"), ["Vision"]);
+  assert.deepEqual(labels("google/gemma-3-12b-it"), ["Vision"]);
+  assert.deepEqual(labels("deepseek-ai/deepseek-r1"), ["Reasoning"]);
+  assert.deepEqual(labels("qwen/qwen2.5-coder-32b-instruct"), ["Code"]);
+  assert.deepEqual(labels("openai/whisper-large-v3"), ["Audio"]);
+  assert.deepEqual(labels("gpt-4o-mini"), ["Vision", "Fast"]);
+  assert.deepEqual(labels("my-custom-model"), []);
 });
 
 test("is disabled while other Settings edits are unsaved", async () => {

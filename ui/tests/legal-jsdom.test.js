@@ -228,8 +228,8 @@ test("Open source inventory lists distributed packages with versions", async () 
     await openLegal(bundle, "Open source");
 
     assert.ok(q(".legal-inventory"));
-    assert.equal(qa(".legal-package").length, 60, "the first page is bounded so a large inventory stays usable");
-    const first = q(".legal-package").textContent;
+    assert.equal(qa(".legal-package-list .legal-package").length, 60, "the first page is bounded so a large inventory stays usable");
+    const first = q(".legal-package-list .legal-package").textContent;
     assert.match(first, /Rust|npm/, "the ecosystem is shown");
     assert.match(q(".legal-inventory-summary").textContent, /distributed packages/);
     assert.match(q(".legal-inventory-count").textContent, /Showing 60 of/);
@@ -242,11 +242,11 @@ test("Search narrows the inventory by package name", async () => {
     await openLegal(bundle, "Open source");
 
     type(q("input[aria-label='Search licenses']"), "cssparser");
-    await until("filtered rows", () => assert.ok(qa(".legal-package").length <= 3 && qa(".legal-package").length > 0));
-    const names = qa(".legal-package strong").map((el) => el.textContent);
+    await until("filtered rows", () => assert.ok(qa(".legal-package-list .legal-package").length <= 3 && qa(".legal-package-list .legal-package").length > 0));
+    const names = qa(".legal-package-list .legal-package strong").map((el) => el.textContent);
     assert.ok(names.includes("cssparser"), `expected cssparser in ${names.join(", ")}`);
     assert.ok(names.every((name) => name.startsWith("cssparser")), "non-matching packages are removed");
-    assert.match(q(".legal-package").textContent, /MPL-2\.0/);
+    assert.match(q(".legal-package-list .legal-package").textContent, /MPL-2\.0/);
     assert.match(q(".legal-inventory-count").textContent, /matching packages/);
   });
 });
@@ -258,14 +258,14 @@ test("Search finds a package when the user types spaces instead of separators", 
 
     const input = q("input[aria-label='Search licenses']");
     type(input, "serde json");
-    await until("a match for a spaced query", () => assert.ok(qa(".legal-package").length === 1));
-    assert.equal(q(".legal-package strong").textContent, "serde_json");
+    await until("a match for a spaced query", () => assert.ok(qa(".legal-package-list .legal-package").length === 1));
+    assert.equal(q(".legal-package-list .legal-package strong").textContent, "serde_json");
     assert.match(q(".legal-inventory-count").textContent, /Showing 1 of 1/);
 
     // The same query written the way the package itself is named.
     type(input, "serde-json");
-    await until("a match for a dashed query", () => assert.ok(qa(".legal-package").length === 1));
-    assert.equal(q(".legal-package strong").textContent, "serde_json");
+    await until("a match for a dashed query", () => assert.ok(qa(".legal-package-list .legal-package").length === 1));
+    assert.equal(q(".legal-package-list .legal-package strong").textContent, "serde_json");
 
     // A query that cannot match still reports the query back to the user.
     type(input, "zzzz-not-a-package");
@@ -282,10 +282,10 @@ test("Licence filter narrows to a single licence id", async () => {
     const select = q("select[aria-label='Filter by licence']");
     assert.ok([...select.options].some((option) => option.value === "MPL-2.0"), "MPL-2.0 is offered");
     choose(select, "MPL-2.0");
-    await until("mpl rows", () => assert.ok(qa(".legal-package").length > 0));
-    const chips = qa(".legal-package .legal-chip-licence").map((el) => el.textContent);
+    await until("mpl rows", () => assert.ok(qa(".legal-package-list .legal-package").length > 0));
+    const chips = qa(".legal-package-list .legal-package .legal-chip-licence").map((el) => el.textContent);
     assert.ok(chips.every((chip) => chip === "MPL-2.0"), `only MPL-2.0 rows remain: ${chips.join(", ")}`);
-    assert.ok(qa(".legal-package strong").some((el) => el.textContent === "selectors"));
+    assert.ok(qa(".legal-package-list .legal-package strong").some((el) => el.textContent === "selectors"));
   });
 });
 
@@ -314,7 +314,7 @@ test("Empty search reports no matches instead of an empty list", async () => {
     type(q("input[aria-label='Search licenses']"), "zzzz-not-a-package");
     await until("empty state", () => assert.ok(q(".legal-empty")));
     assert.match(q(".legal-empty").textContent, /No packages match/);
-    assert.equal(qa(".legal-package").length, 0);
+    assert.equal(qa(".legal-package-list .legal-package").length, 0);
     assert.match(q(".legal-inventory-count").textContent, /Showing 0 of 0/);
   });
 });

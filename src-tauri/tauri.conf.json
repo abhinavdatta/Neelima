@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Neelima",
   "mainBinaryName": "neelima",
-  "version": "0.8.5",
+  "version": "2.11.3",
   "identifier": "com.neelima.app",
   "build": {
     "frontendDist": "../ui/dist",
@@ -22,7 +22,15 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
-    "resources": ["licenses/*"],
+    "fileAssociations": [
+      {
+        "ext": ["nelanguage"],
+        "name": "Neelima Language Pack",
+        "description": "Neelima language pack (installable UI translation)",
+        "role": "Editor"
+      }
+    ],
+    "resources": ["licenses/*", "resources/sounds/*"],
     "icon": ["icons/icon.ico", "icons/icon.png", "icons/32x32.png", "icons/128x128.png"],
     "category": "DeveloperTool",
     "shortDescription": "Local-first agentic coding app",

@@ -27,8 +27,9 @@ import {
   DocRec, SAVE_CONFLICT_PREFIX, TabGroup, assignTabGroup, closeDocument, createTabGroup, cycleActive,
   docsAfterConflictRebase, docsAfterSave, docDir, docName, docDirty, normalizeTabColor, openDocument,
   pruneEmptyGroups, removeTabGroup, renameTabGroup, reorderTabs, setTabColor, setTabGroupCollapsed,
-  setTabGroupColor, setTabName, tabDisplayName, tabKeyAction, tabPreviewText,
+  setTabGroupColor, setTabName, tabDisplayName, tabKeyAction,
 } from "../editorTabs";
+import { tabPreviewMeta } from "../tabPreview";
 import { readTabSession, writeTabSession } from "../tabSession";
 import { Icon } from "./Icon";
 import type { IconName } from "./Icon";
@@ -1111,11 +1112,11 @@ export function FileTree() {
               label: tabDisplayName(d),
               fileName: docName(d.path),
               customLabel: d.tabName ?? "",
-              title: `${d.path}${docDirty(d) ? " — unsaved changes" : ""}`,
+              title: d.path,
               dirty: docDirty(d),
               color: normalizeTabColor(d.tabColor ?? group?.color ?? null),
               group: group ? { id: group.id, name: group.name, color: group.color, collapsed: group.collapsed === true } : null,
-              preview: tabPreviewText(d),
+              meta: tabPreviewMeta(d),
             };
           })}
           onActivate={(p) => { setSelectedPath(p); activateOpenDoc(p); }}
@@ -1183,7 +1184,7 @@ export function FileTree() {
               <div><dt>Loaded files</dt><dd>{loadedFileCount}</dd></div>
               <div><dt>Open editors</dt><dd>{docs.length}</dd></div>
             </dl>
-            <p class="fw-empty-hint">↑ ↓ move · → expand a folder · Space previews · Shift+F10 opens the file menu</p>
+            <p class="fw-empty-hint">Arrow keys move · the right arrow expands a folder · Space previews · Shift+F10 opens the file menu</p>
           </div>
         ) : null}
       </section>
