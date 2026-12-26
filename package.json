@@ -1,6 +1,7 @@
 {
   "name": "neelima",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "test:rust": "node scripts/test-rust.mjs",
     "mock-api": "node scripts/mock-api-server.mjs",

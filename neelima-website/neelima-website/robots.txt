@@ -1,7 +1,0 @@
-# Neelima website - robots.txt
-# Static informational site. No crawl restrictions; there is nothing here to
-# exclude because nothing here collects data.
-User-agent: *
-Allow: /
-
-Sitemap: https://abhinavdatta.github.io/Neelima/sitemap.xml

@@ -3,7 +3,7 @@ name = "localbridge-spike"
 description = "LocalBridge Phase 0 spike: proves Tauri v2 multiwebview, per-profile data dirs, narrow IPC, DOM automation"
 version = "0.1.0"
 edition = "2021"
-license = "MIT"
+license-file = "../../LICENSE"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

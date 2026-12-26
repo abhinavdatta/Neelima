@@ -1,10 +1,10 @@
 ---
 title: Terms of Service
-version: 1.0-draft.2
+version: 1.0-draft.3
 status: Draft — pending legal review
 effective: Not yet in force
-updated: 2026-12-02
-changes: Initial draft (2026-12-02). Draft 2 (2026-12-02) — review revision: resolved the MIT/use-restriction conflict, replaced "we" with "the maintainers", added the provider-terms risk for embedded web interfaces, and recorded the open liability and acceptance questions.
+updated: 2026-12-26
+changes: Initial draft (2026-12-02). Draft 2 (2026-12-02) — review revision: resolved the MIT/use-restriction conflict, replaced "we" with "the maintainers", added the provider-terms risk for embedded web interfaces, and recorded the open liability and acceptance questions. Draft 3 (2026-12-26) — licence changed from MIT to the MIT + NO CLAUDE License (MITNC-1.0); section 2 and section 11 updated to match.
 ---
 
 # Neelima Terms of Service
@@ -26,20 +26,25 @@ directory you choose.
 
 ## 2. Licence to use the software
 
-Neelima is distributed under the MIT licence. The full text is in the
-`LICENSE` file at the root of the source repository and is reproduced in the
-installed `licenses` directory.
+Neelima is distributed under the MIT + NO CLAUDE License (MITNC-1.0). The
+full text is in the `LICENSE` file at the root of the source repository and
+reproduced in the installed `licenses` directory as `LICENSE-Neelima.txt`.
 
-The MIT licence permits use, copying, modification and redistribution of the
-software, provided the copyright notice and permission notice are retained.
-The software is provided "as is", without warranty of any kind.
+The MITNC-1.0 licence permits use, copying, modification and redistribution of
+the software, provided the copyright notice, permission notice and the NO CLAUDE
+exclusion (Section 2) are retained. The software is provided "as is", without
+warranty of any kind.
 
-These terms do not take away any right the MIT licence gives you for the
+The NO CLAUDE exclusion (Section 2) reserves all rights against Anthropic, PBC
+and its affiliates. No licence or right of any kind is granted to them to
+access, copy, train on, evaluate or otherwise use the software.
+
+These terms do not take away any right the MITNC-1.0 licence gives you for the
 software itself. They describe how responsibility is shared when you use it,
 and how Neelima relates to the third-party services it can connect to.
 **[lawyer review — confirm that section 3 and section 7 are drafted as
 allocations of responsibility and do not operate as use restrictions that
-conflict with the MIT licence.]**
+conflict with the MITNC-1.0 licence.]**
 
 ## 3. Your responsibilities
 
@@ -172,9 +177,9 @@ of damage but sets no monetary cap on direct damages; see appendix item 7.]**
 
 ## 11. Termination
 
-You may stop using Neelima at any time and uninstall it. Because the software
-is distributed under the MIT licence, uninstalling does not revoke your rights
-to use copies you already hold under that licence.
+You may stop using Neelima at any time and uninstall it. Because the software is distributed under the MIT + NO CLAUDE License
+(MITNC-1.0), uninstalling does not revoke your rights to use copies you
+already hold under that licence.
 
 The maintainers may discontinue development or distribution of the application
 at any time.

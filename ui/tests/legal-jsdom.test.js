@@ -194,7 +194,7 @@ test("Legal tab opens the bundled Terms document offline", async () => {
     assert.ok(q(".legal-document"), "a document is rendered");
     assert.match(q(".legal-document").textContent, /Neelima Terms of Service/);
     assert.match(q("#settings-panel").textContent, /Draft — pending legal review/);
-    assert.match(q("#settings-panel").textContent, /Version 1\.0-draft\.2/);
+    assert.match(q("#settings-panel").textContent, /Version 1\.0-draft\.3/);
 
     // Offline and non-navigating: no anchors, images, frames or raw HTML sinks.
     assert.equal(qa(".legal-document a[href]").length, 0, "documents never render navigable anchors");
