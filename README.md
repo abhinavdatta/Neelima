@@ -141,10 +141,10 @@ npm --prefix ui run build
 cargo run --manifest-path src-tauri/Cargo.toml
 ```
 
-Package the desktop build and the NSIS installer with:
+Package the desktop build and the NSIS installer from the repository root with the project's own Tauri CLI (v2.13.1 in `ui/node_modules`, which the NSIS template needs):
 
 ```powershell
-cargo tauri build
+.\ui\node_modules\.bin\tauri build
 ```
 
 The installer is written to `target/release/bundle/nsis/`.
