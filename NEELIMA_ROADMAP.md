@@ -1228,7 +1228,7 @@ documents for that work, including their open questions Q1–Q7 and Q1–Q7(EXT)
 
 ## 15. Localization & AI Language Integration — Phase 1 (delivered 2026-12-24)
 
-The owner supplied a phased Localization & AI Language Integration specification (ChatGPT-drafted, owner-approved direction) and this programme was appended to the roadmap per its rules: audit-first, Phase 1 only, architecture before migration, honesty about scope.
+The owner supplied a phased Localization & AI Language Integration specification (owner-approved direction) and this programme was appended to the roadmap per its rules: audit-first, Phase 1 only, architecture before migration, honesty about scope.
 
 **Phase 1 status: DELIVERED in v2.9.0.** Full record: `NEELIMA_LOCALIZATION_PHASE1.md` (assessment, decisions, files, `.nelanguage` schema, translation backend interfaces, AI Language Instruction Layer, tests, verification, limitations, remaining work, Phase 2 plan). Delivery evidence: `NEELIMA_WORK_DONE_LOG.md` (2026-12-24 v2.9.0 entry).
 

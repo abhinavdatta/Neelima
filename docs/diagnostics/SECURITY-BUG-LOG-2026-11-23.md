@@ -50,7 +50,7 @@ Severity buckets requested by the owner:
 | SEC-017 | Nonce comparison is not constant-time | Ignored |
 | SEC-018 | Provider capability allows `https://*/*` (compile-time necessity) | Ignored (documented) |
 | SEC-019 | `demo-chat.html` runs under the privileged provider label via `app://` | Ignored (user-enabled) |
-| SEC-020 | `AGENTS.md` and `.tmp/` sit in the working tree | Ignored (hygiene) |
+| SEC-020 | Local scratch files (`.tmp/`) sit in the working tree | Ignored (hygiene) |
 | SEC-021 | `update_check_opt_in` is a dead setting that reads like a live network switch | Ignored |
 | SEC-022 | `provider.json` points at `docs/THREAT-MODEL.md`, which does not exist | Ignored (doc defect) |
 | SEC-023 | Provider session cookies sit in `%APPDATA%` and decrypt with DPAPI as the same Windows user — **decryption proven at runtime** | Critical — immediate |
@@ -363,8 +363,7 @@ which is precisely SEC-001's problem. See §12.5.
 - **SEC-019** `demo-chat.html` is loaded as `app://` content under the provider
   label. It is reachable only through a user-configured adapter; keep it out of
   default adapters.
-- **SEC-020** `AGENTS.md` (untracked) and `.tmp/` (ignored) remain in the tree.
-  Hygiene only.
+- **SEC-020** `.tmp/` (ignored) remains in the tree. Hygiene only.
 - **SEC-021** `update_check_opt_in` is unused; remove it or make it real.
 - **SEC-022** `capabilities/provider.json` cites `docs/THREAT-MODEL.md`, which
   does not exist (`docs/BROWSER-THREAT-MODEL.md` is the real file).
@@ -455,7 +454,6 @@ These were checked and are worth keeping as invariants:
 | `docs/ADAPTERS.md` | Document that adapter JSON configures a privileged page |
 | `docs/THREAT-MODEL.md` (missing) | Referenced by `capabilities/provider.json`; either create it or fix the reference |
 | `NEELIMA_PROJECT_LOG_2026-10-20.md` | Append this review as a dated entry |
-| `AGENTS.md` | Commit the attribution policy so it is not only local |
 
 ### Tests to add
 

@@ -28,7 +28,7 @@ The uploaded `docs/design-system.zip` was extracted to a temporary directory and
 the working tree: `diff -rq` reported no differences at the start of this checkpoint. The ZIP is
 reference material and does not replace the working tree.
 
-Also read: `NEELIMA_ROADMAP.md`, `NEELIMA_WORK_DONE_LOG.md`, `AGENTS.md`,
+Also read: `NEELIMA_ROADMAP.md`, `NEELIMA_WORK_DONE_LOG.md`,
 `src-tauri/tauri.conf.json`, `src-tauri/src/settings.rs`, `src-tauri/src/lib.rs`,
 `src-tauri/src/ui.rs`, `src-tauri/src/webprov.rs`, the capability files, `ui/package.json`,
 `ui/src/theme.ts`, `ui/src/themeStyle.ts`, `ui/src/themePresets.ts`, `ui/src/verde.css`,
@@ -120,7 +120,7 @@ Also read: `NEELIMA_ROADMAP.md`, `NEELIMA_WORK_DONE_LOG.md`, `AGENTS.md`,
 ### 1.6 Rules that conflict with existing behaviour
 
 1. **Installer gating is now approved for Stage 5A — Verified change of state.**
-   `AGENTS.md` and `DESIGN_ENFORCEMENT.md` Rule 15 say installer changes are gated on proposal
+   `DESIGN_ENFORCEMENT.md` Rule 15 says installer changes are gated on proposal
    review. The owner's 2026-12-17 task approves Stage 5A. The docs are updated with the Stage 5A
    record; Stage 5B remains gated.
 2. **Installer uses fixed dark Verde only — Proposed/recorded exception.** `DESIGN_ENFORCEMENT.md`
@@ -204,7 +204,7 @@ No build or test wrote source files; `ui/dist/` and `target/` are ignored output
 | C11 | App icon is blue; in-app mark is emerald | `src-tauri/icons/icon-source.png`; titlebar/rail tile CSS | **Proposed** | Keep app icon unchanged until separate brand approval. Stage 5A adds a separate `installer.ico` only. |
 | C12 | Design README baseline branch/HEAD is stale | `docs/design-system/README.md` | **Inconsistency** | Update baseline to `main` / `fa67936` (done in docs sync after Stage 5A). |
 | C13 | Mobile Study CSS labelled Verified but no mobile target exists | `RESPONSIVE_DESIGN.md`; `src-tauri/gen/`; `ui/src/study/mobile/` | **Unverified** | Keep code; label runtime mobile appearance unverified until target/device acceptance. |
-| C14 | Installer docs were proposal-gated; Stage 5A now authorized | `AGENTS.md`; `DESIGN_ENFORCEMENT.md` Rule 15; owner task | **Proposed** (resolved state) | Record Stage 5A approval and implementation; keep Stage 5B gated. |
+| C14 | Installer docs were proposal-gated; Stage 5A now authorized | `DESIGN_ENFORCEMENT.md` Rule 15; owner task | **Proposed** (resolved state) | Record Stage 5A approval and implementation; keep Stage 5B gated. |
 | C15 | Legal documents are drafts, not approved | `docs/legal/PRIVACY.md`; `docs/legal/TERMS.md`; header metadata | **Blocked** for final publication | Keep installer links labelled draft; do not claim acceptance; legal review remains a release blocker. |
 | C16 | No legal acceptance-recording architecture exists | no acceptance store in settings/legal code | **Blocked / Proposed** | Do not add a visual-only checkbox; acceptance design needs separate approval. |
 | C17 | Missing component specs (`SplitPane`, window controls, mobile components, toast semantics) | `ui/src/components/ui/index.ts`; `COMPONENT_GUIDELINES.md` | **Inconsistency** | Add specs when those surfaces are next changed; no new component system. |

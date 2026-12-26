@@ -1,6 +1,6 @@
 # BUG_REPORT.md — Neelima Audit Record (PHASE 1–12 application-wide audit + PHASE 13 roadmap compliance audit)
 
-**Audit dates:** 2026-12-21 (both parts) · **Auditor:** Z.ai (GLM) audit sessions
+**Audit dates:** 2026-12-21 (both parts)
 **Application version audited:** 1.0.0 (Cargo.toml, src-tauri/Cargo.toml, src-tauri/tauri.conf.json, ui/package.json)
 **Repository:** `main` — PHASE 13 audited @ `1202660`; PHASE 1–12 audited @ `54957f5` (2026-12-21)
 **Scope:** Sections 1–13 are the complete application-wide audit deliverable (owner brief `Report.txt`, PHASE 1–12): repository inventory, feature audit matrix, detailed bug register, security/performance/data-integrity findings, verified repairs, test-execution results, changed files and final assessment. Sections 14–20 are the complete PHASE 13 canonical-roadmap compliance deliverable, preserved byte-identical.

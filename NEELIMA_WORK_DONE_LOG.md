@@ -1475,7 +1475,7 @@ unchanged.
   version are unchanged.
 - Updated `docs/design-system/INSTALLER_DESIGN.md` (Stage 5A implemented record and dark
   palette validation), `INSTALLER_GUIDELINES.md`, `ICONOGRAPHY_AND_ASSETS.md`, `README.md`,
-  `DESIGN_ENFORCEMENT.md`, `AGENTS.md`, the DS-0 reconciliation addendum,
+  `DESIGN_ENFORCEMENT.md`, the DS-0 reconciliation addendum,
   `NEELIMA_ROADMAP.md` (design-system/installer status only) and this log.
 
 ### Checked in this round
