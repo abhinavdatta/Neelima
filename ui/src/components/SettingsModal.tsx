@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, CustomCombination, GlowIntensity, Settings } from "../types";
+import { BrowserAiSection } from "./aiq/BrowserAiSection";
 import { Icon } from "./Icon";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { DataControlsPane } from "./DataControlsPane";
@@ -724,7 +725,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   };
 
   const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? t("settings.title");
-  const appVersion = appInfo?.version || "2.11.0";
+  const appVersion = appInfo?.version || "4.6.0";
   const appPlatform = appInfo?.os ? appInfo.os.toUpperCase() : "Desktop";
 
   const moveTab = (event: KeyboardEvent) => {
@@ -1605,6 +1606,15 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             </div>
             <p class="opt-hint">{t("safety.restartAfterChange")}</p>
           </div>
+          {/* AIQ-4: six independent, separately revocable browser AI
+              permissions with subscription detection OFF by default, plus
+              per-provider policy acknowledgement status. Persisted through
+              the same save() as every other settings card. */}
+          <BrowserAiSection
+            value={draft.browser_ai}
+            onChange={(browserAi) => void save({ ...draft, browser_ai: browserAi })}
+            webProviders={draft.providers.web.map((profile) => ({ id: profile.id, name: profile.name }))}
+          />
           <div class="opt-card opt-card-wide">
             <div class="opt-card-head">
               <span class="opt-icon" aria-hidden="true"><Icon name="terminal" size={15} /></span>

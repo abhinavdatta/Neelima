@@ -45,6 +45,80 @@ pub const SEND_CALL_TIMEOUT_MS: u64 = 25_000;
 /// provider timeout, so an unknown outcome is reported promptly and honestly.
 pub const UNCONFIRMED_REPLY_WAIT_MS: u64 = 90_000;
 
+/// AIQ-4C: version of Neelima's own browser-AI integration acknowledgement.
+/// A materially relevant change BUMPS this constant, which re-requests
+/// acknowledgement before the next browser prompt (per-provider ack map).
+pub const BROWSER_AI_POLICY_VERSION: &str = "2026-12-28";
+
+/// AIQ-4: the browser-AI actions that require consent. Enforcement happens
+/// at the ONLY choke point that drives the provider page (send_with_images)
+/// plus the task-start context gate in ui.rs — frontend checks never count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserAiAction {
+    /// Submit a typed prompt (UI automation of the provider composer).
+    SendPrompt,
+    /// Attach image(s) to a prompt (implies SendPrompt's checks).
+    AttachImages,
+}
+
+/// AIQ-4: pure consent gate — emergency stop, per-provider policy
+/// acknowledgement (current version), connect permission, per-action
+/// permissions. Returns a user-actionable refusal; an Err NEVER reaches the
+/// provider page. Note: `automate_ui` is required for SendPrompt because
+/// submitting a prompt through the provider page IS UI automation; both
+/// switches exist so either one independently pauses the integration.
+/// `detect_subscription` has NO runtime path in this build: no subscription
+/// detection code exists, and any future implementation must call this gate
+/// with a dedicated action before touching anything.
+pub fn browser_ai_consent_gate(
+    settings: &crate::settings::BrowserAiSettings,
+    provider_id: &str,
+    action: BrowserAiAction,
+) -> Result<(), String> {
+    if settings.emergency_stop {
+        return Err(
+            "browser AI emergency stop is active — turn it off in Settings → Safety & Data to resume"
+                .into(),
+        );
+    }
+    // Per-provider policy acknowledgement at the CURRENT version. Acks are
+    // stored under the bare profile id ("chatgpt") or the full provider id
+    // ("web:chatgpt"); both spellings are accepted.
+    let bare = provider_id.strip_prefix("web:").unwrap_or(provider_id);
+    let ack_ok = settings
+        .policy_ack
+        .get(bare)
+        .or_else(|| settings.policy_ack.get(provider_id))
+        .map(|ack| ack.version == BROWSER_AI_POLICY_VERSION)
+        .unwrap_or(false);
+    if !ack_ok {
+        return Err(format!(
+            "policy acknowledgement required for {bare} — open Settings → Safety & Data and acknowledge the integration policy ({BROWSER_AI_POLICY_VERSION})"
+        ));
+    }
+    if !settings.connect_provider {
+        return Err("browser AI connect permission is off for this integration — enable it in Settings → Safety & Data".into());
+    }
+    match action {
+        BrowserAiAction::SendPrompt => {
+            if !settings.send_prompts {
+                return Err("browser AI send-prompts permission is off — enable it in Settings → Safety & Data".into());
+            }
+            if !settings.automate_ui {
+                return Err("browser AI automation permission is off — submitting a prompt drives the provider's own UI, so it needs the automation permission".into());
+            }
+        }
+        BrowserAiAction::AttachImages => {
+            // Images ride a prompt: all prompt checks apply, plus files.
+            self::browser_ai_consent_gate(settings, provider_id, BrowserAiAction::SendPrompt)?;
+            if !settings.send_files {
+                return Err("browser AI send-files permission is off — enable it in Settings → Safety & Data to attach files or images".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 // Response-contract lifecycle states, the terminal guard and the transition
 // table live in `crate::request` — the canonical, provider-independent model
 // shared with local inference providers and the manual relay (Step 2). They
@@ -744,6 +818,19 @@ impl WebProvider {
         first_of_task: bool,
         images: &[ScreenshotImage],
     ) -> Result<(), ProviderError> {
+        // AIQ-4: consent gate — re-read from settings on EVERY send so
+        // revocation (and the emergency stop) takes effect immediately; the
+        // refusal happens BEFORE anything is staged or the page is touched.
+        {
+            let settings = self.app.state::<crate::settings::SettingsStore>().get();
+            let action = if images.is_empty() {
+                BrowserAiAction::SendPrompt
+            } else {
+                BrowserAiAction::AttachImages
+            };
+            browser_ai_consent_gate(&settings.browser_ai, &self.profile_id, action)
+                .map_err(ProviderError::NotAuthorized)?;
+        }
         {
             let mut staged = self.state.pending_images.lock().unwrap();
             staged.clear();
@@ -767,6 +854,40 @@ impl WebProvider {
         *self.state.request_streaming.lock().unwrap() = false;
         *self.state.active_task.lock().unwrap() = Some(task_id.to_string());
         *self.state.active_conversation.lock().unwrap() = Some(conversation_id.to_string());
+        // AIQ-1 Track D: stamp the main log with the round's correlation ids
+        // so `neelima.log` alone can order provider rounds (the detailed
+        // per-stage trace stays in provider-bridge.log; no text is carried).
+        let _ = crate::app_log::write(
+            "provider",
+            &format!(
+                "browser round start task={task_id} request={} conversation={conversation_id}",
+                &request_id[request_id.len().saturating_sub(8)..]
+            ),
+        );
+        // AIQ-5: input-side usage estimate for the browser path. The output
+        // side merges into the SAME event at delivery (record() merges by
+        // request_id — a retried or backstop-delivered round is never
+        // double-counted). Estimates only; no text is stored.
+        if let Some(store) = self.app.try_state::<Arc<crate::usage::UsageStore>>() {
+            let _ = store.record(
+                &self.app,
+                crate::usage::UsageEvent {
+                    request_id: request_id.clone(),
+                    provider: format!("web:{}", mounted_adapter_id(&self.state)),
+                    model: self.adapter.id.clone(),
+                    ts: crate::history::now_ms(),
+                    tokens_in: Some(crate::usage::estimate_tokens(text.chars().count())),
+                    tokens_out: None,
+                    cached: None,
+                    reasoning: None,
+                    cost: None,
+                    source: "estimated".into(),
+                    retry_of: None,
+                    pricing_version: None,
+                    via: None,
+                },
+            );
+        }
         self.emit_state(&request_id, REQUEST_CREATED, None);
         let result = self
             .send_inner(&request_id, conversation_id, text, first_of_task)
@@ -1086,8 +1207,20 @@ impl WebProvider {
             let started = tokio::time::Instant::now();
             let deadline = started + Duration::from_millis(net_timeout_ms);
             let mut stable: Option<String> = None;
+            // AIQ-2: adaptive poll schedule. The old fixed 5 s cadence meant a
+            // backstop-only delivery waited up to 5 s for the first read and
+            // another 5 s for the confirming read (AIQ-0 hypothesis 1: 10–13 s
+            // flat after page completion). The rules are UNCHANGED — read-only
+            // RPC, candidate rule, two agreeing reads, deliver once, deadline —
+            // only the spacing adapts:
+            //   first probe 1.5 s after submission;
+            //   2.5 s cadence while no candidate exists (still generating);
+            //   1.5 s follow-up once a stable candidate exists (tight pair).
+            // Worst case from completion drops to ~4 s; a generation-stable
+            // reply costs the same small number of RPCs as before.
+            let mut poll_delay = Duration::from_millis(1_500);
             loop {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                tokio::time::sleep(poll_delay).await;
                 if !*net_state.task_active.lock().unwrap() {
                     return; // task finished or aborted; nothing to deliver to
                 }
@@ -1115,6 +1248,28 @@ impl WebProvider {
                         last.0 = net_baseline + 1;
                         last.1 = text.clone();
                         drop(last);
+                        // AIQ-2: record the backstop leg in the delivery ring.
+                        // `received_ms` is rewound to the poller spawn (≈
+                        // submission) so the Rust segment reports the honest
+                        // submission→delivery span instead of a fake ~0.
+                        {
+                            let store = net_app
+                                .state::<Arc<crate::delivery::DeliveryTimelineStore>>();
+                            let elapsed_ms = started.elapsed().as_millis() as u64;
+                            store.record(crate::delivery::DeliveryTimelineRecord {
+                                request_id: net_request_id.clone(),
+                                seq: net_baseline + 1,
+                                adapter: mounted_adapter_id(&net_state),
+                                received_ms: crate::history::now_ms()
+                                    .saturating_sub(elapsed_ms),
+                                page_marks: Vec::new(),
+                                accept_ms: None,
+                                delivered_ms: Some(crate::history::now_ms()),
+                                via: "backstop",
+                                text_len: text.len(),
+                                push_retries: 0,
+                            });
+                        }
                         // The page watch is the primary reporter; when the
                         // backstop wins instead, close the lifecycle here so
                         // the contract still reports one terminal state. Emit
@@ -1144,7 +1299,17 @@ impl WebProvider {
                         );
                         return;
                     }
-                    other => stable = other,
+                    other => {
+                        stable = other;
+                        // Adaptive spacing (see the comment above): once a
+                        // stable candidate exists the confirming read comes
+                        // 1.5 s later; otherwise keep a 2.5 s probe cadence.
+                        poll_delay = if stable.is_some() {
+                            Duration::from_millis(1_500)
+                        } else {
+                            Duration::from_millis(2_500)
+                        };
+                    }
                 }
                 if tokio::time::Instant::now() >= deadline {
                     net_hub.note("backstop gave up at the reply deadline".into());
@@ -1173,7 +1338,31 @@ impl WebProvider {
             Err(e) => {
                 let provider_failure = self.state.response_error.lock().unwrap().is_some();
                 let request_id = self.state.active_request.lock().unwrap().clone();
+                // AIQ-1 Track D: the failure boundary is stamped into the main
+                // log with the same correlation ids as the round start, so the
+                // two lines bracket every failed round in neelima.log alone.
                 if let Some(request_id) = request_id.as_deref() {
+                    let _ = crate::app_log::write(
+                        "provider",
+                        &format!(
+                            "browser round failed request={} category={} detail={}",
+                            &request_id[request_id.len().saturating_sub(8)..],
+                            if provider_failure {
+                                "provider_error"
+                            } else if e == "stopped" {
+                                "cancelled"
+                            } else if e.contains("response timeout") {
+                                "timeout"
+                            } else {
+                                "reply_wait_failed"
+                            },
+                            if e.chars().count() > 200 {
+                                format!("{}…", e.chars().take(200).collect::<String>())
+                            } else {
+                                e.clone()
+                            }
+                        ),
+                    );
                     if provider_failure {
                         self.emit_state(request_id, REQUEST_FAILED, Some("provider_error"));
                     } else if e == "stopped" {
@@ -1615,6 +1804,30 @@ pub fn on_assistant_message(
     text: String,
     seq: u64,
 ) {
+    // Compatibility wrapper: callers without timeline data (tests, older
+    // entry points) get an untimed record path.
+    on_assistant_message_timed(
+        webview,
+        runtime_id,
+        request_id,
+        text,
+        seq,
+        std::time::Instant::now(),
+        Vec::new(),
+    );
+}
+
+/// AIQ-2: full entry point with delivery-timeline data. `received` starts
+/// the Rust clock domain; `marks` are the sanitized page-clock marks.
+pub fn on_assistant_message_timed(
+    webview: &Webview,
+    runtime_id: &str,
+    request_id: &str,
+    text: String,
+    seq: u64,
+    received: std::time::Instant,
+    marks: Vec<crate::delivery::DeliveryMark>,
+) {
     let _ = webview;
     if let Some(app) = webview.app_handle_or_empty() {
         let st: State<'_, Arc<WebviewState>> = app.state();
@@ -1643,6 +1856,68 @@ pub fn on_assistant_message(
                 false
             }
         };
+        // AIQ-2: record the round in the delivery ring regardless of the
+        // accept decision — a REJECTED push is exactly the signal the latency
+        // investigation needs (AIQ-0 hypothesis 1 discriminator), so it is
+        // kept with via="rejected" semantics via no marks/legs. Rejected
+        // records are cheap metadata and make the backstop share measurable.
+        {
+            let store = app.state::<Arc<crate::delivery::DeliveryTimelineStore>>();
+            if accepted {
+                let adapter = mounted_adapter_id(&st);
+                // AIQ-5: merge the output-side estimate into the round's
+                // usage event (the store merges by request_id).
+                if let Some(store) = app.try_state::<Arc<crate::usage::UsageStore>>() {
+                    let _ = store.record(
+                        &app,
+                        crate::usage::UsageEvent {
+                            request_id: request_id.to_string(),
+                            provider: format!("web:{adapter}"),
+                            model: String::new(),
+                            ts: crate::history::now_ms(),
+                            tokens_in: None,
+                            tokens_out: Some(crate::usage::estimate_tokens(text.len())),
+                            cached: None,
+                            reasoning: None,
+                            cost: None,
+                            source: "estimated".into(),
+                            retry_of: None,
+                            pricing_version: None,
+                            via: Some("push".into()),
+                        },
+                    );
+                }
+                let push_retries = marks
+                    .iter()
+                    .filter(|m| m.s.starts_with("push_retry_"))
+                    .count() as u32;
+                store.record(crate::delivery::DeliveryTimelineRecord {
+                    request_id: request_id.to_string(),
+                    seq,
+                    adapter,
+                    received_ms: crate::history::now_ms(),
+                    page_marks: marks,
+                    accept_ms: Some(received.elapsed().as_millis() as u64),
+                    delivered_ms: None,
+                    via: "push",
+                    text_len: text.len(),
+                    push_retries,
+                });
+            } else {
+                store.record(crate::delivery::DeliveryTimelineRecord {
+                    request_id: request_id.to_string(),
+                    seq,
+                    adapter: String::new(),
+                    received_ms: crate::history::now_ms(),
+                    page_marks: Vec::new(),
+                    accept_ms: Some(received.elapsed().as_millis() as u64),
+                    delivered_ms: None,
+                    via: "rejected",
+                    text_len: text.len(),
+                    push_retries: 0,
+                });
+            }
+        }
         if !accepted {
             // Correlation rejections must be diagnosable: a silently dropped
             // push looks identical to "no response ever arrived" and wastes a
@@ -4104,5 +4379,87 @@ mod tests {
             "the marker must be per profile"
         );
         std::fs::remove_dir_all(&profiles).ok();
+    }
+}
+
+#[cfg(test)]
+mod aiq4_consent_gate_tests {
+    use super::*;
+    use crate::settings::BrowserAiPolicyAck;
+    use std::collections::BTreeMap;
+
+    fn settings() -> crate::settings::BrowserAiSettings {
+        let mut s = crate::settings::BrowserAiSettings::default();
+        s.automate_ui = true; // SendPrompt requires automation (documented pairing)
+        s.policy_ack.insert(
+            "chatgpt".into(),
+            BrowserAiPolicyAck { version: crate::webprov::BROWSER_AI_POLICY_VERSION.into(), at: 1 },
+        );
+        s
+    }
+
+    // AIQ-4A/B: the gate refuses BEFORE the page is touched, and each
+    // permission is independent — flipping one never widens another.
+    #[test]
+    fn consent_gate_enforces_each_permission_independently() {
+        let s = settings();
+        // Happy path: acknowledged, connected, prompts + automation on.
+        assert_eq!(browser_ai_consent_gate(&s, "chatgpt", BrowserAiAction::SendPrompt), Ok(()));
+        // Emergency stop overrides everything (AIQ-4C emergency stop).
+        let mut stopped = s.clone();
+        stopped.emergency_stop = true;
+        assert!(browser_ai_consent_gate(&stopped, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        // Missing/stale policy acknowledgement blocks sends.
+        let mut unacked = s.clone();
+        unacked.policy_ack.clear();
+        assert!(browser_ai_consent_gate(&unacked, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        let mut stale = s.clone();
+        stale.policy_ack.get_mut("chatgpt").unwrap().version = "2020-01-01".into();
+        assert!(browser_ai_consent_gate(&stale, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        // connect_provider is independent.
+        let mut disconnected = s.clone();
+        disconnected.connect_provider = false;
+        assert!(browser_ai_consent_gate(&disconnected, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        // send_prompts is independent of connect.
+        let mut quiet = s.clone();
+        quiet.send_prompts = false;
+        assert!(browser_ai_consent_gate(&quiet, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        // automate_ui is required for SendPrompt (submitting IS automation).
+        let mut no_automation = s.clone();
+        no_automation.automate_ui = false;
+        assert!(browser_ai_consent_gate(&no_automation, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        // send_files gates images; it does NOT widen the prompt checks.
+        let mut no_files = s.clone();
+        no_files.send_files = false;
+        assert!(browser_ai_consent_gate(&no_files, "chatgpt", BrowserAiAction::AttachImages).is_err());
+        assert_eq!(browser_ai_consent_gate(&s, "chatgpt", BrowserAiAction::SendPrompt), Ok(()));
+        // With files on, images pass too.
+        let mut files = s.clone();
+        files.send_files = true;
+        assert_eq!(browser_ai_consent_gate(&files, "chatgpt", BrowserAiAction::AttachImages), Ok(()));
+    }
+
+    // AIQ-4B: subscription detection has no runtime path; the gate has no
+    // action that could be smuggled through it. The default stays OFF.
+    #[test]
+    fn subscription_detection_defaults_off_and_has_no_action() {
+        let s = crate::settings::BrowserAiSettings::default();
+        assert!(!s.detect_subscription);
+        assert!(!s.emergency_stop);
+        assert!(!s.send_page_context);
+        assert!(!s.send_files);
+        assert!(!s.automate_ui);
+    }
+
+    // Acks are keyed by the bare profile id or the full provider id.
+    #[test]
+    fn ack_keys_accept_both_spellings() {
+        let mut full_keyed = settings();
+        let ack = full_keyed.policy_ack.remove("chatgpt").unwrap();
+        full_keyed.policy_ack.insert("web:chatgpt".into(), ack);
+        assert_eq!(
+            browser_ai_consent_gate(&full_keyed, "web:chatgpt", BrowserAiAction::SendPrompt),
+            Ok(())
+        );
     }
 }

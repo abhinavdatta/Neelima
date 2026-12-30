@@ -8,12 +8,15 @@ import type { SessionMode } from "./modeState";
 import { cmd } from "./tauri";
 import { clearUserImages } from "./userImageEcho";
 import { classifyError, type ErrorHelp } from "./errorHelp";
+import type { RepairOutcome, RepairProposal, UsageSummary, VerificationRecord } from "./aiq/types";
 
 // v2.6.0: "live-coding" and "checkpoints" are no longer navigation views —
 // live coding is requested from the chatbox and lives inside its chat, and
 // checkpoints live inside each chat (with the full workspace history one
 // click away from that same section).
-export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "tasks" | "task-manager" | "console-logs" | "files";
+// AIQ-5/AIQ-6: "usage" (Usage & billing) and "quality" (Quality Center) are
+// read-only views over the AIQ layer (ui/src/aiq).
+export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "tasks" | "task-manager" | "console-logs" | "files" | "usage" | "quality";
 
 export type ToastLevel = "success" | "info" | "warn" | "error";
 
@@ -132,6 +135,16 @@ export interface State {
   /// 3S-4b-3: the mode Rust currently owns. `none` until a mode is chosen; set
   /// only after the backend accepted the transition, never optimistically.
   sessionMode: SessionMode;
+  /// AIQ-6 registry: verification records collected from this session's
+  /// transcript (verification_report entries). Read by the Quality Center
+  /// view; NOT reset with the conversation — records carry their own
+  /// conversation_id. Bounded in aiq/store.ts.
+  aiqRecords: VerificationRecord[];
+  /// AIQ-7 registry: repair proposals and outcomes seen this session.
+  aiqRepairs: Array<{ kind: "proposal"; proposal: RepairProposal; at: number } | { kind: "outcome"; outcome: RepairOutcome; at: number }>;
+  /// AIQ-5 usage summary as last loaded. Null = not connected (honest empty
+  /// state in the Usage view); never pre-filled.
+  usageSummary: UsageSummary | null;
 }
 
 const initial: State = {
@@ -191,6 +204,9 @@ const initial: State = {
   agentChangeTick: 0,
   skillsRevision: 0,
   sessionMode: "none",
+  aiqRecords: [],
+  aiqRepairs: [],
+  usageSummary: null,
 };
 
 let state: State = initial;

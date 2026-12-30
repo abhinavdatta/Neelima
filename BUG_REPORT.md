@@ -1,6 +1,6 @@
 # BUG_REPORT.md — Neelima Audit Record (PHASE 1–12 application-wide audit + PHASE 13 roadmap compliance audit)
 
-**Audit dates:** 2026-12-21 (both parts)
+**Audit dates:** 2026-12-21 (both parts) · **Auditor:** Z.ai (GLM) audit sessions
 **Application version audited:** 1.0.0 (Cargo.toml, src-tauri/Cargo.toml, src-tauri/tauri.conf.json, ui/package.json)
 **Repository:** `main` — PHASE 13 audited @ `1202660`; PHASE 1–12 audited @ `54957f5` (2026-12-21)
 **Scope:** Sections 1–13 are the complete application-wide audit deliverable (owner brief `Report.txt`, PHASE 1–12): repository inventory, feature audit matrix, detailed bug register, security/performance/data-integrity findings, verified repairs, test-execution results, changed files and final assessment. Sections 14–20 are the complete PHASE 13 canonical-roadmap compliance deliverable, preserved byte-identical.
@@ -668,6 +668,24 @@ Severity scale: P0 data loss/crash/security-critical · P1 major feature broken 
 **Fix implemented (2026-12-25):** the pane now mirrors that contract exactly — a `dc-nav` `role="tablist"` under the page head with six sub-sections (Application language, Language packs, AI response language, Translation, Translate text, Translation editor), `role="tab"` + `aria-selected` matching Data Controls, section bodies in `dc-card` blocks with `dc-card-title` headers, the three nested page-level headings demoted, the engine's Routing / Local runtimes / Hosted provider / Cache & limits clusters kept as shared `settings-group-head` h4 dividers inside one engine card, and the duplicated "AI response language" subhead removed. Presentation-only: identical state, handlers, Rust commands, settings payloads and localized strings; nav labels reuse existing catalog keys so no completeness percentage changes. Icons from the inline `Icon` component (`text`, `folder`, `spark`, `settings`, `arrow`, `pen`); no emoji, no new CSS rules or tokens needed — `dc-nav`/`dc-card` rules already exist for Data Controls and carry the canonical `--v-*` palette across all themes and Refreshed palettes.
 **Verification:** `tsc --noEmit` + production Vite build green; the Languages suite gained a section-navigation test (six tabs, default section, exactly one selected tab, content swaps both ways) and the pack/AI tests navigate their sections — 6/6 pass; translation-settings 4/4, settings + data-logs suites green; full UI suite 876/877 in the sandbox (single failure = documented environmental `cargo metadata` case, unchanged from v2.11.2). **Outstanding:** owner-side visual pass of the redesigned page in Dark and Light themes; the language-switch scope bug (switches only the language block, not the whole app) is tracked separately and NOT fixed by this change.
 
+### BUG-0049 — Delivered `.nelanguage` examples and format doc describe the superseded JSON shape, so every import fails (owner: "the nelanguage cannot open the app ... encountered an error when importing the language file ... nor the double click works")
+
+- **Severity:** P1 (owner-reported, blocks the Phase 2 double-click acceptance and all manual pack imports) · **Category:** Deliverable defect / documentation truth (the importer was never defective) · **Status:** Fixed (2026-12-26) — corrected ZIP-format examples and a corrected spec delivered; owner-side import acceptance outstanding
+- **Affected artifacts:** `examples/german-override.nelanguage`, `examples/kokborok-custom.nelanguage` and `docs/NELANGUAGE-FORMAT-1.md` as shipped in the 2026-12-25 localization audit bundle (v1.1.0-era artifacts); `scripts/gen_sample_packs.py` (still emits the old shape — flagged, not rewritten)
+- **Description/Impact (owner report 2026-12-26):** the audit bundle shipped the two example packs as single UTF-8 JSON documents (`{"manifest": {...}, "strings": {...}}`, snake_case manifest) per `NELANGUAGE-FORMAT-1.md`, which describes the v1.1.0-era design. The shipped importer (Phase 2 completion, v2.11.0+) parses a **ZIP container** — `manifest.json` with camelCase fields (`id`, `name`, `author`, `locale`, `packVersion`, `translationFormatVersion`, `minNeelimaVersion`, optional `description`) plus `translations/<locale>.json` and optional `preview.png`/`LICENSE.txt`. A JSON document fails at the parser's first step (`not a readable .nelanguage package (ZIP)`), and because the picker, drag-and-drop and the OS double-click hand-off (`forward_nelanguage_paths` → `PendingPacks` → `ui_language_pack_pending`) all run the same `parse_pack_bytes` pipeline, every entry point shows the same error. FORMAT-1 additionally mis-documented `deny_unknown_fields`, a `registry.json`, `overrides/<locale>.json` and a 4 MiB cap — none of which exist in the shipped design (unknown manifest fields are ignored; install is a staged atomic swap into `<app data dir>/language-packs/<locale>/`; caps are 2 MiB total / 1 MiB per member / 64 members / 20,000 entries).
+**Fix implemented (2026-12-26):** two corrected ZIP-format example packs built and delivered (`download/neelima-language-packs-fixed-2026-12-26/`): `german-override.nelanguage` (de-DE, eight override strings taken verbatim from the current bundled `ui/src/i18n/tables/de-DE.ts`) and `kokborok-custom.nelanguage` (kok-IN, four placeholder strings on catalog keys that exist in the current catalog; placeholders disclosed in the manifest description). Both are validated by a line-for-line Python port of `parse_pack_bytes`/`validate_manifest`/`is_valid_locale_tag` (script: `scripts/build_nelanguage_packs.py`). A corrected specification (`NELANGUAGE-FORMAT-2.md`) was written from `language_packs.rs` + `ui/src/i18n/languagePack.ts` and placed beside FORMAT-1 in the audit docs with an explicit supersession note; the old artifacts were left untouched per the append-only rule.
+**Verification:** both packs PASS the parser-port validation (members, manifest schema, locale tags, caps, path safety, executable-content rejection, translations shape); the de-DE keys were confirmed present in the current catalog and locale tags confirmed against the real `is_valid_locale_tag`. No Rust toolchain in the sandbox, so the importer itself was not re-executed here — the parser source was audited line-by-line instead and was never defective. **Outstanding:** owner-side acceptance — import both packs via the Languages page picker, then drag-and-drop, then double-click (association requires an installed build or a manual Open-with in dev).
+
+### BUG-0050 — Eleven registered commands have no ACL grant, so the updater, every `.nelanguage` pack command and all translation commands are denied at runtime (owner: "the updater does not work as it throws this error" — screenshot: `Command ui_update_check not allowed by ACL` on Settings → About, installed build v2.8.1)
+
+- **Severity:** P0 (owner-reported; the update check has never worked and six language-pack commands + four translation commands are unreachable) · **Category:** Capability/ACL configuration defect · **Status:** Fix implemented (2026-12-27, source); owner build + runtime acceptance outstanding
+- **Affected artifacts:** `src-tauri/permissions/app.toml` (`allow-app-commands` list). Registration and grants are two separate lists that this project keeps in lock-step by test (`src-tauri/tests/acl_coverage.rs`, `tests/ui_command_acl.rs`); the grant list had not been updated since the audit that pinned it at "126 registered, 125 granted, stale 0, missing 0 (exemption: `native_host_pipe_path`)".
+- **Mechanism (verified against tauri 2.13.1 source, `crates/tauri/src/webview/mod.rs` `on_message` + `crates/tauri/src/ipc/authority.rs`):** `src-tauri/build.rs` turns on the app ACL manifest assembled from `src-tauri/permissions/*.toml`, which enforces a capability check on EVERY invocation, local AND remote. A command is callable only if some capability grants it: `capabilities/ui.json` grants the `ui` webview the single set `allow-app-commands`. A registered-but-ungranted command therefore fails at IPC dispatch with `Command <name> not allowed by ACL` (release build message) — the compiler and `cargo test` never see it, exactly as the file's own header comment warns ("`ui_boot` shipped registered but ungranted, and nothing failed until the native acceptance run called it").
+- **Denied commands (11):** `ui_update_check` (added 2.8.0 with the About update-check feature — the reported error), `ui_language_pack_install`, `ui_language_packs_list`, `ui_language_pack_read`, `ui_language_pack_remove`, `ui_language_pack_export`, `ui_language_pack_pending` (added with the pack installer), `ui_translate`, `ui_translate_cancel`, `ui_translation_cache_clear`, `ui_translation_probe` (added with the translation engine). Cross-check method: extract `generate_handler!` names from `src-tauri/src/lib.rs`, extract `commands.allow` from `permissions/app.toml`, set-difference — 149 registered ui/browser_bridge commands, 138 granted before the fix, 149 after.
+- **Impact beyond the updater:** every `.nelanguage` entry point that survives parsing still fails at the install step — `ui_language_pack_pending` (boot hand-off listing) and `ui_language_pack_install` (picker, drag-drop, double-click) were all ACL-denied. This is a second, code-level root cause of the owner's 2026-12-26 report (BUG-0049 fixed only the example-pack defect); even a perfectly formed pack would have failed with an ACL error before this fix. The four translation commands were equally dead.
+- **Fix implemented (2026-12-27):** the eleven command names appended to `allow-app-commands` in `src-tauri/permissions/app.toml`. `native_host_pipe_path` stays deliberately ungranted (extension stdio-host command, no webview caller — pinned by `tests/ui_command_acl.rs:131-135`).
+- **Verification:** (1) line-for-line Python replication of both `acl_coverage.rs` assertions (`every_registered_ui_command_is_granted`, `no_granted_ui_command_is_stale`) executed against the patched tree: PASS (149/149, 0 missing, 0 stale); (2) full UI test suite `npm run test:ui`: 877 tests, 876 pass, 1 pre-existing environmental failure (`legal-inventory.test.js` "regeneration is a no-op" — spawns `cargo`, absent in the sandbox; documented in PATCH-NOTES 2026-12-19); (3) `npx tsc --noEmit` clean and `vite build` succeeds. **Outstanding:** `cargo test --test acl_coverage --test ui_command_acl` and a native run of Settings → About → Check for updates on the owner's Windows machine; the fix only takes effect in a newly built installer — the installed v2.8.1 build cannot be repaired in place.
+
 
 ## 6. Security Findings
 
@@ -727,6 +745,7 @@ Verified-bounded inventory (no action needed): stream tail 12 000 (`App.tsx:702`
 | BUG-0007 | Transcript auto-scroll yank | P3 | Sticky-scroll guard; all chat/conversation suites green |
 | BUG-0008 | Deleting a running conversation resurrects a zombie record | P2 | Batch 1 (2026-12-21): `HistoryStore` tombstone layer + refusal guard; repo `history.rs` test module executed 15/15 via standalone harness (10 pre-existing + 5 new, incl. deterministic append-vs-delete race and finalize-refusal tests); full Windows `cargo test` outstanding |
 | BUG-0014 | Data Controls delete/wipe not gated on a running agent | P3 | Batch 1 (2026-12-21): guards on both Data Controls commands + shared tombstone layer; also fixed the pre-existing E0728 non-compiling command found during the fix; Windows `cargo test` outstanding |
+| BUG-0050 | Eleven registered commands ACL-denied (updater check, all 6 language-pack cmds, all 4 translation cmds) | P0 | Grant list repaired in `permissions/app.toml` (2026-12-27): Python replication of both `acl_coverage.rs` assertions PASS (149/149); `npm run test:ui` 876/877 (1 pre-existing cargo-env failure); tsc + vite build clean; Windows `cargo test` + native About → Check-for-updates acceptance outstanding |
 
 The seven audit fixes were re-verified in that audit's final full-suite run (section 11); BUG-0008/BUG-0014 (Batch 1, 2026-12-21) carry their own verification rows above. A Batch-1 fix is "implemented, regression-tested" — closure additionally requires the Windows `cargo test` run recorded in its Remaining work.
 
@@ -1456,3 +1475,342 @@ programme prompt scheduled to close it (full table in the P1 document §5):
 pruning with release hardening, draft wiping with conversation reliability; the P1
 document §5 records the same assignment in remediation order.)
 
+
+---
+
+## AIQ-1 Reliability Remediation (2026-12-28) — register BUG-0051…BUG-0058 + delivery integrity BUG-0059
+
+Phase AIQ-1 of the AIQ series (owner-authorized 2026-12-28). Five tracks audited
+(read-only, file:line evidence), then surgical repairs implemented. All Rust
+changes are source-level: this sandbox has no cargo, so `cargo test` and a
+native run remain owner-side acceptance steps, exactly as in every prior phase.
+The full per-track deliverable lives in `docs/audits/aiq1/AIQ1-REPORT-2026-12-28.md`.
+
+### BUG-0051 — Credential policy classifies the literal name, but Win32 strips trailing dots/spaces (padded alias bypass)
+- **Severity:** P2 · **Category:** Path/policy bypass (workspace-confined) · **Status:** Fixed (source)
+- **Mechanism:** `write_file "secrets.json "` passed the sensitive-name check because the policy compared the padded literal, while Win32 normalization creates `secrets.json` on disk; `".env "` read `.env`. No workspace escape, but the credential-exfiltration policy was bypassable by padding (audited: Track B finding B1, `sec.rs` classification fns).
+- **Fix:** `sec.rs` policy now strips trailing `.`/space from every component before classification (`win32_component`), conservative (can only widen sensitivity, never changes stored paths).
+- **Tests:** `sec.rs::trailing_dot_and_space_aliases_stay_sensitive`, `tests/path_adversarial.rs::padded_credential_aliases_stay_sensitive`. **Owner-side:** `cargo test`.
+
+### BUG-0052 — Hard-link creation was not approval-gated (symlink creation was)
+- **Severity:** P3 · **Category:** Command guard gap · **Status:** Fixed (source)
+- **Mechanism:** `mklink` and `New-Item -ItemType SymbolicLink` are always-ask, but `fsutil hardlink create` / `New-Item -ItemType HardLink` were not. A hard link planted inside the workspace pointing at an outside file is indistinguishable from an ordinary file to the confinement check.
+- **Fix:** both patterns added to `extra_always_ask_patterns` (`sec.rs`).
+- **Tests:** `tests/path_adversarial.rs::hardlink_creation_always_asks`.
+
+### BUG-0053 — `provider-bridge.log` persisted raw page-controlled text, unbounded lines, outside retention
+- **Severity:** P2 · **Category:** Logging/redaction defect · **Status:** Fixed (source)
+- **Mechanism:** `BridgeHub::note` wrote the 200-line ring to `provider-bridge.log` WITHOUT the redactor applied to every other sink; `login_state reason=` and `watch_state note=` carry page-controlled text; the file was not covered by the retention sweep (14-day expiry) and single lines were unbounded.
+- **Fix:** every bridge line now passes `app_log::redact` and is capped at 2048 chars (`bridge.rs`); `reason`/`note` fields are bounded to 300 chars at intake (`bounded_note`); the filename is `app_log::BRIDGE_LOG_FILE` and the retention sweep now expires it like the other diagnostic logs (`app_log.rs::is_log_expiry_file`).
+- **Tests:** redaction unit tests (below); retention test coverage unchanged for existing files. **Owner-side:** `cargo test`.
+
+### BUG-0054 — Task metadata and tool writes were not atomic (crash → truncated file)
+- **Severity:** P2 · **Category:** Data integrity · **Status:** Fixed (source)
+- **Mechanism:** `history.rs` wrote `meta.json` in place (crash mid-write → unreadable task record → startup warnings); `tools.rs::write_file` used plain `std::fs::write` (crash mid-write → truncated file; only the pre-batch checkpoint allowed recovery). DPAPI credentials and skills staging already used temp+fsync+rename — those were the patterns to copy.
+- **Fix:** `history.rs::write_meta_atomic` (temp + `sync_all` + rename, temp removed on every failure path) used by `create_task*` and `update_task`; `tools.rs::write_file_atomic` for the non-append write branch (append stays append-only by contract, documented).
+- **Tests:** `history.rs::meta_writes_are_atomic_and_verified_writes_roundtrip`, `history.rs::corrupt_meta_is_reported_not_fatal`, `tools.rs::write_file_replaces_atomically_and_leaves_no_temp`. **Owner-side:** `cargo test`.
+
+### BUG-0055 — A task could close "done" while claimed writes had no successful ledger operation, with no record-level flag
+- **Severity:** P2 · **Category:** Task lifecycle honesty · **Status:** Fixed (source)
+- **Mechanism:** `summarize_write_claims` appended an advisory transcript note when a DONE summary claimed writes the ledger never recorded, but the task record itself still read `status=done` with no marker — nothing distinguished an execution-verified completion from an unverified one at the record level (audited: Track C finding C1).
+- **Fix:** `agent.rs` now computes the note AND a verification flag (`write_claim_report`); when unverified claims exist the task meta persists `verified_writes: false` (new `TaskMeta` field, serde-defaulted, `skip_serializing_if` keeps legacy files byte-compatible).
+- **Tests:** `agent.rs::write_claim_report_flags_unverified_claims`; `history.rs` flag round-trip. **Owner-side:** `cargo test`.
+
+### BUG-0056 — Replayed task-start request IDs were not rejected (duplicate work possible)
+- **Severity:** P3 · **Category:** Task lifecycle / duplicate prevention · **Status:** Fixed (source)
+- **Mechanism:** `request_id` was format-checked and echoed but never recorded; a retried `ui_task_start` invocation with the same id created a second task (audited: Track C finding C4).
+- **Fix:** `ui::RequestDedupe` (bounded in-memory map, managed state): the id is rejected before any side effect when already consumed, and recorded only AFTER the history record exists so a start that failed early can still be retried. In-memory by design: a restart clears it, and the startup sweep already handles interrupted tasks.
+- **Tests:** `ui.rs::request_dedupe_reports_consuming_task_and_stays_bounded`. **Owner-side:** `cargo test`.
+
+### BUG-0057 — Interrupted tasks were silently closed as errors at startup (no explicit user surface)
+- **Severity:** P3 · **Category:** Interrupted-task recovery disclosure · **Status:** Improved (source)
+- **Mechanism:** the startup sweep marked `running → error` honestly and logged it, but nothing told the user at the UI; ambiguous outcomes were silently closed (audited: Track E finding E1).
+- **Fix:** `lib.rs` emits one warn-level `notify` event after recovery (boot-gate buffering delivers it on first paint) telling the user how many tasks were interrupted, that nothing was resumed, and that a checkpoint restore is available. No behavior change to the sweep itself.
+- **Tests:** recovery unit tests already exist (`history.rs:714/753`); the emit is presentation-only. **Owner-side:** native boot with a killed task.
+
+### BUG-0058 — Redaction regex gaps: bare `token:` keys, JSON `"token": "…"` form, and vendor key shapes (Google AIza, Groq gsk_, HuggingFace hf_, Slack xox…)
+- **Severity:** P3 · **Category:** Logging/redaction defect · **Status:** Fixed (source, both sinks)
+- **Mechanism:** the redactor (Rust `app_log.rs` + mirrored `ui/src/diagnostics.ts`) covered `api_key|authorization|access_token|refresh_token|password|secret`, `Bearer`, `sk-…` and user paths, but not the quoted-JSON key form or other vendor token shapes.
+- **Fix:** both redactors gained: `token` keyword in the bare form, the JSON `"key": "value"` form, and the vendor prefixes above. Over-redaction is accepted (safe direction).
+- **Tests:** `app_log.rs::redacts_vendor_key_shapes`, `app_log.rs::redacts_json_token_assignments`. **Owner-side:** `cargo test`.
+
+### BUG-0059 — Delivery integrity: the AIQ presentation layer's `settings.rs` hunk and the `package.json` AIQ test wiring were missing from the delivered 3.0.0 source zip
+- **Severity:** P2 · **Category:** Delivery/process integrity · **Status:** Restored (2026-12-28, before AIQ-1 edits)
+- **Mechanism:** `ui/src/components/SettingsModal.tsx` (v3.0.0 zip) reads `draft.browser_ai` and renders `BrowserAiSection`, but the zip's `src-tauri/src/settings.rs` did NOT contain `BrowserAiSettings`/`browser_ai` — the 30-file AIQ UI patch's only Rust hunk was lost when the 3.0.0 zip was assembled. The root `package.json` also lacked the five AIQ test files in `test:ui` (the AIQ patch's package.json hunk was likewise missing). The AIQ-4 consent storage therefore silently did not persist in the shipped tree, and `npm run test:ui` silently skipped the AIQ suites.
+- **Restoration:** both hunks re-applied verbatim from `neelima-aiq-ui-2026-12-27.patch` (settings.rs hunk dry-run-clean against the zip tree; applied before the AIQ-1 snapshot was taken). Baseline suite re-run after restoration (see the AIQ-1 report's verification section).
+
+### AIQ-1 verification summary (this environment)
+- Baseline after restoration + AIQ-1 edits: full UI suite, `tsc --noEmit`, changelog checks (numbers recorded in the phase report and work log).
+- NOT executed here (no cargo/Windows): `cargo test` (all new Rust tests above), native runtime behavior of the recovery toast, atomic-write crash simulation on NTFS. These are owner-side acceptance steps and are NOT claimed as passed.
+
+---
+
+## AIQ-2 Browser response delivery performance repair (2026-12-28) — BUG-0060 + BUG-0016 resolution
+
+Phase AIQ-2 (v3.4.0). The regression (browser-AI reply takes ~20 s to appear in
+native chat; owner-reported, NOT reproduced or measured in this environment —
+no Windows runtime) was attacked through the AIQ-0 static baseline's ranked
+hypotheses. All completion-detection safeguards are UNCHANGED (quiet windows,
+stop-control confirmation, second-window rule, push-vs-partial split, seq/
+nonce/request gates, two-agreeing-reads backstop, 512 KiB cap).
+
+### BUG-0060 — Backstop-only delivery class: a lost/rejected primary push waited up to 10–13 s of fixed-cadence polling, and a transport-lost push was never retried
+- **Severity:** P1 (matches the owner-reported magnitude; static evidence) · **Category:** Delivery latency · **Status:** Repair implemented (source); measurement owner-side
+- **Mechanism (static, AIQ-0 hypotheses 1+5):** the backstop poller slept a FIXED 5 s before every read, so a reply delivered only via the backstop needed poll N (≤5 s after completion) plus the agreeing poll N+1 (another 5 s) = 10–13 s flat after the page completed — composing with pre-click stage costs toward the reported ~20 s. Separately, `reportPush` swallowed invoke rejections (`.catch(function(){})`), so a transport-lost push silently degraded the round to backstop-only delivery.
+- **Repairs (both in this phase):**
+  1. **Push retry (page side):** `assistant_message` is retried up to 2 times on rejection (300 ms / 900 ms backoff) with the SAME seq — Rust's seq gate rejects an already-delivered retry, so retries can never duplicate a reply; a genuinely lost push now arrives immediately instead of falling to the backstop.
+  2. **Adaptive backstop cadence (Rust side):** first probe 1.5 s after submission; 2.5 s cadence while no candidate exists (still generating — the candidate rule rejects stop-control-visible reads anyway); 1.5 s follow-up once a stable candidate exists. Worst case from completion drops from ~10 s to ~4 s. Rules preserved: read-only RPC, candidate rule, two agreeing reads, deliver-once, deadline, never-resend.
+- **Instrumentation (AIQ-0 §8, now implemented):** the page pushes monotonic delivery marks (`extract_start`/`extract_end`/`completion`/`push`/`push_retry_N`, ≤16, allowlist-validated, metadata only) with every `assistant_message`; Rust records the round in a bounded text-free ring (`delivery.rs`, 32 rounds) with the Rust legs (receipt → accept → transcript emit) plus the delivery path (push / backstop / rejected); the agent attaches the "delivered" leg and, when Delivery diagnostics are enabled (new `delivery_diagnostics` setting, default OFF) or the round arrived via the backstop, appends a measured `delivery_timeline` transcript entry rendered by the existing collapsed chat card. New command `ui_delivery_timelines` (registered + ACL-granted, 150/150 coverage) returns the ring and p50/p95/max per path. Clock domains are kept separate — page segment and Rust segment are reported separately, no fabricated cross-domain total.
+- **Tests:** `tests/adapter-runtime.test.js` marks-order test + retry-with-same-seq test (both executed here: 28/28 adapter-runtime, 85/85 adapters suite); Rust tests in `delivery.rs` (stats per path, sanitize, note_delivered, page_span), `agent.rs::delivery_timeline_json_keeps_clock_domains_separate`. **NOT executed here:** `cargo test`, live latency measurement (owner-side; the ring produces the before/after p50/p95/max on the owner machine with identical event boundaries).
+
+### BUG-0016 (documented-open since the 2026-12-21 audit) — RESOLVED: transcript append re-parse
+- **Severity (as registered):** P3 performance · **Status:** Fixed (source) · **Phase:** AIQ-2 (it sits on the reply path: every transcript event re-read the whole JSONL under the lock)
+- **Mechanism:** `append_once` re-read `transcript.jsonl` line-by-line to dedupe entry ids on EVERY append — O(n²) over a conversation, with the transcript lock held across the scan.
+- **Fix:** per-task in-memory seen-id set (`seen_ids`, HashMap), built once per task per process from the file, updated on append, purged on delete, capped at 200k ids per task with a fallback to the exact file scan when saturated. The file stays the source of truth; dedupe semantics are unchanged and pinned by test.
+- **Tests:** `history.rs::append_once_dedupe_survives_the_id_cache` (cold cache, warm cache, fresh store instance, delete purge). **Owner-side:** `cargo test`.
+
+### AIQ-2 acceptance self-check (honest)
+- No partial responses presented as complete: unchanged candidate/partial rules — pinned by existing tests.
+- No duplicated messages: seq gate unchanged; retries reuse the same seq; two-agreeing-reads preserved.
+- No lost responses: retry covers transport loss; backstop deadline unchanged.
+- No cross-conversation contamination: request/runtime/seq gates unchanged.
+- Before/after p50/p95/max: CANNOT be reported from this environment (no runtime). "Before" = owner-reported ~20 s (user-reported, unverified); "after" = owner-side measurement via `ui_delivery_timelines` with identical boundaries. Recorded as outstanding, not claimed.
+- No safeguard weakened: verified by diff review; quiet windows, stop confirmation, second-window rule, candidate rule, two-agree rule all untouched.
+
+---
+
+## AIQ-3 Provider Capability Registry + Dynamic Context Manager (2026-12-28)
+
+Phase AIQ-3 (v3.6.0). Design rule: NOTHING is fabricated. A capability with no
+evidence is `unknown`, every value carries provenance and a retrieval
+timestamp, and unknown capacity refuses to judge fitting.
+
+### What was implemented
+- **Registry (`capability_registry.rs`):** one normalized record per
+  (provider, model) with PER-FIELD provenance (provider-reported / official
+  docs / UI-observed / user-declared / inferred / unknown), retrieval
+  timestamps, a 30-day "may be stale" flag, availability, pricing-version
+  pointer (for AIQ-5) and a free-text rate-limit note. Persisted to
+  `capability-registry.json`, bounded at 512 records (oldest evidence dropped
+  first). Commands: `aiq_capability_get` / `_set` (user edits forced to
+  user-declared provenance, availability restricted to available|deprecated,
+  ids sanitized) / `_list` / `_note_models` (records model EXISTENCE from a
+  provider's own listing with provider-reported provenance — no capability is
+  invented from a model id). No subscription/plan input exists anywhere in
+  the registry (AIQ-4 boundary preserved).
+- **Dynamic Context Manager (`context_manager.rs`):** `build_plan` computes
+  capacity (registry-only, provenance attached), reserves (system measured;
+  output from registry evidence or a documented conservative floor; reasoning
+  ONLY when the model really exposes a matching thinking level — a UI setting
+  the provider cannot act on reserves nothing), history estimate (chars÷4,
+  labelled estimate), and a verdict (fits / needs_summary / overflow /
+  UNKNOWN — unknown capacity never judges). `classify_provider_failure`
+  distinguishes context_overflow / output_limit / rate_limit / other from
+  provider error text (never guesses beyond the pattern list).
+  `summarize_conversation` is local, deterministic and extractive: decisions
+  and constraints kept VERBATIM (marker list), recent turns whole, older
+  filler compressed to a bounded head with an explicit pointer back to
+  History. `aiq_context_plan` + `aiq_context_summary_preview` commands expose
+  both (preview is read-only; the original text always stays in History).
+- **Model switching (AIQ-3C):** conversation-preserving switch already
+  existed (continue-in-place; per-mode `models` map in settings with
+  `ModelRef { slug, thinking }`); the plan recalculates per (provider, model)
+  on demand and the existing chatbar picker already warns on provider-class
+  switches with privacy destination. Silent fallback: none exists (verified —
+  no auto-switch code path).
+- **Coding/Study independence (AIQ-3D):** already implemented
+  (`settings.rs` per-provider `models` map keyed coding/study with thinking
+  hints; `modelRef.ts`); verified, unchanged.
+- **Chatbar picker (AIQ-3E):** already implemented (searchable, provider-
+  grouped, provenance badges, effort control only where the provider has one);
+  the registry ADDS per-field provenance + staleness data via
+  `aiq_capability_list` (typed wrapper + `aiqCapabilityGet/Set/List/NoteModels`,
+  `aiqContextPlan`, `aiqContextSummaryPreview` in `ui/src/tauri.ts`).
+
+### Tests (added; `cargo test` owner-side)
+`capability_registry.rs`: unknown stays unknown; staleness from timestamps
+only; bound drops oldest; token sanitizer. `context_manager.rs`: unknown
+capacity → no verdict; exact budget math; reasoning reserve requires a real
+exposed control; failure classification (overflow/output/rate/other, honest
+"other"); summaries keep decisions verbatim + deterministic + point back to
+History. In-sandbox: `tsc --noEmit` clean; UI suite recorded below.
+
+---
+
+## AIQ-4 Browser AI consent enforcement (2026-12-28) — storage became runtime law
+
+Phase AIQ-4 (v3.8.0). The AIQ audit's central finding — "browser_ai settings
+exist but nothing enforces them" — is closed. Enforcement lives in Rust at the
+choke point that drives the provider page, NOT in the frontend.
+
+### What is enforced now
+- **Emergency stop (new `emergency_stop` field, default OFF):** when true,
+  `browser_ai_consent_gate` refuses EVERY browser-AI action with a
+  user-actionable message, regardless of all other switches. The status bar
+  shows "Browser AI halted" while a web provider is the selected target
+  (honest, visible, state-driven).
+- **Per-provider policy acknowledgement at the current version
+  (`BROWSER_AI_POLICY_VERSION = "2026-12-28"`, mirrored in the UI):** sends
+  are refused until the provider's integration policy version is
+  acknowledged in Settings → Safety & Data; a version bump re-requests the
+  acknowledgement (the gate compares versions before every send). Acks are
+  accepted under the bare profile id or the full provider id.
+- **connect_provider off →** all browser-AI actions refused.
+- **send_prompts / automate_ui:** both must be on to submit a prompt —
+  submitting through the provider page IS UI automation, so the two switches
+  are independently pausable (documented in the gate + section copy).
+- **send_files:** gate at the send choke point — any prompt carrying staged
+  images requires it (images ride prompts; all prompt checks apply too).
+- **send_page_context:** gate at `ui_task_start` — project context excerpts
+  attached to a browser-provider prompt are refused unless the permission is
+  on (separate consent from prompt sending, exactly the AIQ-4A split).
+- **detect_subscription:** remains default-OFF and has NO runtime path — no
+  subscription detection code exists; the gate documents that any future
+  implementation must route through a dedicated action check first. A
+  subscription label never feeds the capability registry (AIQ-3 boundary).
+- **Revocation is immediate:** settings are re-read on every send (no cached
+  consent), so a toggle takes effect before the next send, not after a
+  restart.
+- **Persistent indicator:** the status bar shows "Browser AI active" whenever
+  a web provider is selected with the integration connected — real store
+  state, not a static label.
+
+### Prohibitions preserved (verified, no code exists)
+No credential extraction, no CAPTCHA/bot-detection bypass, no hidden
+endpoints, no unattended automation beyond the documented composer flow;
+human-verification walls pause automation (existing behavior). Neelima
+operates no product telemetry and claims no "no network traffic".
+
+### Tests
+Rust (`webprov.rs::aiq4_consent_gate_tests`): happy path, emergency-stop
+override, missing/stale ack, connect/send/automation independence, files
+gate, both ack key spellings, defaults stay safe. UI
+(`browserAiSettings.test.js`): emergency_stop default OFF + policy version
+constant pinned to the Rust value. Owner-side: `cargo test`, native revocation
+check (toggle off mid-session, next send refused).
+
+---
+
+## AIQ-5 Usage and cost monitor backend (2026-12-28)
+
+Phase AIQ-5 (v4.0.0). The UsagePane's honest "not connected" state is now a
+live, local, source-labelled accounting system. NO telemetry: the events are
+user-owned local data in the app data dir (`usage-events.jsonl`), counts and
+ids only — never prompt or reply text.
+
+### What was implemented
+- **Event store (`usage.rs`):** one JSONL line per completed round
+  (request_id, provider, model, ts, tokens_in/out/cached/reasoning, cost,
+  source, retry_of, pricing_version, via). File rotates at 8 MB (rotated, not
+  deleted); summary reads are bounded (50k lines).
+- **Capture points:** API providers record an event at reply completion —
+  this build's stream parser does NOT extract provider usage objects, so the
+  source is the local chars÷4 ESTIMATE (labelled `estimated`; switching to
+  `reported` requires parsing stream usage objects — named follow-up, no
+  invented numbers). Browser providers record the input estimate at send and
+  merge the output estimate at delivery (the store merges by request_id, so
+  a retry or backstop delivery is never double-counted).
+- **Versioned pricing store (`usage-pricing.json`):** user-declared entries
+  only (provider, model, per-1M input/output/cached, currency, effective
+  date, version, provenance). Cost is computed at RECORD time from the
+  entry effective on the event's day, so historical pricing versions
+  survive; the merged browser event re-computes cost with BOTH token legs.
+  No pricing entry → no cost (never a guessed subscription per-token price).
+- **`usage_summary` command:** raw events (day/month/all) + pricing + budget
+  (new optional `usage_budget_soft` setting). The aggregation stays in the
+  UI's TESTED `usage.ts` (dedupe → group → daily buckets) — one summarizer,
+  not two; `buildSummaryFromEvents` builds the summary client-side and the
+  UsagePane lights up with source chips (reported/estimated/unavailable).
+- **Commands:** `usage_summary`, `aiq_pricing_set`, `aiq_pricing_list`
+  (registered + granted; ACL lock-step extended to the `usage_*` family —
+  159/159 registered = granted, 0 missing, 0 stale).
+
+### Tests
+Rust (`usage.rs`): cost requires real pricing and matches the entry;
+effective-date selection; no prices → no cost; UTC day keys stable;
+sanitizer. UI (`aiqUsage.test.js`): period filters by UTC day/month;
+buildSummaryFromEvents aggregates with dedupe (retries never counted twice),
+honest per-row sources, missing cost stays absent, budget passes through —
+13/13 executed here. Owner-side: `cargo test`, native capture with a real
+provider round.
+
+---
+
+## AIQ-6 In-chat Testing and Verification Engine (2026-12-28)
+
+Phase AIQ-6 (v4.2.0). The chat renderer's verification cards are now produced
+by a real engine — discovery, mapping, allowlisted execution, evidence,
+persistence — inside the EXISTING chat/task/history infrastructure.
+
+### What was implemented (`aiq_verify.rs` + commands + `/verify` entry)
+- **Natural-language entry:** `/verify <subject>` in the composer (feature-
+  detected — a build without the backend sends the text normally and says so).
+  The report lands as a `verification_report` transcript entry in the CURRENT
+  conversation (rendered by the existing collapsed chat block; the optional
+  Quality Center reads the same transcript records — no parallel store).
+- **Requirement discovery (AIQ-6B):** the engine reads the OPEN WORKSPACE's
+  NEELIMA_ROADMAP.md and BUG_REPORT.md (bounded), extracts requirement
+  candidates by subject tokens (stop-words dropped, ≤8 tokens) and matching
+  bug entries, building the requirement → evidence mapping. Candidate test
+  suites come from the workspace's own package.json scripts (root + ui/),
+  mapped through the SAME allowlist the engine executes with.
+- **Execution (AIQ-6E):** ONLY whitelisted commands run (`npm run test:*`,
+  `npm test`, `node --test`, `cargo test`, `npx tsc --noEmit`) — everything
+  else is reported BLOCKED with the proposed command for explicit user
+  choice. The agent's built-in deny patterns STILL apply to allowlisted
+  commands (never weakened); runs are bounded (≤6 commands, 10 min each).
+- **Status taxonomy (AIQ-6D):** enforced by construction — a passing suite
+  produces "unverified" with the explicit note that suite pass does NOT prove
+  end-to-end behavior; a failing suite produces "broken"; blocked commands
+  produce "blocked"; no discoverable evidence produces "inconclusive". Code
+  existence is never claimed as verification.
+- **Progress (AIQ-6C):** stage events (`aiq-verification-stage`) stream while
+  running; the evidence list (roadmap excerpts, bug entries, executed test
+  commands with exit codes) is inspectable in the collapsed card.
+- **Cancellation + history (AIQ-6E):** `aiq_verification_cancel` flips a
+  per-run flag checked between stages; records persist to
+  `verification-records.jsonl` (bounded reads) and `aiq_verification_history`
+  returns the latest record per run id across sessions.
+- **Reuse:** the report appends through history.append_once (idempotent ids)
+  and the transcript event channel — no parallel task manager, no parallel
+  chat, no separate evidence store.
+
+### Tests
+Rust (`aiq_verify.rs` units): allowlist tightness, workspace-script mapping,
+relevance-bounded discovery, bug matching, the full status matrix (never
+upgrade suite pass → verified; blocked; inconclusive; cancelled) and the
+cancel registry. In-sandbox: tsc clean; UI suite below. Owner-side:
+`cargo test`; a live `/verify` run in the app.
+
+---
+
+## AIQ-7 Controlled repair workflow (2026-12-28)
+
+Phase AIQ-7 (v4.4.0). Diagnosis ≠ permission to modify; a proposal card
+authorizes ONLY its listed changes; a clean patch is never a success claim.
+
+### What was implemented (`aiq_repair.rs` + 4 commands + engine loop)
+- **Propose (`aiq_repair_propose`):** validated (title required; file scope
+  AND test list REQUIRED — an empty list is an unbounded authorization and is
+  refused on BOTH sides; traversal paths in the file scope are dropped; lists
+  bounded 24 files / 6 tests), persisted (`repair-proposals.jsonl`, latest
+  record per id), card appended to the requesting conversation.
+- **Approve / decline (`aiq_repair_approve` / `_decline`):** record the
+  decision (`awaiting → approved/declined`), re-emit the card with the new
+  state. Approval AUTHORIZES the scoped changes but executes nothing itself —
+  the changes go through the normal agent flow.
+- **Evidence-derived outcomes:** after a verification run executes commands,
+  every APPROVED repair whose declared test list overlaps the executed set
+  gets an honest outcome card: all green → `fixed_unverified` (with the
+  explicit "green suite does not prove end-to-end behavior" note), any red →
+  `failed`, cancelled run → `blocked`. `fixed_verified` is never produced by
+  the engine — it requires evidence the engine does not have. The outcome
+  card lists the executed suites and their exit codes as evidence.
+- **Traceability:** proposal → files → tests → verification run → outcome,
+  all persisted (proposal store + verification records + transcript entries).
+
+### Tests
+Rust (`aiq_repair.rs`): validation matrix (scope/tests/title/traversal),
+outcome derivation never upgrades status, overlap matching. Existing UI
+repair tests 7/7 executed here. Owner-side: `cargo test`, a live
+propose → approve → verify → outcome loop in the app.

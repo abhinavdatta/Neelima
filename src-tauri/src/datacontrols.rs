@@ -1413,6 +1413,7 @@ mod tests {
             iterations: 2,
             updated_ms: None,
             import: None,
+            verified_writes: None,
         }
     }
 

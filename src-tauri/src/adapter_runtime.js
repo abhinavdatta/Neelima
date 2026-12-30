@@ -458,6 +458,18 @@
 
   // ---- completion detection + assistant_message push (A9) -------------------
   var ASSIST_SEQ = 0;
+  // AIQ-2: monotonic delivery-timeline marks for the CURRENT watch, page
+  // clock only. Metadata only — fixed stage names (extract_start /
+  // extract_end / completion / push / push_retry_N) and relative
+  // millisecond timestamps; never page or prompt text. Rust validates the
+  // shape and converts them into per-round offsets.
+  var MARKS = [];
+  function markT(stage) {
+    var t;
+    try { t = Math.round(performance.now()); } catch (e) { t = Date.now() % 1000000000; }
+    if (MARKS.length < 16) MARKS.push({ s: String(stage).slice(0, 24), t: t });
+    return t;
+  }
   var RUNTIME_ID = (window.crypto && typeof window.crypto.randomUUID === "function")
     ? window.crypto.randomUUID()
     : (String(Date.now()) + "-" + String(Math.random()).slice(2));
@@ -1308,6 +1320,11 @@
         var quiet = cfg.quiet_ms || A.quiet_ms || 2000;
         var deadlineMs = cfg.timeout_ms || A.response_timeout_ms || 300000;
         var cancelWait = null;
+        // AIQ-2 delivery-timeline marks (monotonic page clock, metadata only):
+        // reset per watch so an earlier round's marks can never leak into this
+        // one. The final quiet-window fire's marks ride the assistant_message
+        // push; Rust validates, converts to offsets and keeps them text-free.
+        MARKS.length = 0;
         // A new watch supersedes the previous one: stop its observer/timers so
         // a late completion from an older round cannot be reported as this
         // round's answer.
@@ -1357,8 +1374,30 @@
             watchToken.cancel = function (why) { cancelWait(why); };
 
             function reportPush(text) {
+                // AIQ-2: the push is retried on transport-level rejection. A
+                // retry of an ALREADY-delivered push is rejected by the Rust
+                // seq gate (stale sequence), so retries can never duplicate a
+                // reply; a retry of a genuinely LOST push is what cuts the
+                // backstop-only delivery delay (AIQ-0 hypothesis 1).
                 ASSIST_SEQ += 1;
-                post({ t: "assistant_message", runtime_id: RUNTIME_ID, seq: ASSIST_SEQ, text: text, request_id: ACTIVE_REQUEST_ID, nonce: currentNonce() }).catch(function () {});
+                var seq = ASSIST_SEQ;
+                markT("push");
+                var msg = { t: "assistant_message", runtime_id: RUNTIME_ID, seq: seq, text: text, request_id: ACTIVE_REQUEST_ID, nonce: currentNonce() };
+                var attempt = 0;
+                function send() {
+                    // Re-snapshot per attempt so retry marks ride along.
+                    msg.marks = MARKS.slice();
+                    post(msg).then(function () {
+                        MARKS.length = 0; // delivered; do not leak into the next round
+                    }).catch(function () {
+                        attempt += 1;
+                        if (attempt <= 2) {
+                            markT("push_retry_" + attempt);
+                            setTimeout(send, attempt === 1 ? 300 : 900);
+                        }
+                    });
+                }
+                send();
             }
 
             // The provider showed a stop control, then ended generation without
@@ -1460,8 +1499,14 @@
                 armedText = extractedLast().text;
                 quietTimer = setTimeout(function () {
                     quietTimer = null;
+                    // AIQ-2 marks: this fire's marks replace any earlier
+                    // window's, so the push always carries the FINAL window's
+                    // extraction + completion timings only.
+                    MARKS.length = 0;
+                    markT("extract_start");
                     if (stopNow()) return; // completion will be reconsidered on DOM mutation
                     var cur = extractedLast();
+                    markT("extract_end");
                     if (!cur.has_reply && !cur.text) {
                         // The reply container has not appeared yet (provider may
                         // take a moment) — keep waiting under the deadline.
@@ -1492,6 +1537,7 @@
                         return;
                     }
                     noReplyWindows = 0;
+                    markT("completion");
                     if (cur.text !== armedText) {
                         // Still streaming: re-arm against the newer content.
                         stableConfirmed = false;

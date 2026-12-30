@@ -8,7 +8,7 @@ export type IconName =
   | "chevron-right" | "arrow-left" | "clock" | "check" | "alert" | "mail"
   | "compass" | "info" | "file" | "shield" | "activity"
   | "undo" | "redo" | "wrap" | "save" | "edit" | "copy"
-  | "menu" | "lock" | "play"
+  | "menu" | "lock" | "play" | "pause"
   | "files" | "git-branch" | "blocks" | "panel-left-close" | "panel-left-open"
   | "pin" | "pin-off" | "chat" | "keyboard"
   | "image" | "camera" | "scissors" | "pen" | "circle" | "rectangle"
@@ -75,6 +75,7 @@ const paths: Record<IconName, JSX.Element> = {
   menu: <><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M3 9h18M8 9v11" /></>,
   lock: <><rect x="4" y="10" width="16" height="11" rx="2" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3" /></>,
   play: <path d="m8 5 11 7-11 7V5Z" />,
+  pause: <><rect x="6" y="5" width="4" height="14" rx="1" /><rect x="14" y="5" width="4" height="14" rx="1" /></>,
   // Activity-bar set. Lucide geometry on the shared 24 grid so the rails keep
   // one stroke weight and one optical size across every surface.
   files: <><path d="M20 7h-3a2 2 0 0 1-2-2V2" /><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z" /><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8" /></>,

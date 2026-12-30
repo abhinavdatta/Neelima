@@ -202,16 +202,16 @@ pub(crate) fn save_path_filtered(
     #[cfg(not(test))]
     {
         use tauri_plugin_dialog::DialogExt;
-        let forced_extension = forced_extension.to_string();
         let (tx, rx) = std::sync::mpsc::channel();
+        let suffix = format!(".{forced_extension}");
         app.dialog()
             .file()
             .add_filter(description, extensions)
             .set_file_name(default_name)
             .save_file(move |path| {
+                let suffix = suffix.clone();
                 let _ = tx.send(path.as_ref().and_then(|p| p.as_path()).map(|p| {
                     let mut text = p.to_string_lossy().into_owned();
-                    let suffix = format!(".{forced_extension}");
                     if !text.ends_with(&suffix) {
                         text.push_str(&suffix);
                     }

@@ -76,11 +76,22 @@ pub mod policy {
         name.split(':').next().unwrap_or(name)
     }
 
+    /// Win32 path normalization strips trailing dots and spaces from every
+    /// path element before the filesystem sees it: creating `"secrets.json "`
+    /// writes `secrets.json`, and opening `".env."` reads `.env`. The policy
+    /// must judge the name the OS will actually use, so each component loses
+    /// those trailing characters before classification (AIQ-1 Track B). The
+    /// trim is conservative: it can only widen what counts as sensitive, and
+    /// it never changes any stored or returned path.
+    fn win32_component(name: &str) -> String {
+        name.trim_end_matches(['.', ' ']).to_string()
+    }
+
     fn components(path: &Path) -> Vec<String> {
         path.components()
             .filter_map(|c| match c {
                 std::path::Component::Normal(s) => {
-                    Some(file_part(&s.to_string_lossy()).to_ascii_lowercase())
+                    Some(win32_component(file_part(&s.to_string_lossy())).to_ascii_lowercase())
                 }
                 _ => None,
             })
@@ -91,7 +102,7 @@ pub mod policy {
         rel.replace('\\', "/")
             .split('/')
             .filter(|s| !s.is_empty() && *s != ".")
-            .map(|s| file_part(s).to_ascii_lowercase())
+            .map(|s| win32_component(file_part(s)).to_ascii_lowercase())
             .collect()
     }
 
@@ -436,6 +447,12 @@ impl CommandGuard {
             r"\bicacls\b",
             r"\bmklink\b",
             r"new-item\b[^|;]*-itemtype\s+symboliclink",
+            // Hard links: a hard link planted inside the workspace pointing at
+            // an outside file is indistinguishable from an ordinary file for
+            // the workspace confinement check, so its creation is gated like
+            // symlink creation (AIQ-1 Track B).
+            r"\bfsutil\b[^\n]*\bhardlink\b",
+            r"new-item\b[^|;]*-itemtype\s+hardlink",
             // Destructive truncation, including repo internals.
             r"\btruncate\b[^|;]*\s-s\s*0\b",
             r"\btruncate\b[^|;]*\.git\b",
@@ -811,5 +828,24 @@ mod tests {
         ));
         assert!(!policy::content_looks_secret("password = \"your_password_here\""));
         assert!(!policy::content_looks_secret("API_KEY=${OPENAI_API_KEY}"));
+    }
+
+    // AIQ-1 Track B: Win32 strips trailing dots and spaces from path elements
+    // before the filesystem sees them, so the policy must classify the name
+    // the OS will actually use. "secrets.json " creates secrets.json, ".env "
+    // opens .env — both must stay sensitive despite the padded spelling.
+    #[test]
+    fn trailing_dot_and_space_aliases_stay_sensitive() {
+        assert!(policy::is_sensitive_rel("secrets.json "));
+        assert!(policy::is_sensitive_rel("secrets.json."));
+        assert!(policy::is_sensitive_rel(".env "));
+        assert!(policy::is_sensitive_rel(".env. "));
+        assert!(policy::is_sensitive_rel("server.pem. "));
+        // Padded template spellings keep their allowlist status.
+        assert!(!policy::is_sensitive_rel(".env.example "));
+        assert!(!policy::is_sensitive_rel(".env.sample "));
+        // Ordinary names are unaffected by the normalization.
+        assert!(!policy::is_sensitive_rel("readme.txt  "));
+        assert!(!policy::is_sensitive_rel("notes.md."));
     }
 }

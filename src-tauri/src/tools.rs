@@ -55,6 +55,37 @@ fn cap_str(s: &str, cap: usize) -> (String, bool) {
     }
 }
 
+/// AIQ-1 Track E: atomic file replace — write to a unique temp sibling,
+/// fsync, then rename over the destination. On any failure the destination
+/// keeps its previous contents and the temp file is removed. The caller has
+/// already resolved and policy-checked `path`; the temp name inherits the
+/// same directory confinement.
+fn write_file_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let write = (|| -> Result<(), String> {
+        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(content.as_bytes())
+            .map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        Ok(())
+    })();
+    if let Err(e) = write {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e.to_string())
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Phase C: shared per-tool argument-schema registry (the authoritative one)
 // ---------------------------------------------------------------------------
@@ -732,7 +763,13 @@ pub fn write_file(ws: &Workspace, args: &Value) -> ToolOutcome {
                 ws.display(&path)
             ));
         }
-        if let Err(e) = std::fs::write(&path, content) {
+        // AIQ-1 Track E: the write is atomic (temp file inside the same
+        // directory + fsync + rename) so a crash mid-write can no longer
+        // leave a truncated file behind — the destination either keeps its
+        // previous contents or receives the complete new content. The temp
+        // name lives in the resolved (already policy-checked) parent and is
+        // removed on every failure path.
+        if let Err(e) = write_file_atomic(&path, content) {
             return err_out(format!("write_file: {e}"));
         }
         if over_cap {
@@ -2243,5 +2280,35 @@ mod tests {
             std::fs::read_to_string(w.root().join("crlf.txt")).unwrap(),
             "a\r\nB\r\n"
         );
+    }
+
+    // AIQ-1 Track E: the tool's non-append write is atomic — the destination
+    // receives the complete new content and no temp sibling survives, so a
+    // crash mid-write can never leave a truncated file behind.
+    #[test]
+    fn write_file_replaces_atomically_and_leaves_no_temp() {
+        let w = ws("atomic-write");
+        let root = w.root().to_path_buf();
+        std::fs::write(root.join("notes.txt"), "old").unwrap();
+        let out = write_file(&w, &json!({"path": "notes.txt", "content": "brand new"}));
+        assert!(out.ok, "write_file failed: {}", out.output);
+        assert_eq!(
+            std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+            "brand new"
+        );
+        // Direct helper check: a fresh destination also lands atomically.
+        let out = write_file(&w, &json!({"path": "nested/dir/new.txt", "content": "one"}));
+        assert!(out.ok, "write_file failed: {}", out.output);
+        assert_eq!(
+            std::fs::read_to_string(root.join("nested/dir/new.txt")).unwrap(),
+            "one"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files may survive: {leftovers:?}");
     }
 }

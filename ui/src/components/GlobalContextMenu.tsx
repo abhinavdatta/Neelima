@@ -46,7 +46,6 @@ export function GlobalContextMenu({ children }: { children: ComponentChildren })
         { id: "project", label: "Project…", icon: <Icon name="folder" size={15} />, onSelect: () => { setPosition(null); void addWorkspace(); } },
         { id: "files", label: "Project files", icon: <Icon name="file" size={15} />, onSelect: () => { setPosition(null); setState({ view: "files" }); } },
         ...(isDesktopPlatform() ? [{ id: "task-manager", label: "Resource Monitor", icon: <Icon name="activity" size={15} />, onSelect: () => { setPosition(null); setState({ view: "task-manager" }); } }] : []),
-        { id: "console-logs", label: "Console Logs", section: "Diagnostics", icon: <Icon name="terminal" size={15} />, onSelect: () => { setPosition(null); setState({ view: "console-logs" }); } },
         { id: "browser", label: "Browser", icon: <Icon name="compass" size={15} />, onSelect: () => { setPosition(null); setState({ view: "provider", providerAuthOpen: false }); } },
         { id: "search", label: "Search", icon: <Icon name="search" size={15} />, onSelect: () => { setPosition(null); setState({ view: "search" }); } },
         // v2.6.0: no Checkpoints item here — checkpoints are chat-specific and

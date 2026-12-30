@@ -23,6 +23,7 @@ use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, Notify};
+use tauri::Manager;
 
 use crate::providers::{LocalTarget, ScreenshotImage};
 use crate::settings::{ApiProviderCfg, ModelRef};
@@ -1429,6 +1430,39 @@ impl ApiProvider {
             .unwrap()
             .push(json!({"role": "assistant", "content": reply.clone()}));
         self.emit_state(&request_id, crate::request::REQUEST_COMPLETED, None);
+        // AIQ-5: record the round's usage. This build's stream parser does
+        // not extract provider usage objects, so the honest source here is
+        // the local chars/4 ESTIMATE (labelled estimated, never reported);
+        // counts only — no prompt or reply text is stored.
+        if let Some(app) = self.target.app_handle() {
+            let prompt_chars: usize = self
+                .messages
+                .lock()
+                .unwrap()
+                .iter()
+                .filter_map(|m| m["content"].as_str())
+                .map(|content| content.chars().count())
+                .sum();
+            let store = app.state::<Arc<crate::usage::UsageStore>>();
+            let _ = store.record(
+                app,
+                crate::usage::UsageEvent {
+                    request_id: request_id.clone(),
+                    provider: self.provider_id(),
+                    model: self.model_slug(),
+                    ts: crate::history::now_ms(),
+                    tokens_in: Some(crate::usage::estimate_tokens(prompt_chars)),
+                    tokens_out: Some(crate::usage::estimate_tokens(reply.chars().count())),
+                    cached: None,
+                    reasoning: None,
+                    cost: None,
+                    source: "estimated".into(),
+                    retry_of: None,
+                    pricing_version: None,
+                    via: None,
+                },
+            );
+        }
         Ok(reply)
     }
 }

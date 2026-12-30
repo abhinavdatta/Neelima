@@ -1,5 +1,6 @@
 // Shared frontend types mirroring the Rust core.
 import type { ModelMap } from "./modelRef";
+import type { BrowserAiSettings } from "./aiq/browserAi";
 
 export interface WorkspaceEntry { id: string; name: string; path: string }
 export interface WebProfile { id: string; adapter_id: string; name: string; url?: string | null }
@@ -151,6 +152,12 @@ export interface Settings {
   /** LOC-3: translation engine preferences. Missing on older profiles; Rust
    *  fills the documented defaults (local-only routing, consent off). */
   translation?: TranslationSettings;
+  /** AIQ-4: browser AI consent state — six independent permissions plus
+   *  per-provider policy acknowledgements. Missing on older profiles; Rust
+   *  fills the documented defaults (detect_subscription, page context, files
+   *  and UI automation all OFF; connecting and sending prompts preserve the
+   *  behavior that existed before this field). */
+  browser_ai?: BrowserAiSettings;
 }
 
 /** LOC-3: translation engine preferences. Matches Rust

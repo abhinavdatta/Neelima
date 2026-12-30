@@ -5,13 +5,15 @@
  *  Rules it enforces:
  *  - every historical release is listed, in the file's original order, with
  *    its original bullets — nothing merged, renamed, summarized or dropped;
- *  - planned (Upcoming) releases and the 1.1.0-dev development snapshot are
- *    clearly marked as not released; the About page's official version is
- *    never changed by this view;
+ *  - planned (Upcoming) releases and development snapshots are clearly marked
+ *    as not released; the About page's official version is never changed;
  *  - search covers version, title, date and note text;
- *  - entries expand and collapse individually.
+ *  - entries expand and collapse individually;
+ *  - the body is organised into sections (`### ` sub-headings), nested bullet
+ *    lists and readable paragraphs with lightweight inline formatting.
  */
 import { useMemo, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import {
   CHANGELOG_PREAMBLE,
   CHANGELOG_RELEASES,
@@ -44,47 +46,116 @@ function badgeFor(release: ChangelogRelease, currentVersion: string): { label: s
   return { label: "Released", tone: "released" };
 }
 
-/** Render the entry's verbatim body lines: bullets become list items,
- *  blockquote lines become notes, `### ` lines become sub-headings. */
-function ReleaseBody({ release }: { release: ChangelogRelease }) {
-  const blocks: preact.ComponentChildren[] = [];
-  let bullets: string[] = [];
-  const flushBullets = () => {
-    if (bullets.length) {
-      blocks.push(
-        <ul key={`ul-${blocks.length}`}>
-          {bullets.map((bullet, index) => <li key={index}>{bullet}</li>)}
-        </ul>,
-      );
-      bullets = [];
+/** Lightweight inline formatting: `code`, **bold** and *italic*. Text is
+ *  rendered as VNodes (never as raw HTML), so the changelog stays safe. */
+function inlineParts(text: string): ComponentChildren[] {
+  const pieces = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*\s][^*]*\*)/g);
+  return pieces.map((piece, index) => {
+    if (piece.startsWith("**") && piece.endsWith("**") && piece.length > 4) {
+      return <strong key={index}>{piece.slice(2, -2)}</strong>;
     }
-  };
+    if (piece.startsWith("`") && piece.endsWith("`") && piece.length > 2) {
+      return <code class="release-code" key={index}>{piece.slice(1, -1)}</code>;
+    }
+    if (piece.startsWith("*") && piece.endsWith("*") && piece.length > 2) {
+      return <em key={index}>{piece.slice(1, -1)}</em>;
+    }
+    return piece;
+  });
+}
+
+type BodyBlock =
+  | { kind: "paragraph"; text: string }
+  | { kind: "note"; text: string }
+  | { kind: "bullet"; depth: number; text: string };
+
+/** Parse the verbatim lines into readable blocks: `### ` starts a named
+ *  section, `- ` bullets keep their nesting depth, indented continuation
+ *  lines stay with their bullet, `> ` lines become notes. Nothing is lost. */
+function parseBody(lines: string[]): BodyBlock[] {
+  const blocks: BodyBlock[] = [];
   let guarded = 0;
-  for (const raw of release.lines) {
+  for (const raw of lines) {
     if (guarded++ > RELEASE_BODY_MAX_LINES) break;
-    const line = raw.trimEnd();
+    const line = raw.replace(/\t/g, "  ").trimEnd();
     const trimmed = line.trim();
-    if (!trimmed) {
-      flushBullets();
-      continue;
-    }
-    if (trimmed.startsWith("- ")) {
-      bullets.push(trimmed.slice(2));
-      continue;
-    }
-    flushBullets();
-    if (trimmed.startsWith("> ")) {
-      blocks.push(<p class="release-note" key={`n-${blocks.length}`}>{trimmed.slice(2)}</p>);
-      continue;
-    }
+    if (!trimmed) continue;
     if (trimmed.startsWith("### ")) {
-      blocks.push(<h4 class="release-subhead" key={`h-${blocks.length}`}>{trimmed.slice(4)}</h4>);
+      blocks.push({ kind: "paragraph", text: `##SECTION##${trimmed.slice(4)}` });
       continue;
     }
-    blocks.push(<p class="release-line" key={`p-${blocks.length}`}>{trimmed}</p>);
+    if (trimmed.startsWith("> ")) {
+      blocks.push({ kind: "note", text: trimmed.slice(2) });
+      continue;
+    }
+    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
+      const indent = line.length - line.trimStart().length;
+      const depth = Math.min(3, Math.floor(indent / 2));
+      blocks.push({ kind: "bullet", depth, text: trimmed.slice(2) });
+      continue;
+    }
+    // Continuation of an indented bullet (not a new bullet or heading).
+    if (/^\s{2,}/.test(line) && blocks.length) {
+      const last = blocks[blocks.length - 1];
+      if (last.kind === "bullet") {
+        last.text = `${last.text} ${trimmed}`;
+        continue;
+      }
+    }
+    blocks.push({ kind: "paragraph", text: trimmed });
   }
-  flushBullets();
-  return <div class="release-body">{blocks}</div>;
+  return blocks;
+}
+
+/** Render the entry's verbatim body lines, grouped into named sections. */
+function ReleaseBody({ release }: { release: ChangelogRelease }) {
+  const blocks = useMemo(() => parseBody(release.lines), [release]);
+  const sections: Array<{ title: string | null; blocks: BodyBlock[] }> = [{ title: null, blocks: [] }];
+  for (const block of blocks) {
+    if (block.kind === "paragraph" && block.text.startsWith("##SECTION##")) {
+      sections.push({ title: block.text.slice("##SECTION##".length), blocks: [] });
+    } else {
+      sections[sections.length - 1].blocks.push(block);
+    }
+  }
+  return <div class="release-body">
+    {sections.map((section, sectionIndex) => (
+      <section class="release-section" key={`sec-${sectionIndex}`}>
+        {section.title ? <h4 class="release-subhead">{section.title}</h4> : null}
+        {renderBlocks(section.blocks)}
+      </section>
+    ))}
+  </div>;
+}
+
+function renderBlocks(blocks: BodyBlock[]): ComponentChildren {
+  const out: ComponentChildren[] = [];
+  let bullets: BodyBlock[] = [];
+  const flush = () => {
+    if (!bullets.length) return;
+    out.push(
+      <ul class="release-bullets" key={`ul-${out.length}`}>
+        {bullets.map((bullet, index) => (
+          <li class={`release-bullet depth-${bullet.kind === "bullet" ? bullet.depth : 0}`} key={index}>{inlineParts(bullet.text)}</li>
+        ))}
+      </ul>,
+    );
+    bullets = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === "bullet") {
+      bullets.push(block);
+      continue;
+    }
+    flush();
+    if (block.kind === "note") {
+      out.push(<p class="release-note" key={`n-${out.length}`}>{inlineParts(block.text)}</p>);
+    } else {
+      out.push(<p class="release-line" key={`p-${out.length}`}>{inlineParts(block.text)}</p>);
+    }
+  }
+  flush();
+  return out;
 }
 
 export function ReleaseHistory({ appVersion }: { appVersion: string }) {

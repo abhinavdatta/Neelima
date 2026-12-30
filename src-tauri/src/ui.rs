@@ -77,7 +77,7 @@ fn api_provider_views(app: &AppHandle, settings: &Settings) -> (Vec<Value>, Opti
     (views, storage_error)
 }
 
-fn ws_from(state: &WorkspaceSlot) -> Result<Workspace, String> {
+pub(crate) fn ws_from(state: &WorkspaceSlot) -> Result<Workspace, String> {
     state
         .0
         .lock()
@@ -88,6 +88,33 @@ fn ws_from(state: &WorkspaceSlot) -> Result<Workspace, String> {
 
 #[derive(Default)]
 pub struct WorkspaceSlot(pub std::sync::Mutex<Option<Workspace>>);
+
+/// AIQ-1 Track C: in-memory replay guard for task-start request IDs. The UI
+/// generates a fresh 32-hex id per send, so a repeat of the same id is a
+/// retried command invocation, not a new message — starting a second task
+/// for it would duplicate work. Recording happens only AFTER the history
+/// record is created, so a start that failed before that point can still be
+/// retried with the same id.
+#[derive(Default)]
+pub struct RequestDedupe(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl RequestDedupe {
+    /// The task id that already consumed `request_id`, if any.
+    pub fn consumed_by(&self, request_id: &str) -> Option<String> {
+        self.0.lock().unwrap().get(request_id).cloned()
+    }
+    /// Record request_id -> task_id. Bounded: past 512 entries one arbitrary
+    /// entry is dropped so a long session cannot grow the map forever.
+    pub fn record(&self, request_id: &str, task_id: &str) {
+        let mut map = self.0.lock().unwrap();
+        if map.len() >= 512 {
+            if let Some(key) = map.keys().next().cloned() {
+                map.remove(&key);
+            }
+        }
+        map.insert(request_id.to_string(), task_id.to_string());
+    }
+}
 
 #[tauri::command]
 pub fn ui_pick_workspace(app: AppHandle, webview: Webview) -> Result<Option<String>, String> {
@@ -984,7 +1011,10 @@ static SAVE_PATH_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = Onc
 /// The registry guard is always released before the caller waits on the
 /// per-path mutex; no lock is held across the actual save.
 fn save_path_lock(path: &std::path::Path) -> Arc<Mutex<()>> {
-    let identity = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // AIQ-1 Track B: use dunce like Workspace::open so both spellings of the
+    // same file map to the SAME lock identity — a std canonicalize would add
+    // a \\?\ verbatim prefix the workspace identity never carries.
+    let identity = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let registry = SAVE_PATH_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut entries = registry
         .lock()
@@ -1004,7 +1034,8 @@ fn save_path_lock(path: &std::path::Path) -> Arc<Mutex<()>> {
 
 #[cfg(test)]
 fn save_lock_entry_is_live(path: &std::path::Path) -> Option<bool> {
-    let identity = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Test twin of save_path_lock above — keep the dunce identity in sync.
+    let identity = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let registry = SAVE_PATH_LOCKS.get()?;
     let entries = registry
         .lock()
@@ -3200,6 +3231,14 @@ pub fn ui_task_start(
     // authoring, never both" an atomic decision rather than two independent
     // preflight checks.
     skill_author::check_task_start(active_guard.is_some(), &authoring)?;
+    // AIQ-1 Track C: a repeated request_id is a replayed command, never a new
+    // message. Reject before any side effect and point at the consuming task.
+    let dedupe = app.state::<Arc<RequestDedupe>>();
+    if let Some(existing) = dedupe.consumed_by(&request_id) {
+        return Err(format!(
+            "duplicate task start request ID — this send was already handled by task {existing}; start new work with a new message"
+        ));
+    }
     if webview_state.probe_active.load(Ordering::Acquire) {
         return Err(
             "a READY check is running — wait for it to finish before starting a task".into(),
@@ -3231,6 +3270,16 @@ pub fn ui_task_start(
         &provider_id,
         "coding",
     )?;
+    // AIQ-4: page/project context is a SEPARATE consent from prompt sending.
+    // When the target is a browser provider, excerpts may leave the machine
+    // only with the explicit send-page-context permission (and the prompt
+    // send itself is gated again inside webprov at the actual choke point).
+    if provider_id.starts_with("web:")
+        && context_options.enabled
+        && !settings_snapshot.browser_ai.send_page_context
+    {
+        return Err("page/project context sending to browser providers is off — enable 'send page context' in Settings → Safety & Data, or disable project context for this send".into());
+    }
     let context_selection = prepare_context(
         &ws,
         &settings_snapshot,
@@ -3272,6 +3321,9 @@ pub fn ui_task_start(
     ) {
         return Err(format!("history error: {e}"));
     }
+    // AIQ-1 Track C: consume the request_id only after the task record
+    // exists, so a start that failed earlier can still be retried.
+    dedupe.record(&request_id, &task_id);
     let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
     let shared = Arc::new(AgentShared {
         cmd_tx,
@@ -4165,6 +4217,163 @@ pub fn ui_diagnostics_report(webview: Webview) -> Result<Value, String> {
         "path": report.path,
         "content": report.content,
         "log_lines": report.log_lines,
+    }))
+}
+
+/// AIQ-2: measured delivery timelines for recent browser-AI rounds, plus
+/// p50/p95/max per delivery path. Metadata only — no prompt or reply text
+/// ever leaves the ring. The page-clock segment (extraction/completion/push)
+/// and the Rust-clock segment (receipt → transcript emit) are reported
+/// separately because no cross-domain total is computed.
+#[tauri::command]
+pub fn ui_delivery_timelines(webview: Webview, app: AppHandle) -> Result<Value, String> {
+    guard(&webview)?;
+    let store = app.state::<Arc<crate::delivery::DeliveryTimelineStore>>();
+    let snapshot = store.snapshot();
+    let push = crate::delivery::stats_for(&snapshot, "push");
+    let backstop = crate::delivery::stats_for(&snapshot, "backstop");
+    let rejected = snapshot.iter().filter(|r| r.via == "rejected").count();
+    Ok(json!({
+        "timelines": snapshot,
+        "stats": {
+            "push": push,
+            "backstop": backstop,
+            "rejected_rounds": rejected,
+        },
+        "goal_ms": 1500,
+    }))
+}
+
+/// AIQ-3A: capabilities for one (provider, model). Unknown when no evidence
+/// exists — the registry never fabricates.
+#[tauri::command]
+pub fn aiq_capability_get(
+    webview: Webview,
+    app: AppHandle,
+    provider_id: String,
+    model: String,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let store = app.state::<Arc<crate::capability_registry::RegistryStore>>();
+    let cap = store.get(&app, &provider_id, &model);
+    Ok(serde_json::to_value(&cap).map_err(|e| e.to_string())?)
+}
+
+/// AIQ-3A: record USER-DECLARED capabilities (provenance forced; values are
+/// validated; the file stays bounded).
+#[tauri::command]
+pub fn aiq_capability_set(
+    webview: Webview,
+    app: AppHandle,
+    provider_id: String,
+    model: String,
+    patch: crate::capability_registry::CapabilityPatch,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let store = app.state::<Arc<crate::capability_registry::RegistryStore>>();
+    let updated = store.set_user_declared(&app, &provider_id, &model, &patch, crate::history::now_ms())?;
+    Ok(serde_json::to_value(&updated).map_err(|e| e.to_string())?)
+}
+
+/// AIQ-3A: the whole registry plus a staleness flag per record.
+#[tauri::command]
+pub fn aiq_capability_list(webview: Webview, app: AppHandle) -> Result<Value, String> {
+    guard(&webview)?;
+    let store = app.state::<Arc<crate::capability_registry::RegistryStore>>();
+    let now = crate::history::now_ms();
+    let list: Vec<Value> = store
+        .list(&app, now)
+        .into_iter()
+        .map(|cap| {
+            let stale = cap.may_be_stale(now);
+            let mut value = serde_json::to_value(&cap).map_err(|e| e.to_string())?;
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("may_be_stale".into(), json!(stale));
+            }
+            Ok(value)
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(json!({ "records": list, "stale_after_days": crate::capability_registry::STALE_AFTER_DAYS }))
+}
+
+/// AIQ-3A: record model EXISTENCE learned from a provider's own model listing
+/// (provider-reported provenance; availability only — no capability invented).
+#[tauri::command]
+pub fn aiq_capability_note_models(
+    webview: Webview,
+    app: AppHandle,
+    provider_id: String,
+    models: Vec<String>,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let store = app.state::<Arc<crate::capability_registry::RegistryStore>>();
+    let noted = store.note_discovered_models(&app, &provider_id, &models, crate::history::now_ms())?;
+    Ok(json!({ "noted": noted }))
+}
+
+/// AIQ-3B: measurable context plan for a (provider, model) round. Capacity
+/// comes only from the registry (provenance attached); history size comes
+/// from the conversation's transcripts; token numbers are ESTIMATES.
+#[tauri::command]
+pub fn aiq_context_plan(
+    webview: Webview,
+    app: AppHandle,
+    history: State<'_, Arc<HistoryStore>>,
+    provider_id: String,
+    model: String,
+    conversation_id: Option<String>,
+    system_chars: Option<usize>,
+    thinking_level: Option<String>,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    let store = app.state::<Arc<crate::capability_registry::RegistryStore>>();
+    let capabilities = store.get(&app, &provider_id, &model);
+    let (conversation_chars, history_entries) = conversation_id
+        .as_deref()
+        .map(|id| history.conversation_stats(id))
+        .unwrap_or((0, 0));
+    let plan = crate::context_manager::build_plan(
+        &provider_id,
+        &model,
+        conversation_id.as_deref(),
+        Some(&capabilities),
+        conversation_chars,
+        history_entries,
+        system_chars.unwrap_or(0),
+        thinking_level.as_deref(),
+        crate::history::now_ms(),
+    );
+    Ok(serde_json::to_value(&plan).map_err(|e| e.to_string())?)
+}
+
+/// AIQ-3B: inspect the deterministic extractive summary for a conversation
+/// (what would be sent if the plan said "needs summary"). The original text
+/// always stays in History; this is a preview, not a mutation.
+#[tauri::command]
+pub fn aiq_context_summary_preview(
+    webview: Webview,
+    history: State<'_, Arc<HistoryStore>>,
+    conversation_id: String,
+    keep_recent: Option<usize>,
+) -> Result<Value, String> {
+    guard(&webview)?;
+    if !crate::history::valid_task_id(&conversation_id) {
+        return Err("invalid conversation ID".into());
+    }
+    let keep = keep_recent.unwrap_or(6).clamp(1, 50);
+    let entries: Vec<crate::context_manager::SummarizableEntry> = history
+        .conversation_entries(&conversation_id)
+        .into_iter()
+        .map(|(kind, text)| crate::context_manager::SummarizableEntry { kind, text })
+        .collect();
+    let summary = crate::context_manager::summarize_conversation(&entries, keep);
+    Ok(json!({
+        "conversation_id": conversation_id,
+        "entries_seen": entries.len(),
+        "keep_recent": keep,
+        "summary": summary,
+        "estimate_tokens": crate::context_manager::estimate_tokens(summary.chars().count()),
+        "source": "local-extractive-estimate",
     }))
 }
 
@@ -6803,4 +7012,26 @@ pub fn ui_language_pack_pending(
         .lock()
         .map_err(|_| "pending pack queue poisoned".to_string())?;
     Ok(std::mem::take(&mut *queue))
+}
+
+#[cfg(test)]
+mod aiq1_request_dedupe_tests {
+    use super::*;
+
+    // AIQ-1 Track C: a repeated request_id is a replayed command, never a new
+    // message. The guard must report the consuming task and stay bounded.
+    #[test]
+    fn request_dedupe_reports_consuming_task_and_stays_bounded() {
+        let dedupe = RequestDedupe::default();
+        assert_eq!(dedupe.consumed_by("a".repeat(32)), None);
+        dedupe.record(&"a".repeat(32), "task-1");
+        assert_eq!(dedupe.consumed_by(&"a".repeat(32)), Some("task-1".into()));
+        assert_eq!(dedupe.consumed_by(&"b".repeat(32)), None);
+        // Bounded: past the cap the map cannot grow without limit.
+        for i in 0..600 {
+            dedupe.record(&format!("{i:032x}"), "task");
+        }
+        let len = dedupe.0.lock().unwrap().len();
+        assert!(len <= 512, "dedupe map must stay bounded, got {len}");
+    }
 }

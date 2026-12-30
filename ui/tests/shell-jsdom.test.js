@@ -235,7 +235,8 @@ test("app-wide right click offers navigation, preserves edit menus, and opens Re
     });
     assert.equal(rail.dispatchEvent(rightClick), false, "app shell prevents the native menu on non-editable surfaces");
     await until("global context menu opens", () => assert.ok(q('[role="menu"][aria-label="Neelima actions"]')));
-    assert.deepEqual(qa('.app-context-menu [role="menuitem"]').map((item) => item.textContent), ["Home", "Project…", "Project files", "Resource Monitor", "Console Logs", "Browser", "Search", "Tools & marketplace", "Settings"]);
+    assert.deepEqual(qa('.app-context-menu [role="menuitem"]').map((item) => item.textContent), ["Home", "Project…", "Project files", "Resource Monitor", "Browser", "Search", "Tools & marketplace", "Settings"]);
+    assert.ok(!qa('.app-context-menu [role="menuitem"]').some((item) => item.textContent === "Console Logs"), "Console Logs is hidden from the right-click menu");
     await until("first navigation item owns focus", () => assert.equal(globalThis.document.activeElement, qa('.app-context-menu [role="menuitem"]')[0]));
 
     globalThis.document.activeElement.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
@@ -279,17 +280,6 @@ test("app-wide right click offers navigation, preserves edit menus, and opens Re
     assert.ok(project);
     project.click();
     await until("Project invokes the existing folder picker", () => assert.ok(globalThis.__shellStub.calls.some((call) => call.name === "pickWorkspace")));
-
-    rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
-      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
-    }));
-    await until("menu reopens for Console Logs", () => assert.ok(q(".app-context-menu")));
-    const consoleLogs = qa('.app-context-menu [role="menuitem"]').find((item) => item.textContent === "Console Logs");
-    assert.ok(consoleLogs);
-    consoleLogs.click();
-    await until("Console Logs route opens", () => assert.equal(bundle.getState().view, "console-logs"));
-    assert.equal(bundle.getState().openTask?.id, "t1");
-    assert.equal(bundle.getState().activeWorkspacePath, "C:\\work\\proj");
 
     rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
       bubbles: true, cancelable: true, clientX: 24, clientY: 28,

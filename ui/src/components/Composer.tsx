@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { t, BUNDLED_LOCALES, installedTags } from "../i18n";
 import { getState, refreshTasks, resetTask, setState, toast, useStore } from "../store";
-import { modelSlug } from "../modelRef";
+import { startVerification } from "../aiq/store";
+import { modelSlug, withModeThinking } from "../modelRef";
 import { cmd } from "../tauri";
 import { Icon, type IconName } from "./Icon";
-import { StudyModelPicker } from "../study/StudyModelPicker";
+import { ChatModelPicker, type EffortLevel, type PickerOption } from "./aiq/ChatModelPicker";
 import { ConfirmDialog } from "./ui";
 import { contextPreviewRequestKey, formatBytes, type ContextPreview } from "../contextPreview";
 import { ContextPicker } from "./ContextPicker";
@@ -499,6 +500,26 @@ export function Composer() {
     const selectedEditorContexts = contextsForWorkspace(current.editorContexts ?? [], current.activeWorkspacePath);
     const text = currentText;
     if (!text && selectedAttachments.length === 0 && selectedEditorContexts.length === 0) return;
+    // AIQ-6: "/verify <subject>" runs the verification engine in THIS
+    // conversation instead of starting an agent task. Feature-detected: a
+    // build without the backend falls through and sends the text normally.
+    if (text.startsWith("/verify ")) {
+      const subject = text.slice("/verify ".length).trim();
+      if (subject) {
+        const conversationId = current.taskId ?? current.openTask?.id;
+        if (!conversationId) {
+          toast("warn", "Open or start a conversation first — verification reports land in the current chat.");
+          return;
+        }
+        const runId = await startVerification(subject, conversationId);
+        if (runId) {
+          setState({ composerText: "" });
+        } else {
+          toast("warn", "The verification engine is not connected in this build.");
+        }
+        return;
+      }
+    }
     // Live-coding routing (v2.6.0): with the chat's Live-coding chip on, the
     // chatbox prompts stream code from the API provider into THIS chat via the
     // session engine — no agent task starts, so no approvals/conversation
@@ -928,12 +949,19 @@ export function Composer() {
             ) : null}
           </div>
           <span class="capsule-grow" />
-          <StudyModelPicker
-            providers={codingProviderOptions(s.providers)}
+          {/* AIQ-3E: searchable, provider-grouped picker with provenance
+              badges, per-mode memory and the reasoning-effort control where
+              a real control exists. Same send-pipeline contract as the
+              listbox it replaces: value + onChange(providerSelected). */}
+          <ChatModelPicker
+            options={codingProviderOptions(s.providers)}
             value={s.providerSelected}
             disabled={taskBusy}
+            mode="coding"
             onRefresh={loadProviderMenu}
             onChange={(provider) => { closeMenuAndRefocus(); setState({ providerSelected: provider }); }}
+            onSetEffort={(effort) => setComposerEffort(effort)}
+            ask={ask}
           />
           {taskBusy ? (
             <button
@@ -996,14 +1024,21 @@ function providerIsExternal(id: string): boolean {
   return id.startsWith("web:") || id.startsWith("api:") || id === "manual";
 }
 
-function codingProviderOptions(list: any): any[] {
-  const options: any[] = [];
+function codingProviderOptions(list: any): PickerOption[] {
+  const options: PickerOption[] = [];
   for (const api of Array.isArray(list?.api) ? list.api : []) {
     if (!api || typeof api.id !== "string" || api.has_key !== true) continue;
     const model = modelSlug(api, "coding");
     if (!model) continue;
     const name = typeof api.name === "string" && api.name.trim() ? api.name.trim() : "API provider";
-    options.push({ id: `api:${api.id}`, label: name, model });
+    options.push({
+      id: `api:${api.id}`,
+      label: name,
+      model,
+      class: "api",
+      max_tokens: typeof api.max_tokens === "number" ? api.max_tokens : null,
+      thinking: api?.models?.coding?.thinking ?? null,
+    });
   }
   const adapters = Array.isArray(list?.adapters) ? list.adapters : [];
   for (const web of Array.isArray(list?.web) ? list.web : []) {
@@ -1014,16 +1049,53 @@ function codingProviderOptions(list: any): any[] {
       : typeof adapter?.name === "string" && adapter.name.trim()
         ? adapter.name.trim()
         : "Browser chat";
-    options.push({ id: `web:${web.id}`, label, model: "Browser chat" });
+    options.push({ id: `web:${web.id}`, label, model: "Browser chat", class: "web" });
   }
   for (const kind of ["ollama", "lmstudio"] as const) {
     const cfg = list?.[kind];
     const model = cfg ? modelSlug(cfg, "coding") : "";
     if (!cfg || !model) continue;
-    options.push({ id: kind, label: kind === "ollama" ? "Ollama" : "LM Studio", model });
+    options.push({
+      id: kind,
+      label: kind === "ollama" ? "Ollama" : "LM Studio",
+      model,
+      class: "local",
+      num_ctx: typeof cfg.num_ctx === "number" ? cfg.num_ctx : null,
+      thinking: cfg?.models?.coding?.thinking ?? null,
+    });
   }
-  options.push({ id: "manual", label: "Manual relay", model: "Copy/paste" });
+  options.push({ id: "manual", label: "Manual relay", model: "Copy/paste", class: "manual" });
   return options;
+}
+
+/** AIQ-3: persist the reasoning-effort profile for the coding mode's current
+ *  provider. Only API and local providers carry a profile — browser adapters
+ *  expose no such control, and the picker never offers it there. */
+async function setComposerEffort(effort: EffortLevel) {
+  const s = getState();
+  if (!s.settings) return;
+  const selected = s.providerSelected;
+  // Clone before editing: the store's settings object is never mutated in place.
+  const providers = { ...s.settings.providers };
+  if (selected.startsWith("api:")) {
+    const id = selected.slice(4);
+    providers.api = (providers.api ?? []).map((p) =>
+      p.id === id ? { ...p, models: withModeThinking(p, "coding", effort) } : p,
+    );
+  } else if (selected === "ollama" || selected === "lmstudio") {
+    const cfg = providers[selected];
+    if (!cfg) return;
+    providers[selected] = { ...cfg, models: withModeThinking(cfg, "coding", effort) };
+  } else {
+    return;
+  }
+  try {
+    const next = await cmd.settingsSet({ ...s.settings, providers });
+    setState({ settings: next });
+    toast("success", `Reasoning effort for Coding set to ${effort} — forwarded where the provider supports it.`);
+  } catch (e) {
+    toast("error", `Could not save the effort profile: ${String(e)}`);
+  }
 }
 
 function IdeasMenu(props: { onPick: (text: string) => void; onBrowseFiles: () => void }) {

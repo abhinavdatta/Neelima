@@ -53,6 +53,9 @@ export function viewLabel(view: string): string {
     "console-logs": "Console Logs",
     task: "Past task · read only",
     files: "Project files",
+    // AIQ-5 / AIQ-6
+    usage: "Usage & billing",
+    quality: "Quality Center",
   } as Record<string, string>)[view] ?? "Neelima";
 }
 

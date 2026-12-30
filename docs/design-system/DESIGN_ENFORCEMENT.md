@@ -4,7 +4,7 @@
 **Authority:** Sits below `DESIGN.md` and `COMPONENT_GUIDELINES.md`; if this file conflicts
 with `DESIGN.md`, `DESIGN.md` wins and this file must be updated.
 
-These rules apply to everyone who contributes to this repository. "Must" means a change should
+These rules apply to human contributors and AI coding agents. "Must" means a change should
 not merge without it. Do not weaken tests, CSP, Tauri permissions or security boundaries to
 satisfy a visual change.
 

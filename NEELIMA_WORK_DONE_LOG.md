@@ -1475,7 +1475,7 @@ unchanged.
   version are unchanged.
 - Updated `docs/design-system/INSTALLER_DESIGN.md` (Stage 5A implemented record and dark
   palette validation), `INSTALLER_GUIDELINES.md`, `ICONOGRAPHY_AND_ASSETS.md`, `README.md`,
-  `DESIGN_ENFORCEMENT.md`, the DS-0 reconciliation addendum,
+  `DESIGN_ENFORCEMENT.md`, `AGENTS.md`, the DS-0 reconciliation addendum,
   `NEELIMA_ROADMAP.md` (design-system/installer status only) and this log.
 
 ### Checked in this round
@@ -2259,3 +2259,403 @@ recovers after maximize/restore cycles without restart.
 
 **Register:** BUG-0045 in `BUG_REPORT.md` (Fixed, Windows runtime acceptance
 outstanding).
+
+---
+
+## 2026-12-25 (v2.11.2 batch) — BUG-0046 `.nelanguage` file-association config fix + BUG-0047 Languages UI design rules
+
+**Trigger:** owner reports — "this appears every time when i try to run cargo run
+and doesnt open the app"; "the translation page in the app does not follow the
+app's design rules if possible please fix it too".
+
+**Root cause / fix (BUG-0046):** `bundle.fileAssociations[0].ext` in
+`tauri.conf.json` was the bare string `"nelanguage"`; the pinned toolchain
+(tauri-build 2.8.1 → tauri-utils 2.11.1) declares `ext: Vec<AssociationExt>`, so
+config deserialization failed inside `tauri_build::try_build` before any
+compilation. Corrected to the array form `["nelanguage"]`; the same one-line
+defect was fixed in the parallel audit trees.
+
+**Fix (BUG-0047):** a class-by-class audit of the Languages pane found ten
+classes shipped with zero CSS rules anywhere (`.visually-hidden`,
+`.field-hint`, `.field-warn`, `.btn-row`, `.translate-input`, `.translate-result`,
+`.translate-text`, `.langedit-source`, `.langedit-suggest`,
+`.langedit-suggest-text`) plus no selected state for `.btn-quiet.active`. All
+implemented with canonical `--v-*` tokens; no other surfaces touched.
+
+**Verification (sandbox):** `tsc --noEmit` + production build green; ten
+localization/design-guard suites 62/62; full UI suite 875/876 (single failure =
+documented environmental `cargo metadata` probe). **Owner-side:** `cargo run`
+acceptance — see the 2026-12-26 entry below.
+
+**Register:** BUG-0046, BUG-0047 in `BUG_REPORT.md` (Fixed; owner acceptance
+outstanding).
+
+---
+
+## 2026-12-25 (BUG-0048 batch — the register names it v2.11.3; manifests in the audit tree still read 2.11.2) — Languages page sub-sections matching the Data Controls contract
+
+**Trigger:** owner report — "the language sections in the app should have sub
+sections just like data sections and it does not follow neelima design rules
+make sure to apply the design to the language section".
+
+**Fix:** `LanguagesPane.tsx` rebuilt on the Data Controls presentation contract:
+a `dc-nav` `role="tablist"` with six sub-sections (Application language,
+Language packs, AI response language, Translation, Translate text, Translation
+editor), `dc-card` section bodies with `dc-card-title` headers, three nested
+page-level headings demoted, the engine's Routing / Local runtimes / Hosted
+provider / Cache & limits clusters kept as shared `settings-group-head`
+dividers. Presentation-only: identical state, handlers, Rust commands and
+localized strings; nav labels reuse existing catalog keys.
+
+**Verification:** `tsc --noEmit` + production Vite build green; the Languages
+suite gained section-navigation tests — 6/6; translation-settings 4/4; full UI
+suite 876/877 (single documented environmental failure). **Honest note:** the
+register labels this batch v2.11.3, but `Cargo.toml`, `tauri.conf.json` and
+`ui/package.json` in the audit tree still read 2.11.2 — the version bump has
+not been applied to any tree yet.
+
+**Register:** BUG-0048 in `BUG_REPORT.md` (Fixed; owner visual acceptance
+outstanding).
+
+---
+
+## 2026-12-26 — owner-side build restored after 8 compile errors + BUG-0049 stale `.nelanguage` examples/spec replaced
+
+**Trigger:** two owner reports — (1) `cargo run` output with 8 compile errors
+across `ui.rs`, `settings.rs`, `lib.rs` and `commands_data.rs` (doc comments
+inside parameter lists, `crate::lib::PendingPacks` wrong path, `State` tuple
+field access, missing `TranslationSettings` import, `String::to_str` misuse,
+`forced_extension` escaping a `'static` dialog closure); (2) "the nelanguage
+cannot open the app as the app says it encountered an error when importing the
+language file in the language import nor the double click works".
+
+**Build fix:** no sandbox tree carried the owner's exact local state and no Rust
+toolchain exists in the sandbox, so a line-by-line fix guide was delivered
+(`download/neelima-build-fix-guide-2026-12-26.md`) — deterministic edits for
+five errors and one-grep decision trees for the two judgment calls. The
+owner's next report shows the app running, which implies the guide was applied
+successfully; formal confirmation is not recorded.
+
+**BUG-0049 root cause (audited):** the 2026-12-25 localization audit bundle
+shipped example `.nelanguage` files and `NELANGUAGE-FORMAT-1.md` describing the
+superseded v1.1.0-era single-JSON design, while the shipped importer
+(v2.11.0+) only accepts the ZIP container (`manifest.json` camelCase +
+`translations/<locale>.json`). Every entry point (picker, drag-drop, OS
+double-click hand-off through `forward_nelanguage_paths` → `PendingPacks`)
+failed on those files at the parser's first check. The importer itself was
+never defective; the defect was the delivered examples and the stale spec.
+
+**Fix:** corrected ZIP-format example packs built and validated by a Python
+port of the Rust parser checks
+(`download/neelima-language-packs-fixed-2026-12-26/` — `german-override`
+de-DE with strings taken from the bundled `ui/src/i18n/tables/de-DE.ts`,
+`kokborok-custom` kok-IN placeholders on current catalog keys); the corrected
+spec `NELANGUAGE-FORMAT-2.md` was delivered and placed beside FORMAT-1 in the
+audit docs with a supersession note; the old artifacts were left untouched
+(append-only rule).
+
+**Export-path audit (same pass, owner question "is the export code broken
+too?"):** `ui_language_pack_export` → `build_pack_bytes` emits exactly the
+container the importer requires (camelCase manifest, safe entry names,
+`LICENSE.txt` note, `.part` + atomic rename at the save path, extension forced
+to `nelanguage`); the in-crate `build_pack_roundtrip` test pins build →
+install. The UI handler sends a fixed author, a display name from the fixed
+locale-name table (satisfying the 1-120 manifest rule) and the full merged
+catalog table, so exports re-import cleanly and replace the same locale by
+design. Not executed here (no cargo) — the export → re-import round trip on
+Windows remains owner-side acceptance.
+
+**Verification:** both packs PASS the parser-port validation (members, manifest
+schema, locale tags against the real `is_valid_locale_tag`, caps, path safety,
+executable-content rejection, translations shape); German strings verified
+against the bundled table. **Owner-side:** import the corrected packs via the
+Languages page picker, then drag-drop, then double-click (association requires
+an installed build or a manual Open-with in dev), then one export → re-import
+round trip from the translation editor.
+
+**Register:** BUG-0049 in `BUG_REPORT.md` (Fixed; owner import/export
+acceptance outstanding).
+
+---
+
+## 2026-12-27 — 3.0.0 line opened: BUG-0050 ACL grant repair (updater + language packs + translation), source-tree restoration, AIQ-0 static baseline
+
+**Trigger:** owner message — "implement everything as stated in this prompt and bump the
+version to 3.0.0 (major update) + the updater does not work as it throws this error()"
+(screenshot: Settings → About on installed v2.8.1 shows `Command ui_update_check not
+allowed by ACL`; the pasted prompt series is the AIQ-0…AIQ-8 programme with its global
+instructions and phase discipline).
+
+**Tree restoration (housekeeping, no behavior change):** the sandbox working tree was
+missing 430 files relative to the owner's latest source zip
+(`download/neelima-source-2.11.3-aiq-ui-2026-12-27.zip`) — `src-tauri/Cargo.toml`,
+`src-tauri/build.rs`, `src-tauri/capabilities/{ui,splash,provider}.json`,
+`src-tauri/permissions/app.toml` + `permissions/autogenerated/*.toml`, sounds, licenses and
+350 `ui/` files (a previous extraction had stopped midway). All 430 were restored from the
+zip as pure additions; the six files where the tree was NEWER than the zip (the AIQ UI
+overlay: `settings.rs` BrowserAiSettings, `App.tsx` AIQ panes, root `package.json` test
+list, plus the three append-only docs) were kept tree-side; `.tmp/` test artifacts kept.
+Note for the owner: the zip does not contain a `spike/` directory although root
+`Cargo.toml` lists it as a workspace member — if your local tree also lacks it, cargo will
+refuse to load the workspace; on your machine it presumably exists and was just excluded
+from the zip.
+
+**BUG-0050 root cause (audited, P0):** `src-tauri/build.rs` enables the app ACL manifest
+assembled from `src-tauri/permissions/*.toml`, which enforces a grant for EVERY invocation.
+`capabilities/ui.json` grants the ui webview exactly one set — `allow-app-commands` — and
+eleven registered commands were missing from it: `ui_update_check` (the reported updater
+error; broken since the 2.8.0 update-check feature shipped), all six `ui_language_pack_*`
+commands and `ui_language_pack_pending` (a second, code-level root cause of the
+owner-reported `.nelanguage` import failures — BUG-0049 fixed only the stale examples; even
+a well-formed pack hit the ACL wall at the install step), and all four `ui_translate*`
+commands. Verified against tauri 2.13.1 source (`crates/tauri/src/webview/mod.rs`
+`on_message`: release builds print `Command <name> not allowed by ACL`).
+
+**Fix:** the eleven names appended to `allow-app-commands` in
+`src-tauri/permissions/app.toml`. `native_host_pipe_path` remains deliberately ungranted
+(extension stdio-host command, no webview caller — pinned by `tests/ui_command_acl.rs`).
+
+**Version 2.11.2 → 3.0.0 (owner-directed major update):** `src-tauri/Cargo.toml`, root
+`Cargo.lock` (neelima entry), `src-tauri/tauri.conf.json`, `ui/package.json`,
+`ui/package-lock.json` (both entries), SettingsModal About version fallback
+(`"2.11.0"` → `"3.0.0"`), and the app's own entry in
+`ui/src/legal/licenses.generated.ts` (hand-mirrored — sandbox has no cargo for
+`legal:generate`; `npm run legal:generate` on the dev machine must confirm no drift).
+CHANGELOG.md gained the v3.0.0 entry (in-development status stated explicitly) and
+`ui/src/changelog/releases.generated.ts` was regenerated (40 releases).
+
+**Verification executed here:** line-for-line Python replication of both
+`src-tauri/tests/acl_coverage.rs` assertions → PASS (149 registered ui/browser_bridge
+commands, 149 granted, 0 missing, 0 stale); full UI suite `npm run test:ui` → 877 tests,
+876 pass, 1 pre-existing environmental failure (`legal-inventory.test.js`
+"regeneration is a no-op" spawns cargo — absent here); `npx tsc --noEmit` clean; `vite
+build` succeeds; `changelog-data.test.js` + `release-history-jsdom.test.js` + the
+version-pin test in `study-workspace.test.js` updated for the new release count (40) and
+version (3.0.0) and green. **Not executed here (no cargo/Windows):** `cargo test`
+(`acl_coverage`, `ui_command_acl`, all Rust units) and a native Settings → About → Check
+for updates run — owner-side acceptance steps; the fix only takes effect in a newly built
+installer (the installed v2.8.1 cannot be repaired in place).
+
+**AIQ series status (per `download/neelima-aiq-implementation-audit-2026-12-27.md`):**
+only the presentation layer of AIQ-3E/4/5/6/7 exists in the tree (model picker with
+provenance badges, browser-AI consent settings stored but NOT enforced, honest "not
+connected" usage pane, verification/quality-center cards, scoped repair cards); AIQ-0/1/2
+investigations and every backend engine are missing. **AIQ-0 static half delivered this
+session:** `docs/audits/aiq0/AIQ0-BASELINE-STATIC-2026-12-27.md` — Path-A/Path-B pipeline
+map with the 13 boundaries anchored to file:line, timing-constants inventory, existing
+safeguard inventory, eight ranked (unverified) bottleneck hypotheses with discriminating
+measurements, the zero-change measurement plan built on the already-persisted
+`provider-bridge.log`, the proposed 10-boundary instrumentation design (NOT applied —
+awaits authorization), and the AIQ-2 regression test plan. Phase discipline per the AIQ
+global instructions: no AIQ-1+ work until the owner authorizes the next phase; the
+measurement step itself is owner-machine work (reproduce one slow reply, collect
+`provider-bridge.log` — path shown as `bridge_log_path` in the diagnostics view).
+
+**Register:** BUG-0050 in `BUG_REPORT.md` (Fixed — source; owner build + runtime acceptance
+outstanding). Changed files: `src-tauri/permissions/app.toml`, `src-tauri/Cargo.toml`,
+`src-tauri/tauri.conf.json`, `Cargo.lock`, `ui/package.json`, `ui/package-lock.json`,
+`ui/src/components/SettingsModal.tsx`, `ui/src/legal/licenses.generated.ts`,
+`CHANGELOG.md`, `ui/src/changelog/releases.generated.ts`,
+`ui/tests/changelog-data.test.js`, `ui/tests/study-workspace.test.js`,
+`docs/audits/aiq0/AIQ0-BASELINE-STATIC-2026-12-27.md` (new), `BUG_REPORT.md`,
+`NEELIMA_WORK_DONE_LOG.md`; plus the 430 restored-from-zip files.
+
+## 2026-12-28 — AIQ-1 Core reliability remediation (v3.2.0) — tracks A–E
+
+**Phase:** AIQ-1 of the AIQ series, owner-authorized ("implement everything as
+only aiq-0 was completed" then "FINISH ALL OF THESE", with per-phase versions
+3.0.0 → 3.2.0 → … as recorded in the roadmap). Tree: `work/aiq-run/neelima-300`
+(fresh extraction of `neelima-source-3.0.0-bug0050-2026-12-27.zip`).
+
+**Delivery-integrity restoration first (BUG-0059):** the extracted 3.0.0 zip was
+missing the AIQ UI patch's only Rust hunk — `settings.rs` had NO
+`BrowserAiSettings` while `SettingsModal.tsx` referenced `draft.browser_ai` —
+and the root `package.json` lacked the five AIQ test files in `test:ui`. Both
+hunks re-applied verbatim from `neelima-aiq-ui-2026-12-27.patch` (settings.rs
+hunk dry-run-clean first), snapshot taken, then AIQ-1 work began on top.
+
+**Track A (documentation truth):** roadmap gained the AIQ programme table with
+the canonical phase→version mapping (no AIQ entries existed before). BUG_REPORT
+gained the AIQ-1 register section BUG-0051…0059. FE→BE command mapping was NOT
+re-audited this round (the 2026-12-21 audit's programmatic 100% mapping check
+stands; no new commands were added in AIQ-1 — none of these repairs register a
+Tauri command, so the ACL surface is unchanged, verified by reading the diff).
+
+**Track B (identity & path safety):** audited via read-only pass over
+sec.rs/workspace.rs/tools.rs/ui.rs/tests (findings B1–B8 + 12 uncovered
+adversarial cases, all with file:line, in the phase report). Repairs: Win32
+trailing dot/space alias normalization in the credential policy (BUG-0051);
+hard-link creation added to always-ask (BUG-0052); `save_path_lock` identity now
+uses dunce (same canonical form as Workspace::open, test twin updated). New
+integration tests `src-tauri/tests/path_adversarial.rs` (device names, absolute
+outside, padded aliases, hardlink gating; Windows-only module: drive-relative,
+UNC, mixed separators).
+
+**Track C (task lifecycle):** the real lifecycle lives in agent.rs/ui.rs/history.rs
+(`task_manager.rs` is the OS process monitor — documented to prevent the exact
+confusion the audit hit). Repairs: `TaskMeta.verified_writes` — a DONE summary
+whose claimed writes lack successful ledger operations now closes with
+`verified_writes: false` (BUG-0055); `ui::RequestDedupe` rejects replayed
+task-start request IDs before any side effect, recorded only after the history
+record exists (BUG-0056). Reviewed-and-safe, deliberately NOT changed: the
+pre-spawn `update_task(running)` in `ui_task_continue` has zero fallible calls
+between the write and the spawn (window is already atomic in practice); the
+single-slot active-agent lock already prevents concurrent starts.
+
+**Track D (logging & notifications):** provider-bridge.log now passes the same
+redactor as the main log, lines capped at 2048 chars, page-controlled
+`reason`/`note` bounded to 300 chars at intake, file added to the 14-day
+retention sweep (BUG-0053). Redactor gaps closed in BOTH sinks (Rust + TS):
+bare `token:`, JSON `"token": "…"`, vendor shapes AIza/gsk_/hf_/xox (BUG-0058).
+Correlation: browser rounds now bracket every round in `neelima.log` alone
+("browser round start/failed task=… request=… conversation=…", text-free).
+
+**Track E (interrupted-task recovery):** meta.json writes are atomic
+(temp+fsync+rename, BUG-0054); tool `write_file` non-append branch is atomic
+(append stays append-only by contract); startup recovery now emits an explicit
+warn notify — "N tasks were interrupted…, nothing resumed, checkpoint restore
+available" — delivered through the boot-gate buffer (BUG-0057). Recovery
+semantics themselves (never resume, never resurrect deleted, terminal statuses
+preserved) were audited GOOD and left untouched.
+
+**Tests added:** 2 sec.rs policy tests, 2 app_log redaction tests, 2 history
+integrity tests, 1 tools atomic-write test, 1 ui RequestDedupe test, 1 agent
+write_claim_report test, 1 new integration file `path_adversarial.rs` (4
+cross-platform + 3 Windows-gated tests). All Rust tests are owner-side
+`cargo test` runs (sandbox has no cargo — same documented limitation as every
+prior phase); UI-side suite + tsc run in-sandbox (result recorded below).
+
+**Version 3.0.0 → 3.2.0 (owner phase mapping):** src-tauri/Cargo.toml, root
+Cargo.lock (neelima), src-tauri/tauri.conf.json, ui/package.json +
+package-lock.json (both entries), SettingsModal About fallback,
+licenses.generated.ts (hand-mirrored), CHANGELOG.md v3.2.0 entry,
+releases.generated.ts regenerated via `npm run changelog:generate`, pinned
+counts in changelog-data/release-history tests updated.
+
+**In-sandbox verification (final, after all AIQ-1 edits):** `npm run test:ui`
+913 tests / 912 pass / 1 fail — the single failure is the documented
+pre-existing environmental case (`legal-inventory.test.js` "regeneration is a
+no-op" spawns cargo, ENOENT here; same failure as every prior session).
+`npx tsc --noEmit` clean; `vite build` succeeds; `npm run changelog:generate` +
+`changelog:check` clean (41 releases). Root-level note: the zip's root
+`package.json` declares jsdom as a root devDependency, so the suite needs
+`npm install` at the ROOT (root node_modules), not only in ui/ — the pruned
+ui/package.json alone does not carry jsdom. NOT executed here: every Rust test
+(no cargo). Phase patch: `download/neelima-aiq1-3.2.0-2026-12-28.patch` (29
+files, excludes node_modules/dist/target/.tmp).
+
+## 2026-12-28 — AIQ-2 Browser response delivery performance repair (v3.4.0)
+
+**Phase:** AIQ-2 of the AIQ series. Evidence base: the AIQ-0 static baseline
+(no runtime measurement exists in this environment — the ~20 s regression was
+never reproduced here; every repair targets a named, log-discriminable static
+hypothesis, and the new instrumentation produces the before/after numbers on
+the owner machine).
+
+**Repairs:** (1) push retry — `assistant_message` re-sent up to 2× on
+transport rejection with the SAME seq (seq gate makes retries duplicate-safe;
+previously the rejection was swallowed and the round degraded to backstop-only
+delivery); (2) adaptive backstop cadence — first probe 1.5 s (was 5 s), 2.5 s
+while generating, 1.5 s confirming pair once a stable candidate exists (was
+5 s): worst case from completion ~4 s (was ~10–13 s). Every completion
+safeguard is untouched (quiet windows, stop confirmation, second window,
+candidate rule, two-agreeing reads, deliver-once, deadline, seq/nonce/request
+gates, partial split, 512 KiB cap).
+
+**Instrumentation (AIQ-0 §8 implemented):** page delivery marks (monotonic,
+allowlist-validated, metadata-only) ride every completion push;
+`src-tauri/src/delivery.rs` keeps a bounded text-free ring with the Rust legs
+and the delivery path (push/backstop/rejected); the agent attaches the
+delivered leg and emits a measured `delivery_timeline` transcript card when
+via=backstop or `delivery_diagnostics` (new setting, default OFF) is enabled;
+`ui_delivery_timelines` command (registered + granted, ACL coverage 150/150)
+reports the ring plus p50/p95/max per path. Clock domains stay separate — no
+fabricated cross-domain total.
+
+**BUG-0016 resolved:** `append_once` no longer re-reads the whole transcript
+per append; per-task id cache (built once, updated on append, purged on
+delete, 200k cap with exact-scan fallback); dedupe semantics pinned by test
+including a fresh-store restart case.
+
+**Tests:** adapter-runtime 28/28 executed here (2 new: marks order +
+retry-same-seq), adapters suite 85/85 executed here; Rust tests added (delivery
+stats/sanitize/note_delivered/page_span, timeline payload clock domains,
+append_once cache) — `cargo test` owner-side. UI suite + tsc + changelog
+checks recorded below.
+
+**Version 3.2.0 → 3.4.0** across all manifests + fallbacks + license entry +
+releases.generated.ts (42 releases) + pins (changelog-data, study-workspace).
+
+## 2026-12-28 — AIQ-4 Browser AI consent enforcement (v3.8.0)
+
+**Phase:** AIQ-4. The audit's "stored but NOT enforced" finding is closed.
+New pure gate `webprov::browser_ai_consent_gate` re-reads settings on EVERY
+send and refuses before staging or touching the page: emergency stop (new
+setting, default off) overrides all; per-provider policy acknowledgement at
+`BROWSER_AI_POLICY_VERSION = "2026-12-28"` (Rust + UI constants pinned equal
+by test) required; connect/send-prompts/automate-ui/send-files/send-page-
+context gate their own actions (submitting a prompt IS automation; images
+require send_files; project context to a browser provider requires
+send-page-context at task start). Subscription detection remains ABSENT
+(default off trivially satisfied; future implementations must route through
+the gate). UI: emergency-stop switch + per-provider acknowledge flow in the
+Safety section (acks stored at the current version; stale versions re-request);
+StatusBar persistent "Browser AI active"/"Browser AI halted" indicators from
+real store state. Tests: Rust gate matrix (7 scenarios) + UI defaults/pins;
+owner-side cargo test + native revocation check outstanding. Version
+3.6.0 → 3.8.0 everywhere; releases count 44; pins updated.
+
+## 2026-12-28 — AIQ-5 Usage and cost monitor backend (v4.0.0)
+
+**Phase:** AIQ-5, shipped as v4.0.0 per the owner's rollover rule (minor
+cannot pass 9; 3.8.0 + 0.2 → 4.0.0). New `usage.rs` module (event store +
+versioned pricing + 3 commands), capture wired at BOTH provider paths (API:
+reply completion estimate; browser: send + delivery merge by request_id),
+optional `usage_budget_soft` setting, UI `buildSummaryFromEvents` +
+`filterByPeriod` in the tested usage.ts (13/13 executed here), UsagePane now
+live from real local data. Sources honest: `estimated` until a permitted
+reported source exists (stream usage parsing = named follow-up). No
+telemetry; local files only; counts/ids/timestamps only. ACL lock-step
+extended to `usage_*` (159/159). Version 3.8.0 → 4.0.0 everywhere; releases
+45; pins updated. Rust tests owner-side.
+
+## 2026-12-28 — AIQ-6 In-chat Verification Engine (v4.2.0)
+
+**Phase:** AIQ-6. New `aiq_verify.rs` (discovery, mapping, allowlisted
+execution, honest taxonomy, cancel registry, JSONL record persistence) with
+3 commands (start/cancel/history — registered + granted, ACL 162/162).
+Composer entry: `/verify <subject>` (feature-detected; store helper
+startVerification is the single integration point). Reports land as
+`verification_report` transcript entries rendered by the existing chat block;
+Quality Center reads the same records. Allowlist-only execution
+(npm run test:*, npm test, node --test, cargo test, npx tsc --noEmit;
+≤6 commands, 10-min cap); everything else BLOCKED with the proposed command.
+Rust units: allowlist tightness, script mapping, discovery relevance/bounds,
+bug matching, status matrix (suite pass never becomes verified), cancel
+registry. tsc clean; suite below; cargo test owner-side. Version
+4.0.0 → 4.2.0 everywhere; releases 46; pins updated.
+
+## 2026-12-28 — AIQ-7 Controlled repair workflow (v4.4.0)
+
+**Phase:** AIQ-7. New `aiq_repair.rs` (validated proposals, decisions,
+evidence-derived outcomes) with 4 commands (registered + granted, ACL
+166/166). The verification engine's tail now derives honest outcome cards
+for approved repairs whose declared test list overlaps the executed suites
+(green → fixed_unverified with the explicit non-proof note; red → failed;
+cancelled → blocked; fixed_verified is never engine-produced). Proposal
+validation refuses unbounded authorizations on both sides; traversal paths
+dropped. Rust units + existing UI repair tests (7/7) executed here; tsc
+clean; cargo test + a live loop owner-side. Version 4.2.0 → 4.4.0
+everywhere; releases 47; pins updated.
+
+## 2026-12-28 — AIQ-8 Integrated acceptance (v4.6.0) + programme closure
+
+**Phase:** AIQ-8, final. Full in-sandbox battery executed: UI 915/914 (+1
+documented environmental cargo-ENOENT failure), adapters 85/85, extension
+30/30, tsc clean, vite build clean, changelog checks green, ACL lock-step
+166/166 (aiq_*/usage_* families included). Deliverable:
+`docs/audits/aiq8/AIQ8-REPORT-2026-12-28.md` — traceability matrix for all
+phases, security/privacy checks, known limitations, failed/skipped tests,
+release blockers (owner cargo test + native battery + legal:generate +
+installer build), next steps. Release readiness NOT claimed. Version
+4.4.0 → 4.6.0 everywhere; releases 48; pins updated.

@@ -872,6 +872,21 @@ pub async fn run(mut input: AgentInput) {
             });
         }
 
+        // AIQ-2: the transcript emit is the delivery timeline's Rust
+        // "delivered" leg; attach it to the newest record for this task and —
+        // when delivery diagnostics are enabled or the round arrived via the
+        // backstop — append the measured timeline as a compact, text-free
+        // transcript entry rendered by the existing chat card.
+        if let Some(store) = app.try_state::<Arc<crate::delivery::DeliveryTimelineStore>>() {
+            store.note_delivered(&input.task_id, history::now_ms());
+            if let Some(record) = store.latest_for_task(&input.task_id) {
+                if record.via == "backstop" || input.settings.delivery_diagnostics {
+                    let timeline = delivery_timeline_json(&record, &input.task_id);
+                    push(entry("delivery_timeline", timeline));
+                }
+            }
+        }
+
         match parsed {
             Parsed::Done(summary) => {
                 if completion_reports_unavailable_tools(&summary) {
@@ -887,13 +902,21 @@ pub async fn run(mut input: AgentInput) {
                 // is never proof of execution; the check runs BEFORE the task
                 // record closes so cancelled/unsettled work cannot be laundered
                 // by the final message.
-                if let Some(note) = summarize_write_claims(
+                if let Some((note, unverified_claims)) = write_claim_report(
                     &summary,
                     &crate::action::ledger_of(&app)
                         .map(|l| l.file_ops_for_task(&input.task_id))
                         .unwrap_or_default(),
                 ) {
                     push(entry("system", note));
+                    // AIQ-1 Track C: a task whose claimed writes have no
+                    // matching successful ledger operations closes with
+                    // `verified_writes: false` — the record itself says the
+                    // completion is NOT execution-verified. Persisted by the
+                    // `finish` write below.
+                    if unverified_claims {
+                        meta.verified_writes = Some(false);
+                    }
                 }
                 finish(&shared, &app, &mut meta, &input, AgentState::Done, summary);
                 input.app.state::<ActiveAgent>().clear(&input.task_id);
@@ -1725,13 +1748,14 @@ fn recorded_matches_claim(recorded: &str, claim: &str) -> bool {
 }
 
 /// Ground the model's DONE summary in the task's recorded file operations.
-/// Returns an append-only note (or None when there is nothing to check).
 /// A model statement is never proof of execution: paths with no matching
-/// successful write are called out as unverified.
-fn summarize_write_claims(
+/// successful write are called out as unverified. Returns the user-facing
+/// note plus whether at least one claim stayed unverified, so the task
+/// record can carry an honest `verified_writes` flag (AIQ-1 Track C).
+fn write_claim_report(
     summary: &str,
     ops: &[(String, String, crate::action::FileOpOutcome)],
-) -> Option<String> {
+) -> Option<(String, bool)> {
     use crate::action::FileOpOutcome::*;
     // Only an explicit completed-file-operation assertion is a claim the ledger
     // can verify or falsify. Negations ("was not modified"), intended future
@@ -1760,10 +1784,13 @@ fn summarize_write_claims(
         return if claims.is_empty() {
             None
         } else {
-            Some(format!(
-                "Execution check: the summary mentions {} path(s) ({}), but no file operations were recorded for this task — these claims are unverified.",
-                claims.len(),
-                claims.join(", ")
+            Some((
+                format!(
+                    "Execution check: the summary mentions {} path(s) ({}), but no file operations were recorded for this task — these claims are unverified.",
+                    claims.len(),
+                    claims.join(", ")
+                ),
+                true,
             ))
         };
     }
@@ -1782,20 +1809,103 @@ fn summarize_write_claims(
 
     match (verified_claims.as_slice(), unverified.as_slice()) {
         ([], []) => None,
-        (_, []) => Some(format!(
-            "Execution check: verified against recorded file operations — {}",
-            verified_claims.join(", ")
+        (_, []) => Some((
+            format!(
+                "Execution check: verified against recorded file operations — {}",
+                verified_claims.join(", ")
+            ),
+            false,
         )),
-        ([], _) => Some(format!(
-            "Execution check: no successful write recorded for {} — claim(s) unverified.",
-            unverified.join(", ")
+        ([], _) => Some((
+            format!(
+                "Execution check: no successful write recorded for {} — claim(s) unverified.",
+                unverified.join(", ")
+            ),
+            true,
         )),
-        (_, _) => Some(format!(
-            "Execution check: verified — {}; unverified (no successful write recorded) — {}.",
-            verified_claims.join(", "),
-            unverified.join(", ")
+        (_, _) => Some((
+            format!(
+                "Execution check: verified — {}; unverified (no successful write recorded) — {}.",
+                verified_claims.join(", "),
+                unverified.join(", ")
+            ),
+            true,
         )),
     }
+}
+
+/// Note-only view of `write_claim_report` (used by tests and any caller that
+/// does not need the verification flag).
+fn summarize_write_claims(
+    summary: &str,
+    ops: &[(String, String, crate::action::FileOpOutcome)],
+) -> Option<String> {
+    write_claim_report(summary, ops).map(|(note, _)| note)
+}
+
+/// AIQ-2: compact, MEASURED delivery-timeline payload for the transcript card.
+/// Clock domains stay strictly separate: push-path stages are page-clock
+/// offsets from the final quiet-window extraction start (the quiet window
+/// itself is a detection safeguard, deliberately excluded); the backstop path
+/// reports the honest submission→transcript span on the Rust clock. No
+/// cross-domain total is ever fabricated; metadata only, no reply text.
+fn delivery_timeline_json(
+    record: &crate::delivery::DeliveryTimelineRecord,
+    task_id: &str,
+) -> String {
+    let mut stages: Vec<Value> = Vec::new();
+    let mut total: Option<u64> = None;
+    let mut note = String::new();
+    if record.via == "backstop" {
+        if let Some(delivered) = record.delivered_ms {
+            let span = delivered.saturating_sub(record.received_ms);
+            stages.push(json!({
+                "label": "backstop delivery (submission to transcript)",
+                "offset_ms": span,
+                "budget_ms": 4000,
+            }));
+            total = Some(span);
+        }
+        note = "primary push never arrived; the read-only backstop (two agreeing reads) delivered the reply".into();
+    } else if let (Some(first), Some(push_mark)) = (
+        record.page_marks.first(),
+        record.page_marks.iter().find(|m| m.s == "push"),
+    ) {
+        let origin = first.t;
+        for m in &record.page_marks {
+            let label = match m.s.as_str() {
+                "extract_start" => "extraction start (quiet window elapsed)",
+                "extract_end" => "extraction end",
+                "completion" => "completion confirmed",
+                "push" => "push enqueued",
+                _ => continue, // push_retry_N marks stay in the ring only
+            };
+            stages.push(json!({
+                "label": label,
+                "offset_ms": (m.t - origin).max(0),
+            }));
+        }
+        let span = (push_mark.t - origin).max(0) as u64;
+        total = Some(span);
+        let rust = record
+            .delivered_ms
+            .map(|d| d.saturating_sub(record.received_ms).to_string())
+            .unwrap_or_else(|| "unmeasured".into());
+        note = format!(
+            "Rust segment (separate clock domain): receipt to transcript emit {} ms; push retries {}; page segment excludes the quiet-window safeguard by design",
+            rust, record.push_retries,
+        );
+    }
+    json!({
+        "id": record.request_id,
+        "conversation_id": task_id,
+        "source": "measured",
+        "goal_ms": 1500,
+        "stages": stages,
+        "total_ms": total,
+        "note": note,
+    })
+    .to_string()
 }
 
 fn finish_error(shared: &Arc<AgentShared>, app: &tauri::AppHandle, task_id: &str, msg: &str) {
@@ -3070,5 +3180,88 @@ mod tests {
             "paths outside the workspace are never advertised"
         );
         std::fs::remove_dir_all(root).ok();
+    }
+
+    // AIQ-1 Track C: the report carries the honest verification flag, and a
+    // task record must never mark unverified completion as verified.
+    #[test]
+    fn write_claim_report_flags_unverified_claims() {
+        // Claim with no recorded operations: unverified = true.
+        let (note, unverified) =
+            write_claim_report("DONE: Created notes.txt.", &ops(&[])).unwrap();
+        assert!(unverified, "claim without ledger evidence must be unverified");
+        assert!(note.contains("unverified"), "{note}");
+        // Claim matched by a successful operation: unverified = false.
+        let (note, unverified) = write_claim_report(
+            "DONE: Created notes.txt.",
+            &ops(&[("call-1", "notes.txt", FOO::Succeeded)]),
+        )
+        .unwrap();
+        assert!(!unverified);
+        assert!(note.contains("verified"), "{note}");
+        // Claim recorded as FAILED: still unverified — a failed op is not a
+        // successful write.
+        let (_note, unverified) = write_claim_report(
+            "DONE: Created notes.txt.",
+            &ops(&[("call-1", "notes.txt", FOO::Failed)]),
+        )
+        .unwrap();
+        assert!(unverified);
+        // No claims at all: nothing to check.
+        assert!(write_claim_report("DONE: all good.", &ops(&[])).is_none());
+        assert!(write_claim_report("DONE: all good.", &ops(&[("call-1", "notes.txt", FOO::Succeeded)])).is_none());
+    }
+
+    // AIQ-2: the transcript timeline payload stays single-clock per path and
+    // never fabricates a cross-domain total.
+    #[test]
+    fn delivery_timeline_json_keeps_clock_domains_separate() {
+        let push_record = crate::delivery::DeliveryTimelineRecord {
+            request_id: "task1234567890123456789012345678.abcdef01".into(),
+            seq: 3,
+            adapter: "chatgpt".into(),
+            received_ms: 5_000,
+            page_marks: vec![
+                crate::delivery::DeliveryMark { s: "extract_start".into(), t: 100 },
+                crate::delivery::DeliveryMark { s: "extract_end".into(), t: 103 },
+                crate::delivery::DeliveryMark { s: "completion".into(), t: 104 },
+                crate::delivery::DeliveryMark { s: "push".into(), t: 106 },
+            ],
+            accept_ms: Some(1),
+            delivered_ms: Some(5_012),
+            via: "push",
+            text_len: 64,
+            push_retries: 0,
+        };
+        let payload: serde_json::Value =
+            serde_json::from_str(&delivery_timeline_json(&push_record, "task1234567890123456789012345678"))
+                .unwrap();
+        assert_eq!(payload["source"], "measured");
+        assert_eq!(payload["total_ms"], 6, "page span = extract_start..push");
+        let stages = payload["stages"].as_array().unwrap();
+        assert_eq!(stages.len(), 4, "four page-clock stages");
+        assert_eq!(stages[0]["offset_ms"], 0);
+        assert_eq!(stages[3]["offset_ms"], 6);
+        let note = payload["note"].as_str().unwrap();
+        assert!(note.contains("12 ms"), "rust segment reported in the note: {note}");
+        assert!(note.contains("separate clock"), "{note}");
+
+        let backstop_record = crate::delivery::DeliveryTimelineRecord {
+            request_id: "task1234567890123456789012345678.deadbeef".into(),
+            seq: 4,
+            adapter: "chatgpt".into(),
+            received_ms: 6_000,
+            page_marks: vec![],
+            accept_ms: None,
+            delivered_ms: Some(9_400),
+            via: "backstop",
+            text_len: 64,
+            push_retries: 0,
+        };
+        let payload: serde_json::Value =
+            serde_json::from_str(&delivery_timeline_json(&backstop_record, "task1234567890123456789012345678"))
+                .unwrap();
+        assert_eq!(payload["total_ms"], 3400, "submission->delivery span");
+        assert_eq!(payload["stages"].as_array().unwrap().len(), 1);
     }
 }
