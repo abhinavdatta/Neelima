@@ -56,6 +56,8 @@ export function viewLabel(view: string): string {
     // AIQ-5 / AIQ-6
     usage: "Usage & billing",
     quality: "Quality Center",
+    // Task B: the guided walkthrough catalogue.
+    learn: "Learning Centre",
   } as Record<string, string>)[view] ?? "Neelima";
 }
 
