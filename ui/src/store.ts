@@ -16,7 +16,7 @@ import type { RepairOutcome, RepairProposal, UsageSummary, VerificationRecord } 
 // click away from that same section).
 // AIQ-5/AIQ-6: "usage" (Usage & billing) and "quality" (Quality Center) are
 // read-only views over the AIQ layer (ui/src/aiq).
-export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "tasks" | "task-manager" | "console-logs" | "files" | "usage" | "quality";
+export type View = "chat" | "provider" | "automations" | "marketplace" | "search" | "task" | "tasks" | "task-manager" | "console-logs" | "files" | "usage" | "quality" | "learn";
 
 export type ToastLevel = "success" | "info" | "warn" | "error";
 
