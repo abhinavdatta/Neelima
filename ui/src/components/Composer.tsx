@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { t, BUNDLED_LOCALES, installedTags } from "../i18n";
+import { t } from "../i18n";
 import { getState, refreshTasks, resetTask, setState, toast, useStore } from "../store";
 import { startVerification } from "../aiq/store";
 import { modelSlug, withModeThinking } from "../modelRef";
@@ -77,11 +77,7 @@ const MAX_FIELD_ROWS = 8;
 export function Composer() {
   const s = useStore();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [menu, setMenu] = useState<null | "mode" | "editor" | "project" | "ideas" | "replyLang">(null);
-  // Localization Phase 4: an explicit per-message reply-language request.
-  // Empty string means the saved preferences apply; a tag here overrides
-  // every mode for THIS message only and is never persisted.
-  const [replyLangOverride, setReplyLangOverride] = useState<string>("");
+  const [menu, setMenu] = useState<null | "mode" | "editor" | "project" | "ideas">(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [skillsError, setSkillsError] = useState<string | null>(null);
   // Persistent selection (Skills popover). Survives sends and workspace reloads.
@@ -638,8 +634,8 @@ export function Composer() {
     setState({ composerText: message, taskStartPending: true, taskStartRequestId: requestId });
     try {
       const taskId = sourceTaskId
-        ? await cmd.taskContinue(sourceTaskId, fresh.providerSelected, message, requestId, context, outgoingSkills, skillBudget, replyLangOverride || null)
-        : await cmd.taskStart(message, fresh.providerSelected, requestId, outgoingSkills, skillBudget, context, replyLangOverride || null);
+        ? await cmd.taskContinue(sourceTaskId, fresh.providerSelected, message, requestId, context, outgoingSkills, skillBudget, null)
+        : await cmd.taskStart(message, fresh.providerSelected, requestId, outgoingSkills, skillBudget, context, null);
       // Optimistic echo: the user's message appears in the conversation the
       // moment the start command resolves — never gated on the baseline
       // snapshot or the AI response. The reconciler in App.handleEvent swaps
@@ -896,26 +892,6 @@ export function Composer() {
               <Icon name="chevron" class="select-chevron" size={11} />
             </button>
             {menu === "mode" ? <ModeMenu value={s.settings?.permission_mode} onPick={async (mode) => { closeMenuAndRefocus(); await applyMode(mode, ask); }} /> : null}
-          </div>
-          <div class="composer-menu-anchor">
-            <button class="capsule-chip" title={t("composer.replyLanguage")} aria-haspopup="menu" aria-expanded={menu === "replyLang"} onClick={() => setMenu(menu === "replyLang" ? null : "replyLang")}>
-              <Icon name="compass" size={12} />
-              <span class="capsule-chip-label">{replyLangOverride ? replyLangLabel(replyLangOverride) : t("composer.replyLanguage.auto")}</span>
-              <Icon name="chevron" class="select-chevron" size={11} />
-            </button>
-            {menu === "replyLang" ? (
-              <div class="menu capsule-menu" role="menu" aria-label={t("composer.replyLanguage")}>
-                <div class="menu-head">{t("composer.replyLanguage")}</div>
-                <button type="button" role="menuitem" class={replyLangOverride === "" ? "active" : ""} onClick={() => { setReplyLangOverride(""); closeMenuAndRefocus(); }}>
-                  {t("composer.replyLanguage.auto")}
-                </button>
-                {[...BUNDLED_LOCALES.map((l) => ({ tag: l.tag, name: l.nativeName })), ...installedTags().map((tag) => ({ tag, name: tag }))].map((locale) => (
-                  <button type="button" role="menuitem" key={locale.tag} class={replyLangOverride === locale.tag ? "active" : ""} onClick={() => { setReplyLangOverride(locale.tag); closeMenuAndRefocus(); }}>
-                    {locale.name} <span class="dim">({locale.tag})</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
           </div>
           <div class="composer-menu-anchor">
             <button class="capsule-chip" title={t("composer.promptStartersTemplates")} aria-haspopup="menu" aria-expanded={menu === "ideas"} onClick={() => setMenu(menu === "ideas" ? null : "ideas")}>
@@ -1177,9 +1153,3 @@ function ModeMenu({ value, onPick }: { value?: string; onPick: (mode: string) =>
 
 
 export default Composer;
-
-
-/** Native name for a reply-language override tag (bundled or pack). */
-function replyLangLabel(tag: string): string {
-  return BUNDLED_LOCALES.find((l) => l.tag === tag)?.nativeName ?? tag;
-}

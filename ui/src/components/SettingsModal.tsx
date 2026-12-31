@@ -6,6 +6,7 @@ import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, CustomCombination, GlowIntensity, Settings } from "../types";
 import { BrowserAiSection } from "./aiq/BrowserAiSection";
+import type { BrowserAiSettings } from "../aiq/browserAi";
 import { Icon } from "./Icon";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { DataControlsPane } from "./DataControlsPane";
@@ -299,6 +300,23 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
       toast("success", ms === 0 ? "Navigation will stay visible." : `Navigation hides after ${ms / 1000} s.`);
     } catch (error) {
       toast("error", `The navigation delay was not saved: ${String(error)}`);
+    }
+  };
+  // Browser AI permissions and policy acknowledgements take effect at once:
+  // the backend gate re-reads them before every send, so a change that waited
+  // for the Save button would still refuse the next browser chat.
+  const applyBrowserAi = async (browserAi: BrowserAiSettings) => {
+    const ackChanged =
+      JSON.stringify(browserAi.policy_ack ?? {}) !== JSON.stringify(draft.browser_ai?.policy_ack ?? {});
+    setDraft((current) => (current ? { ...current, browser_ai: browserAi } : current));
+    if (!s.settings) return;
+    try {
+      const saved = await cmd.settingsSet({ ...s.settings, browser_ai: browserAi });
+      syncedSettings.current = saved;
+      setState({ settings: saved });
+      if (ackChanged) toast("success", "Provider policy acknowledged. Browser sends are allowed when the permissions are on.");
+    } catch (error) {
+      toast("error", `Browser AI settings were not saved: ${String(error)}`);
     }
   };
   // Function declaration (hoisted) so the tab effect above can call it.
@@ -984,7 +1002,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             </div>
           </div>
 
-          <div class="opt-card opt-card-wide">
+          {mode === "study" ? <div class="opt-card opt-card-wide">
             <div class="opt-card-head">
               <span class="opt-icon" aria-hidden="true"><Icon name="book" size={15} /></span>
               <div class="opt-card-copy"><h4>Study Mode interface</h4><p>Choose the Study Mode layout. Applies the next time Study Mode opens — no restart, and stored files, notes and cards are untouched.</p></div>
@@ -1009,7 +1027,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
                 </button>
               ))}
             </div>
-          </div>
+          </div> : null}
 
           {draft.theme === "custom" && appearance.palette === "cosmic" ? <div class="opt-card opt-card-wide">
             <div class="opt-card-head">
@@ -1620,7 +1638,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
               <div class="opt-card-copy">
                 <h4>{t("safety.browserBridge")}</h4>
-                <p>Let the Neelima browser extension propose file changes from AI chat pages. Off by default: the local listener starts only when this is on, and every proposal still goes through the permission mode above.</p>
+                <p>Let the Neelima browser extension propose file changes from AI chat pages. Off by default: the local listener starts only when this is on, and every proposal still goes through the permission mode above. This toggle is only for the browser extension, not the in-app Browser AI providers.</p>
               </div>
               <button
                 type="button"
@@ -1640,8 +1658,8 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               the same save() as every other settings card. */}
           <BrowserAiSection
             value={draft.browser_ai}
-            onChange={(browserAi) => void save({ ...draft, browser_ai: browserAi })}
-            webProviders={draft.providers.web.map((profile) => ({ id: profile.id, name: profile.name }))}
+            onChange={(browserAi) => void applyBrowserAi(browserAi)}
+            webProviders={draft.providers.web.map((profile) => ({ id: profile.id, name: profile.name, adapter_id: profile.adapter_id }))}
           />
           <div class="opt-card opt-card-wide">
             <div class="opt-card-head">

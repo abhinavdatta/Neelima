@@ -20,11 +20,24 @@ interface Props {
   onChange: (next: BrowserAiSettings) => void;
   /** AIQ-4C: the configured web providers, so acknowledgement can be
    *  requested and stored PER PROVIDER (never one broad consent). */
-  webProviders?: Array<{ id: string; name: string }>;
+  webProviders?: Array<{ id: string; name: string; adapter_id?: string }>;
 }
 
 export function BrowserAiSection({ value, onChange, webProviders = [] }: Props) {
   const state = normalizeBrowserAi(value);
+  const version = BROWSER_AI_POLICY_VERSION;
+  const globalAck = state.policy_ack["*"]?.version === version;
+  // A provider counts as acknowledged when any key the backend accepts holds
+  // the current version: its profile id (bare or web:), its adapter id, or "*".
+  const ackFor = (provider: { id: string; adapter_id?: string }) => {
+    const bare = provider.id.replace(/^web:/, "");
+    const keys = [bare, provider.id, provider.adapter_id ?? ""].filter(Boolean);
+    const currentKey = keys.find((key) => state.policy_ack[key]?.version === version);
+    if (currentKey) return { current: true, ack: state.policy_ack[currentKey] };
+    if (globalAck) return { current: true, ack: state.policy_ack["*"] };
+    const stale = state.policy_ack[bare] ?? (provider.adapter_id ? state.policy_ack[provider.adapter_id] : undefined);
+    return { current: false, ack: stale };
+  };
   const ackCount = Object.keys(state.policy_ack).length;
   const toggle = (id: (typeof BROWSER_AI_PERMISSIONS)[number]["id"], next: boolean) => {
     onChange({ ...state, [id]: next });
@@ -37,10 +50,17 @@ export function BrowserAiSection({ value, onChange, webProviders = [] }: Props) 
       ...state,
       policy_ack: {
         ...state.policy_ack,
-        [providerId.replace(/^web:/, "")]: { version: BROWSER_AI_POLICY_VERSION, at: Date.now() },
+        [providerId.replace(/^web:/, "")]: { version, at: Date.now() },
       },
     });
   };
+  const acknowledgeAll = () => {
+    onChange({
+      ...state,
+      policy_ack: { ...state.policy_ack, "*": { version, at: Date.now() } },
+    });
+  };
+  const allCurrent = globalAck || (webProviders.length > 0 && webProviders.every((provider) => ackFor(provider).current));
   return (
     <div class="opt-card opt-card-wide">
       <div class="opt-card-head">
@@ -143,14 +163,13 @@ export function BrowserAiSection({ value, onChange, webProviders = [] }: Props) 
       {webProviders.length ? (
         <div class="aiq-ack-list">
           {webProviders.map((provider) => {
-            const ack = state.policy_ack[provider.id.replace(/^web:/, "")];
-            const current = ack?.version === BROWSER_AI_POLICY_VERSION;
+            const { ack, current } = ackFor(provider);
             return (
               <div class="aiq-ack-provider" key={provider.id}>
                 <span class="aiq-perm-label">
                   {provider.name}
                   {current ? (
-                    <span class="aiq-status ok mini">acknowledged {BROWSER_AI_POLICY_VERSION}</span>
+                    <span class="aiq-status ok mini">acknowledged {version}</span>
                   ) : ack ? (
                     <span class="aiq-status missing mini">stale: {ack.version}</span>
                   ) : (
@@ -160,15 +179,20 @@ export function BrowserAiSection({ value, onChange, webProviders = [] }: Props) 
                 {current ? null : (
                   <button
                     type="button"
-                    class="btn btn-sm"
+                    class="btn-ok"
                     onClick={() => acknowledge(provider.id)}
                   >
-                    Acknowledge policy {BROWSER_AI_POLICY_VERSION}
+                    Acknowledge policy {version}
                   </button>
                 )}
               </div>
             );
           })}
+          {webProviders.length > 1 && !allCurrent ? (
+            <button type="button" class="btn-quiet" onClick={acknowledgeAll}>
+              Acknowledge policy for all providers
+            </button>
+          ) : null}
           <p class="opt-hint">
             Acknowledging stores the policy version locally; it is NOT permission to perform
             automation a provider prohibits. If an integration path cannot be established as

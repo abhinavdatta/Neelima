@@ -2107,4 +2107,31 @@ mod tests {
         assert_eq!(store.get().language, "hi-IN");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn browser_ai_policy_ack_round_trips_through_save_and_reload() {
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-browser-ai-ack-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+        let mut next = store.get();
+        next.browser_ai.policy_ack.insert(
+            "pem2961x9".into(),
+            BrowserAiPolicyAck {
+                version: crate::webprov::BROWSER_AI_POLICY_VERSION.into(),
+                at: 1_767_225_600_000,
+            },
+        );
+        assert!(store.set(next).is_ok(), "a profile-keyed acknowledgement must save");
+        drop(store);
+        let reloaded = SettingsStore::load(&dir).unwrap();
+        let ack = reloaded.get().browser_ai.policy_ack.get("pem2961x9").cloned();
+        assert_eq!(
+            ack.map(|a| (a.version, a.at)),
+            Some((crate::webprov::BROWSER_AI_POLICY_VERSION.to_string(), 1_767_225_600_000))
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

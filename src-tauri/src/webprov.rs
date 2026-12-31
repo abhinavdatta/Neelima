@@ -73,6 +73,7 @@ pub enum BrowserAiAction {
 pub fn browser_ai_consent_gate(
     settings: &crate::settings::BrowserAiSettings,
     provider_id: &str,
+    adapter_id: Option<&str>,
     action: BrowserAiAction,
 ) -> Result<(), String> {
     if settings.emergency_stop {
@@ -81,19 +82,32 @@ pub fn browser_ai_consent_gate(
                 .into(),
         );
     }
-    // Per-provider policy acknowledgement at the CURRENT version. Acks are
-    // stored under the bare profile id ("chatgpt") or the full provider id
-    // ("web:chatgpt"); both spellings are accepted.
+    // Per-provider policy acknowledgement at the CURRENT version. Accept the
+    // saved profile id in either spelling (bare or `web:`), the adapter id
+    // (for example "chatgpt") and the global opt-in key "*".
     let bare = provider_id.strip_prefix("web:").unwrap_or(provider_id);
-    let ack_ok = settings
-        .policy_ack
-        .get(bare)
-        .or_else(|| settings.policy_ack.get(provider_id))
-        .map(|ack| ack.version == BROWSER_AI_POLICY_VERSION)
-        .unwrap_or(false);
+    let version_ok = |key: &str| {
+        settings
+            .policy_ack
+            .get(key)
+            .map(|ack| ack.version == BROWSER_AI_POLICY_VERSION)
+            .unwrap_or(false)
+    };
+    let ack_ok = version_ok(bare)
+        || version_ok(provider_id)
+        || adapter_id.map(version_ok).unwrap_or(false)
+        || version_ok("*");
     if !ack_ok {
+        let name = adapter_id.unwrap_or(bare);
+        let display = match name.to_ascii_lowercase().as_str() {
+            "chatgpt" => "ChatGPT",
+            "claude" => "Claude",
+            "gemini" => "Gemini",
+            "deepseek" => "DeepSeek",
+            _ => name,
+        };
         return Err(format!(
-            "policy acknowledgement required for {bare} — open Settings → Safety & Data and acknowledge the integration policy ({BROWSER_AI_POLICY_VERSION})"
+            "policy acknowledgement required for {display} — open Settings → Safety & Data → Browser AI, acknowledge the integration policy ({BROWSER_AI_POLICY_VERSION}) for this provider, and save"
         ));
     }
     if !settings.connect_provider {
@@ -110,7 +124,7 @@ pub fn browser_ai_consent_gate(
         }
         BrowserAiAction::AttachImages => {
             // Images ride a prompt: all prompt checks apply, plus files.
-            self::browser_ai_consent_gate(settings, provider_id, BrowserAiAction::SendPrompt)?;
+            self::browser_ai_consent_gate(settings, provider_id, adapter_id, BrowserAiAction::SendPrompt)?;
             if !settings.send_files {
                 return Err("browser AI send-files permission is off — enable it in Settings → Safety & Data to attach files or images".into());
             }
@@ -828,7 +842,7 @@ impl WebProvider {
             } else {
                 BrowserAiAction::AttachImages
             };
-            browser_ai_consent_gate(&settings.browser_ai, &self.profile_id, action)
+            browser_ai_consent_gate(&settings.browser_ai, &self.profile_id, Some(&self.adapter.id), action)
                 .map_err(ProviderError::NotAuthorized)?;
         }
         {
@@ -4404,39 +4418,39 @@ mod aiq4_consent_gate_tests {
     fn consent_gate_enforces_each_permission_independently() {
         let s = settings();
         // Happy path: acknowledged, connected, prompts + automation on.
-        assert_eq!(browser_ai_consent_gate(&s, "chatgpt", BrowserAiAction::SendPrompt), Ok(()));
+        assert_eq!(browser_ai_consent_gate(&s, "chatgpt", None, BrowserAiAction::SendPrompt), Ok(()));
         // Emergency stop overrides everything (AIQ-4C emergency stop).
         let mut stopped = s.clone();
         stopped.emergency_stop = true;
-        assert!(browser_ai_consent_gate(&stopped, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        assert!(browser_ai_consent_gate(&stopped, "chatgpt", None, BrowserAiAction::SendPrompt).is_err());
         // Missing/stale policy acknowledgement blocks sends.
         let mut unacked = s.clone();
         unacked.policy_ack.clear();
-        assert!(browser_ai_consent_gate(&unacked, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        assert!(browser_ai_consent_gate(&unacked, "chatgpt", None, BrowserAiAction::SendPrompt).is_err());
         let mut stale = s.clone();
         stale.policy_ack.get_mut("chatgpt").unwrap().version = "2020-01-01".into();
-        assert!(browser_ai_consent_gate(&stale, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        assert!(browser_ai_consent_gate(&stale, "chatgpt", None, BrowserAiAction::SendPrompt).is_err());
         // connect_provider is independent.
         let mut disconnected = s.clone();
         disconnected.connect_provider = false;
-        assert!(browser_ai_consent_gate(&disconnected, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        assert!(browser_ai_consent_gate(&disconnected, "chatgpt", None, BrowserAiAction::SendPrompt).is_err());
         // send_prompts is independent of connect.
         let mut quiet = s.clone();
         quiet.send_prompts = false;
-        assert!(browser_ai_consent_gate(&quiet, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        assert!(browser_ai_consent_gate(&quiet, "chatgpt", None, BrowserAiAction::SendPrompt).is_err());
         // automate_ui is required for SendPrompt (submitting IS automation).
         let mut no_automation = s.clone();
         no_automation.automate_ui = false;
-        assert!(browser_ai_consent_gate(&no_automation, "chatgpt", BrowserAiAction::SendPrompt).is_err());
+        assert!(browser_ai_consent_gate(&no_automation, "chatgpt", None, BrowserAiAction::SendPrompt).is_err());
         // send_files gates images; it does NOT widen the prompt checks.
         let mut no_files = s.clone();
         no_files.send_files = false;
-        assert!(browser_ai_consent_gate(&no_files, "chatgpt", BrowserAiAction::AttachImages).is_err());
-        assert_eq!(browser_ai_consent_gate(&s, "chatgpt", BrowserAiAction::SendPrompt), Ok(()));
+        assert!(browser_ai_consent_gate(&no_files, "chatgpt", None, BrowserAiAction::AttachImages).is_err());
+        assert_eq!(browser_ai_consent_gate(&s, "chatgpt", None, BrowserAiAction::SendPrompt), Ok(()));
         // With files on, images pass too.
         let mut files = s.clone();
         files.send_files = true;
-        assert_eq!(browser_ai_consent_gate(&files, "chatgpt", BrowserAiAction::AttachImages), Ok(()));
+        assert_eq!(browser_ai_consent_gate(&files, "chatgpt", None, BrowserAiAction::AttachImages), Ok(()));
     }
 
     // AIQ-4B: subscription detection has no runtime path; the gate has no
@@ -4458,8 +4472,51 @@ mod aiq4_consent_gate_tests {
         let ack = full_keyed.policy_ack.remove("chatgpt").unwrap();
         full_keyed.policy_ack.insert("web:chatgpt".into(), ack);
         assert_eq!(
-            browser_ai_consent_gate(&full_keyed, "web:chatgpt", BrowserAiAction::SendPrompt),
+            browser_ai_consent_gate(&full_keyed, "web:chatgpt", None, BrowserAiAction::SendPrompt),
             Ok(())
         );
+    }
+
+    // A generated profile id ("p" + base36) must be accepted under its own
+    // key, under the adapter id, or under the global "*" opt-in. The refusal
+    // names the provider, never the raw profile id.
+    #[test]
+    fn profile_id_ack_keys_and_refusal_message() {
+        let mut s = settings();
+        let ack = s.policy_ack.remove("chatgpt").unwrap();
+        s.policy_ack.insert("pem2961x9".into(), ack.clone());
+        assert_eq!(
+            browser_ai_consent_gate(&s, "pem2961x9", Some("chatgpt"), BrowserAiAction::SendPrompt),
+            Ok(())
+        );
+        let mut adapter_keyed = settings();
+        adapter_keyed.policy_ack.get_mut("chatgpt").unwrap().version =
+            BROWSER_AI_POLICY_VERSION.into();
+        assert_eq!(
+            browser_ai_consent_gate(&adapter_keyed, "pem2961x9", Some("chatgpt"), BrowserAiAction::SendPrompt),
+            Ok(())
+        );
+        let mut all = settings();
+        all.policy_ack.clear();
+        all.policy_ack.insert("*".into(), ack);
+        assert_eq!(
+            browser_ai_consent_gate(&all, "pem2961x9", Some("chatgpt"), BrowserAiAction::SendPrompt),
+            Ok(())
+        );
+        // AttachImages runs the same acknowledgement check through the
+        // recursive prompt check and must accept the adapter-keyed ack.
+        let mut files = adapter_keyed.clone();
+        files.send_files = true;
+        assert_eq!(
+            browser_ai_consent_gate(&files, "pem2961x9", Some("chatgpt"), BrowserAiAction::AttachImages),
+            Ok(())
+        );
+        let mut stale = s.clone();
+        stale.policy_ack.get_mut("pem2961x9").unwrap().version = "2020-01-01".into();
+        let refusal = browser_ai_consent_gate(&stale, "pem2961x9", Some("chatgpt"), BrowserAiAction::SendPrompt)
+            .expect_err("a stale acknowledgement must refuse");
+        assert!(refusal.contains("ChatGPT"), "refusal names the provider: {refusal}");
+        assert!(!refusal.contains("pem2961x9"), "refusal hides the raw profile id: {refusal}");
+        assert!(refusal.contains(BROWSER_AI_POLICY_VERSION));
     }
 }

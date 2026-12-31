@@ -463,7 +463,7 @@ mod tests {
     #[test]
     fn sanitize_strips_hostile_input() {
         assert_eq!(sanitize("openai<script>", 64), "openaiscript");
-        assert_eq!(sanitize("a".repeat(300), 64).len(), 64);
+        assert_eq!(sanitize(&"a".repeat(300), 64).len(), 64);
     }
 }
 

@@ -185,6 +185,8 @@ details[open] > .aiq-verify-head .aiq-chev,details[open] > .aiq-repair-head .aiq
 .aiq-perm-note.danger{border-color:color-mix(in srgb,var(--v-danger) 40%,transparent);background:color-mix(in srgb,var(--v-danger) 11%,transparent)}
 .aiq-ack-row{display:flex;gap:9px;align-items:flex-start;font-size:11.5px;color:var(--v-muted);line-height:1.5;margin-top:8px}
 .aiq-ack-row svg{flex:none;margin-top:2px}
+.aiq-ack-list{display:grid;gap:8px;margin-top:10px;padding:10px 12px;border:1px solid var(--v-line);border-radius:10px;background:var(--v-surface-2)}
+.aiq-ack-provider{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 
 @media (max-width:760px){
   .aiq-kv{grid-template-columns:1fr}

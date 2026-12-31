@@ -423,7 +423,7 @@ mod tests {
         let mut inner = RegistryInner::default();
         for i in 0..4u64 {
             let mut cap = ModelCapabilities::unknown("p", &format!("m{i}"));
-            cap.availability = Stated::stated("available", Provenance::ProviderReported, 1_000 + i, "test");
+            cap.availability = Stated::stated("available".to_string(), Provenance::ProviderReported, 1_000 + i, "test");
             inner
                 .entries
                 .entry("p".into())
@@ -434,7 +434,7 @@ mod tests {
         // MAX_RECORDS is 512; simulate overflow by inserting many.
         for i in 4..520u64 {
             let mut cap = ModelCapabilities::unknown("p", &format!("m{i}"));
-            cap.availability = Stated::stated("available", Provenance::ProviderReported, 1_000 + i, "test");
+            cap.availability = Stated::stated("available".to_string(), Provenance::ProviderReported, 1_000 + i, "test");
             inner
                 .entries
                 .entry("p".into())
@@ -451,7 +451,7 @@ mod tests {
     #[test]
     fn sanitize_token_strips_hostile_input() {
         assert_eq!(sanitize_token("gpt-4o<script>", 64), "gpt-4oscript");
-        assert_eq!(sanitize_token("a".repeat(300), 64).len(), 64);
+        assert_eq!(sanitize_token(&"a".repeat(300), 64).len(), 64);
         assert_eq!(sanitize_token("ok.model_1:2/3@x", 64), "ok.model_1:2/3@x");
     }
 }

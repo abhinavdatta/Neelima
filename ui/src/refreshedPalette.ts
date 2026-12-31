@@ -156,6 +156,11 @@ export function normalizeAppearance(value?: Partial<AppearanceSettings> | null):
     aurora_style: isAuroraStyle(value?.aurora_style) ? value.aurora_style : "waves",
     // Absent or unrecognised means normal brightness (the shipped look).
     aurora_brightness: isAuroraBrightness(value?.aurora_brightness) ? value.aurora_brightness : "normal",
+    // Study Mode interface choice: absent loads as classic, so keep only the
+    // two documented values. Dropping it here made the choice impossible to save.
+    ...(value?.study_interface === "classic" || value?.study_interface === "new"
+      ? { study_interface: value.study_interface }
+      : {}),
   };
 }
 

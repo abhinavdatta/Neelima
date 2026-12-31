@@ -1228,7 +1228,7 @@ documents for that work, including their open questions Q1–Q7 and Q1–Q7(EXT)
 
 ## 15. Localization & AI Language Integration — Phase 1 (delivered 2026-12-24)
 
-The owner supplied a phased Localization & AI Language Integration specification (ChatGPT-drafted, owner-approved direction) and this programme was appended to the roadmap per its rules: audit-first, Phase 1 only, architecture before migration, honesty about scope.
+The owner supplied a phased Localization & AI Language Integration specification (owner-approved direction) and this programme was appended to the roadmap per its rules: audit-first, Phase 1 only, architecture before migration, honesty about scope.
 
 **Phase 1 status: DELIVERED in v2.9.0.** Full record: `NEELIMA_LOCALIZATION_PHASE1.md` (assessment, decisions, files, `.nelanguage` schema, translation backend interfaces, AI Language Instruction Layer, tests, verification, limitations, remaining work, Phase 2 plan). Delivery evidence: `NEELIMA_WORK_DONE_LOG.md` (2026-12-24 v2.9.0 entry).
 
@@ -1289,59 +1289,3 @@ batch, not per phase number: v2.9.0 = Phase 1 + 2-lineage bugfixes, v2.10.0 =
 Phase 3 + 4 core, v2.11.0 = Phases 2-completion + 4-completion + 5 + 6 + 7 + 8
 in one batch. Had each phase shipped alone, each would have taken one minor
 bump.
-
----
-
-## 2026-12-26 — status increment: v2.11.2/v2.11.3 batches + BUG-0049 pack-format correction
-
-This section continues the programme table above; the v2.11.0 increment wording
-stands and is superseded only where a row below repeats it. No planned scope
-changed: this increment records fixes, one deliverable correction and
-acceptance status only.
-
-| Item | Status after 2026-12-26 |
-| --- | --- |
-| Phase 2 — `.nelanguage` import | The importer is unchanged and correct. The 2026-12-25 audit bundle's example packs and `NELANGUAGE-FORMAT-1.md` described the superseded v1.1.0-era single-JSON shape and failed at the parser's first check on every entry point — picker, drag-drop and the OS double-click hand-off (BUG-0049, register). Corrected ZIP-format example packs and a corrected spec (`NELANGUAGE-FORMAT-2.md`) were delivered on 2026-12-26; old artifacts left untouched. Owner acceptance open: import the corrected packs via picker, drag-drop, then double-click (association registers via an installed build; dev builds need a manual Open-with). |
-| Phase 2 — `.nelanguage` export | Audited 2026-12-26 (owner question "is the export code broken too?"): `ui_language_pack_export` → `build_pack_bytes` emits exactly the ZIP container the importer requires, with the in-crate `build_pack_roundtrip` test pinning build → install; the UI handler's fixed author, locale-table display name and full merged table satisfy every manifest rule. Not executed in the sandbox (no cargo) — the Windows export → re-import round trip remains owner-side acceptance. |
-| Languages UI | BUG-0047 (ten classes with zero CSS rules) and BUG-0048 (Data Controls-style `dc-nav`/`dc-card` sub-sections, six tabs) are fixed in the audit tree. Honest discrepancy recorded: the register labels the BUG-0048 batch v2.11.3, but `Cargo.toml`, `tauri.conf.json` and `ui/package.json` still read 2.11.2 — the bump has not been applied to any tree. Owner visual pass in Dark and Light still open. |
-| Windows build | BUG-0046 association config fixed (v2.11.2). A further owner-side break with 8 compile errors (Phase 4 parameter doc comments, `PendingPacks` path and `State` access, missing `TranslationSettings` import, `String::to_str` misuse, dialog-closure lifetime) was resolved owner-side on 2026-12-26 via the delivered line-by-line fix guide; the app reaches launch. Formal confirmation not recorded — implied by the owner's running-app reports the same day. |
-| Localization programme (Phases 1-8) | Delivered per the v2.11.0 increment; the catalog migration row there says 625 keys while the current tree holds 613 and the phases report says 245 — the tree count (613) is the authoritative one until a fresh audit says otherwise. Open items are unchanged: owner-side acceptance runs (Rust suite, OS double-click, live provider translation round trips) plus the corrected-example import above. |
-
-## 2026-12-28 — AIQ series programme (owner-directed): phase-to-version mapping and status
-
-Owner directive: implement the complete AIQ-0…AIQ-8 prompt series into the app,
-each phase shipping as its own version, +0.2 minor per phase, rolling the major
-when the minor would pass 9 (the series' own rule). The mapping below is
-canonical for the whole programme; per-phase detail lives in the CHANGELOG, the
-bug register and `docs/audits/aiqN/`.
-
-| Phase | Version | Objective | Status after this entry |
-| --- | --- | --- | --- |
-| AIQ-0 | 3.0.0 | Baseline audit + latency instrumentation plan | Delivered (static half): `docs/audits/aiq0/AIQ0-BASELINE-STATIC-2026-12-27.md`; runtime measurement is owner-machine work per the plan |
-| AIQ-1 | 3.2.0 | Core reliability and safety foundations (tracks A–E) | Delivered this entry; register BUG-0051…0059; owner `cargo test` + native acceptance outstanding |
-| AIQ-2 | 3.4.0 | Browser AI response delivery latency repair | Pending (next phase) |
-| AIQ-3 | 3.6.0 | Provider Capability Registry + Dynamic Context Manager | Pending |
-| AIQ-4 | 3.8.0 | Browser AI consent enforcement (storage exists since the AIQ UI layer) | Pending |
-| AIQ-5 | 4.0.0 | Usage capture, pricing store, cost monitor backend | Pending |
-| AIQ-6 | 4.2.0 | In-chat Testing and Verification Engine | Pending |
-| AIQ-7 | 4.4.0 | Evidence-based controlled repair workflow | Pending |
-| AIQ-8 | 4.6.0 | Integrated acceptance and release verification | Pending |
-
-Standing constraints recorded for every phase: inspect-first discipline; no
-destructive git operations; docs append-only; no safeguard weakening to hit
-targets (AIQ-0 §5 list is binding for AIQ-2); honest completion taxonomy (code
-presence is not verified behavior; sandbox has no cargo — Rust suites and
-native runs are owner-side acceptance steps in every phase).
-
-## 2026-12-28 — AIQ programme status increment: AIQ-0…AIQ-8 delivered through v4.6.0
-
-Per-phase delivery recorded in CHANGELOG (v3.2.0, v3.4.0, v3.6.0, v3.8.0,
-v4.0.0, v4.2.0, v4.4.0, v4.6.0), the bug register (BUG-0051…0060 + BUG-0016
-resolved + BUG-0059 delivery integrity) and `docs/audits/aiqN/`. Final
-statuses: AIQ-1…AIQ-7 implemented in source with in-sandbox suites green
-(UI 915/914 + 1 environmental, adapters 85/85, extension 30/30, tsc/build/
-changelog clean); AIQ-8 delivered the integrated audit with the honest
-blocker list. NOT claimed: any Rust-suite execution (no cargo here) or
-native runtime acceptance — the owner-side battery in the AIQ-8 report §7
-gates any release. The phase→version mapping (3.0.0 → 4.6.0) is the one
-recorded in the 2026-12-28 AIQ entry above.

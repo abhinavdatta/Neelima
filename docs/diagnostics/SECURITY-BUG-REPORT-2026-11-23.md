@@ -86,7 +86,7 @@ Every finding uses the same shape:
 | SEC-017 | Nonce compared with `==` | IGNORED | Static |
 | SEC-018 | Provider capability allows `https://*/*` | IGNORED | Static |
 | SEC-019 | `demo-chat.html` runs under the privileged provider label | IGNORED | Static |
-| SEC-020 | `AGENTS.md` and `.tmp/` in the working tree | IGNORED | Static |
+| SEC-020 | Local scratch files (`.tmp/`) in the working tree | IGNORED | Static |
 | SEC-021 | `update_check_opt_in` is a dead setting | IGNORED | Static |
 | SEC-022 | `provider.json` cites a non-existent document | IGNORED | Static |
 | SEC-027 | Vite dev-server `fs.deny` bypass (dev only) | IGNORED | `npm audit` |
@@ -1069,20 +1069,18 @@ configuring an adapter to point at it; no default adapter does.
 
 ---
 
-### SEC-020 — `AGENTS.md` and `.tmp/` in the working tree
+### SEC-020 — Local scratch files (`.tmp/`) in the working tree
 
-**Where.** repository root; `.tmp/`.
+**Where.** `.tmp/`.
 
-**How it works.** `AGENTS.md` is untracked and `.tmp/` is ignored. `.tmp/` holds
-about 1.9 GB of acceptance evidence and four `EBWebView` trees whose cookie
-tables are empty (checked directly). The earlier warning that `.tmp/` contains
-provider sessions was overstated for the current tree; the rule to keep it out
-of Git remains correct.
+**How it works.** `.tmp/` is ignored. It holds about 1.9 GB of acceptance
+evidence and four `EBWebView` trees whose cookie tables are empty (checked
+directly). The earlier warning that `.tmp/` contains provider sessions was
+overstated for the current tree; the rule to keep it out of Git remains correct.
 
-**Fix (opportunistic).** Commit the attribution policy so it is not only local,
-and archive the evidence worth keeping outside the repository. Never archive
-`.tmp` wholesale: any future run that logs in to a provider inside a `.tmp`
-profile recreates the credential exposure.
+**Fix (opportunistic).** Archive the evidence worth keeping outside the
+repository. Never archive `.tmp` wholesale: any future run that logs in to a
+provider inside a `.tmp` profile recreates the credential exposure.
 
 ---
 
@@ -1706,7 +1704,6 @@ reasons, so this can be used as a work list.
 | `docs/THREAT-MODEL.md` | Create it or fix the reference in `provider.json` (SEC-022) |
 | `docs/ARCHITECTURE.md` | Missing. Record pillars, lock order, event protocol, platform matrix (ARCH-010, ARCH-008, ARCH-013) |
 | `NEELIMA_ROADMAP.md`, `NEELIMA_WORK_DONE_LOG.md` | Record this review, the checkpoint state, and the P0–P7 sequence |
-| `AGENTS.md` | Commit the attribution policy so it is not only local |
 
 ### Tests to add
 

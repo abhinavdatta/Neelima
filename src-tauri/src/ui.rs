@@ -7023,7 +7023,7 @@ mod aiq1_request_dedupe_tests {
     #[test]
     fn request_dedupe_reports_consuming_task_and_stays_bounded() {
         let dedupe = RequestDedupe::default();
-        assert_eq!(dedupe.consumed_by("a".repeat(32)), None);
+        assert_eq!(dedupe.consumed_by(&"a".repeat(32)), None);
         dedupe.record(&"a".repeat(32), "task-1");
         assert_eq!(dedupe.consumed_by(&"a".repeat(32)), Some("task-1".into()));
         assert_eq!(dedupe.consumed_by(&"b".repeat(32)), None);
