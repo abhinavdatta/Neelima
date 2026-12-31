@@ -1,6 +1,6 @@
 # Third-party notices
 
-Neelima is distributed under the MIT + NO CLAUDE License (MITNC-1.0) (see
+Neelima is distributed under the MIT + No Capture License (MITNC-1.1) (see
 `LICENSE` in the repository root; a copy ships as `LICENSE-Neelima.txt`). This
 file records the third-party components that are **distributed with the
 application** and whose licences require an accompanying notice, plus the full

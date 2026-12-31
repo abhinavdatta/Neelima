@@ -15,12 +15,12 @@ source repository.
 | `MPL-2.0.txt` | Mozilla Public License 2.0 |
 | `Unicode-3.0.txt` | Unicode License Agreement V3 |
 | `Apache-2.0.txt` | Apache License 2.0 |
-| `LICENSE-Neelima.txt` | MIT + NO CLAUDE License (MITNC-1.0) — Neelima's own licence |
+| `LICENSE-Neelima.txt` | MIT + No Capture License (MITNC-1.1) — Neelima's own licence |
 
 The licence texts are verbatim copies taken from each project's canonical
 licence file or from the licence steward's published text; do not edit them when
 updating notices.
 
-The project's own licence, the MIT + NO CLAUDE License (MITNC-1.0), lives in the
+The project's own licence, the MIT + No Capture License (MITNC-1.1), lives in the
 repository root as `LICENSE`. A copy is bundled here as `LICENSE-Neelima.txt`
 so every distributed copy carries the copyright notice and Section 2.
