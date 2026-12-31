@@ -4928,6 +4928,23 @@ body,
   min-height: var(--v-target-min);
 }
 
+/* Study Mode interface choice (Settings → Appearance, v4.8.0 mockup): two
+   option cards with tiny layout previews, Verde tokens only. */
+#app .study-interface-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#app .study-interface-option { display: flex; flex-direction: column; gap: 6px; padding: 13px; border: 1px solid var(--v-line); border-radius: var(--v-r-md); background: var(--v-surface); color: var(--v-ink); text-align: left; cursor: pointer; }
+#app .study-interface-option:hover { border-color: var(--v-line-2); background: var(--v-surface-2); }
+#app .study-interface-option.selected { border-color: var(--v-accent); box-shadow: 0 0 0 1px var(--v-accent); }
+#app .study-interface-option b { font: 600 13px/1.2 var(--v-display); }
+#app .study-interface-option small { color: var(--v-muted); font-size: 11px; line-height: 1.5; }
+#app .study-interface-diagram { position: relative; display: flex; gap: 3px; height: 56px; padding: 5px; border: 1px solid var(--v-line); border-radius: 9px; background: var(--v-stage); overflow: hidden; margin-bottom: 6px; }
+#app .study-interface-diagram i { display: block; border: 1px solid var(--v-line); border-radius: 3px; background: var(--v-surface-2); }
+#app .study-interface-diagram .si-a { width: 20%; }
+#app .study-interface-diagram .si-b { flex: 1; }
+#app .study-interface-diagram .si-c { width: 26%; }
+#app .study-interface-option.new .si-a { width: 13%; }
+#app .study-interface-option.new .si-c { width: 30%; background: var(--v-mint); border-color: var(--v-mint-line); }
+@media (max-width: 620px) { #app .study-interface-options { grid-template-columns: minmax(0, 1fr); } }
+
 #app .btn-ok,
 #app .btn-yes,
 #app .btn-no,
@@ -4949,23 +4966,6 @@ body,
 #app .theme-option,
 #app .palette-option,
 #app .combination-option,
-/* Study Mode interface choice (Settings → Appearance, v4.8.0 mockup): two
-   option cards with tiny layout previews, Verde tokens only. */
-#app .study-interface-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-#app .study-interface-option { display: flex; flex-direction: column; gap: 6px; padding: 13px; border: 1px solid var(--v-line); border-radius: var(--v-r-md); background: var(--v-surface); color: var(--v-ink); text-align: left; cursor: pointer; }
-#app .study-interface-option:hover { border-color: var(--v-line-2); background: var(--v-surface-2); }
-#app .study-interface-option.selected { border-color: var(--v-accent); box-shadow: 0 0 0 1px var(--v-accent); }
-#app .study-interface-option b { font: 600 13px/1.2 var(--v-display); }
-#app .study-interface-option small { color: var(--v-muted); font-size: 11px; line-height: 1.5; }
-#app .study-interface-diagram { position: relative; display: flex; gap: 3px; height: 56px; padding: 5px; border: 1px solid var(--v-line); border-radius: 9px; background: var(--v-stage); overflow: hidden; margin-bottom: 6px; }
-#app .study-interface-diagram i { display: block; border: 1px solid var(--v-line); border-radius: 3px; background: var(--v-surface-2); }
-#app .study-interface-diagram .si-a { width: 20%; }
-#app .study-interface-diagram .si-b { flex: 1; }
-#app .study-interface-diagram .si-c { width: 26%; }
-#app .study-interface-option.new .si-a { width: 13%; }
-#app .study-interface-option.new .si-c { width: 30%; background: var(--v-mint); border-color: var(--v-mint-line); }
-@media (max-width: 620px) { #app .study-interface-options { grid-template-columns: minmax(0, 1fr); } }
-
 #app .glow-option,
 #app .mode-choice,
 #app .preset,
