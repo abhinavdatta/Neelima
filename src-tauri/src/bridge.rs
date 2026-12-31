@@ -27,7 +27,7 @@ pub const MAX_BRIDGE_MSG: usize = 512 * 1024;
 /// watch (phase/reason booleans — never page text). `response_error` reports
 /// that the provider page ended generation without producing an assistant
 /// reply (page-side error/interruption), so the wait fails honestly instead of
-/// running to the full deadline.
+/// running to the full response deadline.
 pub const ALLOWED_TYPES: &[&str] = &[
     "hello",
     "ready",
@@ -46,6 +46,24 @@ pub const ALLOWED_TYPES: &[&str] = &[
     "attachment_progress",
 ];
 
+/// A6: the managed sign-in popup (webprov::POPUP_LABEL) may ONLY speak the
+/// popup protocol. The popup page is untrusted auth content: it can never
+/// report ready / login_state / assistant pushes, so a captured popup page
+/// cannot forge provider traffic even if it guesses the popup nonce.
+pub const POPUP_TYPES: &[&str] = &["popup_close", "open_popup", "popup_relay"];
+
+/// Which message types a webview label may send to the bridge. The provider
+/// page speaks the runtime protocol; the sign-in popup speaks only the popup
+/// protocol; every other label (the app UI, any future webview) may not speak
+/// at all.
+pub fn types_for_label(label: &str) -> Option<&'static [&'static str]> {
+    match label {
+        "provider" => Some(ALLOWED_TYPES),
+        crate::webprov::POPUP_LABEL => Some(POPUP_TYPES),
+        _ => None,
+    }
+}
+
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Default)]
@@ -59,8 +77,16 @@ pub struct BridgeHub {
     /// Per-mount nonce, set by webprov on every mount. Re-randomized so a page
     /// captured before a remount cannot answer afterwards.
     pub nonce: Mutex<String>,
+    /// A6: per-popup nonce for the managed sign-in webview. Rotated whenever
+    /// a popup opens, so a page captured from a closed popup cannot keep
+    /// speaking the popup protocol.
+    popup_nonce: Mutex<String>,
     /// Current mount's origin policy; cleared on unmount.
     origin: Mutex<Option<BridgeOrigin>>,
+    /// A6: the popup's origin policy — the same allowlist as the provider
+    /// mount, tracked separately so closing the popup can revoke it without
+    /// touching the live provider policy.
+    popup_origin: Mutex<Option<BridgeOrigin>>,
     /// Bounded ring of recent bridge events for diagnostics (bug reports).
     pub log: Mutex<Vec<String>>,
     pub log_path: Mutex<Option<PathBuf>>,
@@ -97,6 +123,51 @@ impl BridgeHub {
 
     pub fn clear_origin(&self) {
         *self.origin.lock().unwrap() = None;
+    }
+
+    /// A6: rotate the popup nonce. Called when a managed popup opens.
+    pub fn new_popup_nonce(&self) -> String {
+        let n = format!("n{:032x}", uuid::Uuid::new_v4().as_u128());
+        *self.popup_nonce.lock().unwrap() = n.clone();
+        self.note(format!("popup nonce rotated ({})", &n[..8]));
+        n
+    }
+
+    pub fn current_popup_nonce(&self) -> String {
+        self.popup_nonce.lock().unwrap().clone()
+    }
+
+    /// A6: the popup shares the provider mount's allowlist.
+    pub fn set_popup_origin(&self, adapter_url: &str, primary_host: &str, auth_domains: &[String]) {
+        *self.popup_origin.lock().unwrap() = Some(BridgeOrigin {
+            adapter_url: adapter_url.to_string(),
+            primary_host: primary_host.to_string(),
+            auth_domains: auth_domains.to_vec(),
+        });
+    }
+
+    /// A6: revoke the popup protocol entirely (window closed or provider
+    /// unmounted). Kills both the origin policy and the nonce.
+    pub fn clear_popup(&self) {
+        *self.popup_origin.lock().unwrap() = None;
+        *self.popup_nonce.lock().unwrap() = String::new();
+    }
+
+    fn popup_origin_allowed(&self, url: &tauri::Url) -> bool {
+        self.popup_origin
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|origin| {
+                crate::webprov::provider_url_allowed(
+                    url,
+                    &origin.adapter_url,
+                    &origin.primary_host,
+                    &origin.auth_domains,
+                    false,
+                )
+            })
+            .unwrap_or(false)
     }
 
     fn origin_allowed(&self, url: &tauri::Url, primary_only: bool) -> bool {
@@ -332,6 +403,14 @@ struct BridgeMsg {
     index: Option<u64>,
     #[serde(default)]
     total: Option<u64>,
+    // A6 popup protocol extras: the relayed postMessage payload (arbitrary
+    // JSON, bounded by MAX_BRIDGE_MSG like every bridge message) and the
+    // page-claimed source origin (diagnostics only; the relayed message's
+    // origin is computed from the popup webview's real URL, never claimed).
+    #[serde(default)]
+    data: Option<Value>,
+    #[serde(default)]
+    source_origin: Option<String>,
 }
 
 /// The single intake command. Keep it boring: validate caller, parse, route.
@@ -341,14 +420,18 @@ pub async fn lb_bridge(
     hub: State<'_, std::sync::Arc<BridgeHub>>,
     msg: String,
 ) -> Result<Value, String> {
-    // Only the provider webview may call this. The ui webview ("hello" from
-    // local pages) was accepted before; that is also home to demo-chat via
-    // app:// URLs — the demo adapter runs on the ui webview as app:// content
-    // through the SAME provider label. Keep strictly to "provider".
+    // Only the provider webview and the managed sign-in popup may call this.
+    // The ui webview ("hello" from local pages) was accepted before; that is
+    // also home to demo-chat via app:// URLs — the demo adapter runs on the ui
+    // webview as app:// content through the SAME provider label. Keep strictly
+    // to the two provider surfaces, each with its own protocol.
     let label = webview.label().to_string();
-    if label != "provider" {
+    let Some(allowed_types) = types_for_label(&label) else {
         return Err(format!("lb_bridge: unexpected caller webview '{label}'"));
-    }
+    };
+    // A6: popup pages speak ONLY the popup protocol; the provider page
+    // speaks the runtime protocol. The two sets are disjoint.
+    let from_popup = label == crate::webprov::POPUP_LABEL;
     if hub.log_path().is_none() {
         if let Ok(path) = webview
             .app_handle()
@@ -369,7 +452,7 @@ pub async fn lb_bridge(
     }
     let parsed: BridgeMsg =
         serde_json::from_str(&msg).map_err(|e| format!("lb_bridge: bad message: {e}"))?;
-    if !ALLOWED_TYPES.contains(&parsed.t.as_str()) {
+    if !allowed_types.contains(&parsed.t.as_str()) {
         hub.note(format!("rejected message type '{}'", parsed.t));
         return Err(format!(
             "lb_bridge: message type '{}' is not allowed",
@@ -383,7 +466,31 @@ pub async fn lb_bridge(
         parsed.t.as_str(),
         "ready" | "assistant_message" | "assistant_partial" | "rpc_result" | "response_error"
     );
-    if !hub.origin_allowed(&current_url, primary_only) {
+    // A6: the popup is validated against its own origin policy and its own
+    // nonce — a popup page never learns the provider mount's nonce.
+    if from_popup {
+        if !hub.popup_origin_allowed(&current_url) {
+            hub.note(format!(
+                "rejected {} from disallowed popup origin {}",
+                parsed.t,
+                safe_url_origin(current_url.as_str())
+            ));
+            return Err(format!(
+                "lb_bridge: message '{}' rejected from disallowed origin",
+                parsed.t
+            ));
+        }
+        if !nonce_matches(&hub.current_popup_nonce(), parsed.nonce.as_deref()) {
+            hub.note(format!(
+                "rejected {} with missing/stale popup nonce",
+                parsed.t
+            ));
+            return Err(format!(
+                "lb_bridge: message '{}' rejected (bad or missing nonce)",
+                parsed.t
+            ));
+        }
+    } else if !hub.origin_allowed(&current_url, primary_only) {
         hub.note(format!(
             "rejected {} from disallowed origin {}",
             parsed.t,
@@ -393,17 +500,18 @@ pub async fn lb_bridge(
             "lb_bridge: message '{}' rejected from disallowed origin",
             parsed.t
         ));
-    }
-    let expected_nonce = hub.current_nonce();
-    if !nonce_matches(&expected_nonce, parsed.nonce.as_deref()) {
-        hub.note(format!(
-            "rejected {} with missing/stale mount nonce",
-            parsed.t
-        ));
-        return Err(format!(
-            "lb_bridge: message '{}' rejected (bad or missing nonce)",
-            parsed.t
-        ));
+    } else {
+        let expected_nonce = hub.current_nonce();
+        if !nonce_matches(&expected_nonce, parsed.nonce.as_deref()) {
+            hub.note(format!(
+                "rejected {} with missing/stale mount nonce",
+                parsed.t
+            ));
+            return Err(format!(
+                "lb_bridge: message '{}' rejected (bad or missing nonce)",
+                parsed.t
+            ));
+        }
     }
     match parsed.t.as_str() {
         "hello" => {
@@ -603,6 +711,55 @@ pub async fn lb_bridge(
             ));
             Ok(Value::Null)
         }
+        // A6: the managed sign-in popup protocol. These arms are only
+        // reachable from the popup label (POPUP_TYPES routing above); a
+        // provider page cannot send them and a popup page cannot send
+        // anything else. Metadata only: the popup's own URL origin is used
+        // for the relay, never the page-claimed source_origin.
+        "popup_close" => {
+            hub.note("popup_close".into());
+            crate::webprov::popup_close_requested(&webview.app_handle().clone());
+            Ok(Value::Null)
+        }
+        "open_popup" => {
+            let target = parsed
+                .url
+                .clone()
+                .ok_or("lb_bridge: open_popup missing url")?;
+            hub.note(format!(
+                "open_popup {}",
+                safe_url_origin(&target)
+            ));
+            crate::webprov::popup_open_requested(&webview.app_handle().clone(), &target);
+            Ok(Value::Null)
+        }
+        "popup_relay" => match parsed.kind.as_deref() {
+            Some("message") => {
+                hub.note(format!(
+                    "popup_relay message claimed_origin={}",
+                    bounded_note(parsed.source_origin.as_deref().unwrap_or_default())
+                ));
+                let data = parsed.data.clone().unwrap_or(Value::Null);
+                crate::webprov::popup_relay_message(&webview, data);
+                Ok(Value::Null)
+            }
+            Some("navigate") => {
+                let target = parsed
+                    .url
+                    .clone()
+                    .ok_or("lb_bridge: popup_relay navigate missing url")?;
+                hub.note(format!(
+                    "popup_relay navigate {}",
+                    safe_url_origin(&target)
+                ));
+                crate::webprov::popup_relay_navigate(&webview.app_handle().clone(), &target);
+                Ok(Value::Null)
+            }
+            other => Err(format!(
+                "lb_bridge: popup_relay has invalid kind '{}'",
+                other.unwrap_or("?")
+            )),
+        },
         // ALLOWED_TYPES check above makes this arm unreachable; keep for safety.
         other => Err(format!("lb_bridge: unknown message type '{other}'")),
     }
@@ -697,6 +854,67 @@ mod tests {
         assert!(!hub.origin_allowed(&tauri::Url::parse("https://evil.example/").unwrap(), false));
         hub.clear_origin();
         assert!(!hub.origin_allowed(&tauri::Url::parse("https://chatgpt.com/").unwrap(), false));
+    }
+
+    /// A6: the sign-in popup speaks ONLY the popup protocol, and only the
+    /// two provider surfaces speak at all. The popup and provider type sets
+    /// are disjoint, so a captured popup page can never forge provider
+    /// traffic even if it guesses a nonce.
+    #[test]
+    fn the_sign_in_popup_speaks_only_the_popup_protocol() {
+        assert_eq!(
+            POPUP_TYPES,
+            &["popup_close", "open_popup", "popup_relay"]
+        );
+        assert_eq!(types_for_label("provider"), Some(ALLOWED_TYPES));
+        assert_eq!(
+            types_for_label(crate::webprov::POPUP_LABEL),
+            Some(POPUP_TYPES)
+        );
+        assert_eq!(types_for_label("ui"), None);
+        assert_eq!(types_for_label("main"), None);
+        assert_eq!(types_for_label("provider-popup-typo"), None);
+        for provider_type in ALLOWED_TYPES {
+            assert!(
+                !POPUP_TYPES.contains(provider_type),
+                "the popup must not be able to send provider type '{provider_type}'"
+            );
+        }
+        for popup_type in POPUP_TYPES {
+            assert!(
+                !ALLOWED_TYPES.contains(popup_type),
+                "the provider page must not be able to send popup type '{popup_type}'"
+            );
+        }
+    }
+
+    /// A6: the popup nonce and origin policy are separate from the provider
+    /// mount's, and closing the popup revokes only the popup's.
+    #[test]
+    fn popup_nonce_and_origin_are_separate_from_the_provider_mount() {
+        let hub = BridgeHub::default();
+        hub.set_origin("https://chatgpt.com", "chatgpt.com", &["accounts.google.com".into()]);
+        hub.set_popup_origin("https://chatgpt.com", "chatgpt.com", &["accounts.google.com".into()]);
+        let popup_nonce = hub.new_popup_nonce();
+        let mount_nonce = hub.new_nonce();
+        assert_ne!(popup_nonce, mount_nonce, "popup and mount nonces are distinct");
+        // The popup origin accepts sign-in hosts; the provider mount's
+        // primary-only check does not.
+        assert!(hub.popup_origin_allowed(&tauri::Url::parse("https://accounts.google.com/x").unwrap()));
+        assert!(!hub.primary_origin_allowed(&tauri::Url::parse("https://accounts.google.com/x").unwrap()));
+        // Both accept the primary host.
+        assert!(hub.popup_origin_allowed(&tauri::Url::parse("https://chatgpt.com/").unwrap()));
+        // Revoking the popup leaves the provider mount fully intact.
+        hub.clear_popup();
+        assert!(!hub.popup_origin_allowed(&tauri::Url::parse("https://accounts.google.com/x").unwrap()));
+        assert_eq!(hub.current_popup_nonce(), "");
+        assert!(hub.primary_origin_allowed(&tauri::Url::parse("https://chatgpt.com/").unwrap()));
+        assert_ne!(hub.current_nonce(), "");
+        // And revoking the provider origin does not grant the popup anything.
+        hub.set_popup_origin("https://chatgpt.com", "chatgpt.com", &["accounts.google.com".into()]);
+        hub.clear_origin();
+        assert!(!hub.origin_allowed(&tauri::Url::parse("https://chatgpt.com/").unwrap(), false));
+        assert!(hub.popup_origin_allowed(&tauri::Url::parse("https://chatgpt.com/").unwrap()));
     }
 
     #[test]
