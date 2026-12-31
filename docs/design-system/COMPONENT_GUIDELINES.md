@@ -516,3 +516,33 @@ Settings), `.developer-mode` overlay.
 | Toasts | `.toast` via `toast(...)` |
 
 If a new component is needed, first check that it does not duplicate one of these families.
+
+---
+
+## 15. Applied remakes (Verified v4.8.0)
+
+Surfaces added by applying the approved remake mockups; each reuses the
+families above with `--v-*` tokens only.
+
+- **Task Manager (Resource Monitor) section tabs** — `.task-manager-tabs`
+  follows the Data Controls nav contract (hairline container, accent 16%
+  active tint), one tablist per page with `role="tab"` / `aria-selected` /
+  `aria-controls`. Panels: `.task-manager-panel`; the Console tab embeds the
+  diagnostics pane without re-parenting its styles. Sampler controls use
+  `.task-manager-hbtn` and `.task-manager-seg`; status uses
+  `.task-manager-strip` + `.task-manager-chip` (ok / warn / limited).
+- **Splash boot stepper** — `.bstep` rows (done / active / pending states) in
+  the standalone splash document, with the eight-petal brand flower, a
+  version chip and the failure card; Verde values live in `splash.css`
+  because the splash window has no `#app` shell.
+- **Mode selection cards** — `.mode-choice-ttl-row` adds the 34px icon tile
+  (`--v-mint` + `--v-mint-line`) and `.mode-choice-go` arrow to the existing
+  `.mode-choice` family.
+- **Study Mode interface choice** — Settings → Appearance
+  `.study-interface-option` cards with layout previews; the "new" value adds
+  `data-study-interface="new"` on the Study surface and merges the assistant
+  panel tabs to Ask / Notes / Info (`.study-aside-info` stack). Classic is the
+  default and keeps the five tabs.
+- **Release History body structure** — `.release-note` (merged status
+  blockquote lines), `.release-subhead` and inline `code` styling render the
+  verbatim changelog text with Verde styling; words are never rewritten.

@@ -46,6 +46,8 @@ export function GlobalContextMenu({ children }: { children: ComponentChildren })
         { id: "project", label: "Project…", icon: <Icon name="folder" size={15} />, onSelect: () => { setPosition(null); void addWorkspace(); } },
         { id: "files", label: "Project files", icon: <Icon name="file" size={15} />, onSelect: () => { setPosition(null); setState({ view: "files" }); } },
         ...(isDesktopPlatform() ? [{ id: "task-manager", label: "Resource Monitor", icon: <Icon name="activity" size={15} />, onSelect: () => { setPosition(null); setState({ view: "task-manager" }); } }] : []),
+        // v4.8.0: the Console Logs entry moved into the Resource Monitor's
+        // Console tab; the right-click menu no longer lists it.
         { id: "browser", label: "Browser", icon: <Icon name="compass" size={15} />, onSelect: () => { setPosition(null); setState({ view: "provider", providerAuthOpen: false }); } },
         { id: "search", label: "Search", icon: <Icon name="search" size={15} />, onSelect: () => { setPosition(null); setState({ view: "search" }); } },
         // v2.6.0: no Checkpoints item here — checkpoints are chat-specific and

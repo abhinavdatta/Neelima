@@ -43,6 +43,10 @@ export interface CustomCombination {
 /** Appearance is deliberately independent of `theme`: choosing a palette must
  *  not reset the user's light/dark/system preference, and glow is independent
  *  of both. */
+/** Study Mode interface choice. "classic" keeps the shipped layout; "new"
+ *  merges the assistant tabs to Ask / Notes / Info (v4.8.0 mockup). */
+export type StudyInterface = "classic" | "new";
+
 export interface AppearanceSettings {
   palette: ColorPalette;
   combination: string;
@@ -60,6 +64,8 @@ export interface AppearanceSettings {
   aurora_style?: AuroraStyle;
   /** Aurora brightness scale. Missing on older profiles loads as "normal". */
   aurora_brightness?: AuroraBrightness;
+  /** Study Mode interface (Settings → Appearance). Missing loads as classic. */
+  study_interface?: StudyInterface;
 }
 export type SoundEventId = "task_complete" | "task_failed" | "task_stopped" | "approval_required" | "timer_alarm";
 /** Chat-event sounds. A choice is "off", "builtin:<tone>" or a plain file

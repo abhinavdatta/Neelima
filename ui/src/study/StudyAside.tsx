@@ -24,6 +24,14 @@ const TABS: { id: StudyRightTab; label: string }[] = [
   { id: "annotations", label: "Annotations" },
 ];
 
+/** The "new" Study interface (Settings → Appearance → Study Mode interface)
+ *  merges Details, Related and Annotations into one Info tab. */
+const TABS_NEW: { id: StudyRightTab; label: string }[] = [
+  { id: "ask", label: "Ask" },
+  { id: "notes", label: "Notes" },
+  { id: "details", label: "Info" },
+];
+
 const EXAMPLE_PROMPTS = [
   "Explain this document simply.",
   "Make five practice questions from it.",
@@ -65,6 +73,7 @@ export function StudyAside({
   onOpenWebWindow,
   screenshots = [],
   onRemoveScreenshot,
+  newInterface = false,
 }: {
   data: StudyData;
   document: StudyDocument | null;
@@ -99,6 +108,8 @@ export function StudyAside({
   /** Screenshots captured in Study Mode, shown as a preview until sent. */
   screenshots?: ScreenshotDraft[];
   onRemoveScreenshot?: (id: string) => void;
+  /** "new" merges Details/Related/Annotations into one Info tab. */
+  newInterface?: boolean;
 }) {
   const [question, setQuestion] = useState("");
   const menu = useStudyMenu();
@@ -171,16 +182,97 @@ export function StudyAside({
     }
   };
 
+  // The "new" interface maps the merged ids onto one Info tab, so a stored
+  // Details/Related/Annotations selection still resolves while merging.
+  const merged = newInterface && (tab === "details" || tab === "related" || tab === "annotations");
+  const activeTab = merged ? "info" : tab;
+  // Shared pane bodies: the classic tabs render them one at a time; the
+  // "new" interface stacks them under the single Info tab.
+  const detailsBody = <div class="study-aside-body">
+          {document ? (
+            <dl class="study-details">
+              <dt>Title</dt><dd>{document.title}</dd>
+              <dt>Subject</dt><dd>{subjectName || "No subject"}</dd>
+              <dt>Type</dt><dd>{formatLabel(documentFormat(document))}</dd>
+              {document.kind === "pdf" ? (<><dt>Pages</dt><dd>{document.pages > 0 ? document.pages : "Not opened yet"}</dd></>) : null}
+              {document.sourceName ? (<><dt>File</dt><dd>{document.sourceName}</dd></>) : null}
+              <dt>Text</dt><dd>{document.text ? `${document.text.length.toLocaleString()} characters` : "No selectable text"}</dd>
+              <dt>Added</dt><dd>{new Date(document.addedAt).toLocaleDateString()}</dd>
+              <dt>Cards</dt><dd>{relatedCards.length === 1 ? "1 card" : `${relatedCards.length} cards`}</dd>
+            </dl>
+          ) : (
+            <p class="study-empty">Open a file to see its details.</p>
+          )}
+        </div>;
+  const relatedBody = <div class="study-aside-body">
+          {document ? (
+            <>
+              <p class="study-aside-lede">
+                {relatedCards.length === 0 ? "No cards for this subject yet." : `${relatedCards.length === 1 ? "1 card" : `${relatedCards.length} cards`} in ${subjectName || "this subject"}.`}
+              </p>
+              {subjectCards.length > 0 ? (
+                <div class="study-related-actions">
+                  <button type="button" class="study-primary" onClick={() => onPractice(document.subjectId, "due")}>
+                    Practice cards
+                  </button>
+                  <button type="button" class="ghost" onClick={onOpenLibrary}>Manage in Library</button>
+                </div>
+              ) : (
+                <button type="button" class="ghost" onClick={onOpenLibrary}>Add cards in Library</button>
+              )}
+              {relatedCards.length > 0 ? (
+                <ul class="study-related-list">
+                  {relatedCards.slice(0, 12).map((card) => {
+                    const actions = cardMenuActions(menuDeps, card);
+                    return (
+                      <li
+                        class="study-menu-row"
+                        key={card.id}
+                        onContextMenu={(event: any) => openContext(event, `aside:card:${card.id}`, card.front, actions)}
+                        onKeyDown={(event: any) => onRowKey(event, `aside:card:${card.id}`, card.front, actions)}
+                      >
+                        <div class="study-related-card-main">
+                          <b>{card.front}</b>
+                          <p>{card.back}</p>
+                        </div>
+                        <StudyMenuTrigger
+                          menuKey={`aside:card:${card.id}`}
+                          label={card.front}
+                          getRequest={() => ({ title: card.front, actions })}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
+            </>
+          ) : (
+            <p class="study-empty">Open a file to see the cards and materials linked to it.</p>
+          )}
+        </div>;
+  const annotationsBody = <div class="study-aside-body">
+          {document ? (
+            <>
+              <p class="study-aside-lede">Highlights for “{document.title}”.</p>
+              <p class="study-empty">
+                You can select and copy text in the document. Saved highlights are not available yet; use the Notes tab to keep a quote or a page, slide or cell reference.
+              </p>
+            </>
+          ) : (
+            <p class="study-empty">Open a file to see its highlights.</p>
+          )}
+        </div>;
+
   return (
     <aside class="study-aside" aria-label="Study panel">
       <div class="settings-subtabs study-aside-tabs" role="tablist" aria-label="Study panel sections">
-        {TABS.map((item) => (
+        {(newInterface ? TABS_NEW : TABS).map((item) => (
           <button
             key={item.id}
             type="button"
             role="tab"
-            aria-selected={tab === item.id}
-            class={tab === item.id ? "active" : ""}
+            aria-selected={activeTab === item.id}
+            class={activeTab === item.id ? "active" : ""}
             onClick={() => onTab(item.id)}
           >
             {item.label}
@@ -478,86 +570,20 @@ export function StudyAside({
         </div>
       ) : null}
 
-      {tab === "details" ? (
-        <div class="study-aside-body">
-          {document ? (
-            <dl class="study-details">
-              <dt>Title</dt><dd>{document.title}</dd>
-              <dt>Subject</dt><dd>{subjectName || "No subject"}</dd>
-              <dt>Type</dt><dd>{formatLabel(documentFormat(document))}</dd>
-              {document.kind === "pdf" ? (<><dt>Pages</dt><dd>{document.pages > 0 ? document.pages : "Not opened yet"}</dd></>) : null}
-              {document.sourceName ? (<><dt>File</dt><dd>{document.sourceName}</dd></>) : null}
-              <dt>Text</dt><dd>{document.text ? `${document.text.length.toLocaleString()} characters` : "No selectable text"}</dd>
-              <dt>Added</dt><dd>{new Date(document.addedAt).toLocaleDateString()}</dd>
-              <dt>Cards</dt><dd>{relatedCards.length === 1 ? "1 card" : `${relatedCards.length} cards`}</dd>
-            </dl>
-          ) : (
-            <p class="study-empty">Open a file to see its details.</p>
-          )}
-        </div>
-      ) : null}
+      {activeTab === "details" ? <div class="study-aside-body">{detailsBody}</div> : null}
 
-      {tab === "related" ? (
-        <div class="study-aside-body">
-          {document ? (
-            <>
-              <p class="study-aside-lede">
-                {relatedCards.length === 0 ? "No cards for this subject yet." : `${relatedCards.length === 1 ? "1 card" : `${relatedCards.length} cards`} in ${subjectName || "this subject"}.`}
-              </p>
-              {subjectCards.length > 0 ? (
-                <div class="study-related-actions">
-                  <button type="button" class="study-primary" onClick={() => onPractice(document.subjectId, "due")}>
-                    Practice cards
-                  </button>
-                  <button type="button" class="ghost" onClick={onOpenLibrary}>Manage in Library</button>
-                </div>
-              ) : (
-                <button type="button" class="ghost" onClick={onOpenLibrary}>Add cards in Library</button>
-              )}
-              {relatedCards.length > 0 ? (
-                <ul class="study-related-list">
-                  {relatedCards.slice(0, 12).map((card) => {
-                    const actions = cardMenuActions(menuDeps, card);
-                    return (
-                      <li
-                        class="study-menu-row"
-                        key={card.id}
-                        onContextMenu={(event: any) => openContext(event, `aside:card:${card.id}`, card.front, actions)}
-                        onKeyDown={(event: any) => onRowKey(event, `aside:card:${card.id}`, card.front, actions)}
-                      >
-                        <div class="study-related-card-main">
-                          <b>{card.front}</b>
-                          <p>{card.back}</p>
-                        </div>
-                        <StudyMenuTrigger
-                          menuKey={`aside:card:${card.id}`}
-                          label={card.front}
-                          getRequest={() => ({ title: card.front, actions })}
-                        />
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </>
-          ) : (
-            <p class="study-empty">Open a file to see the cards and materials linked to it.</p>
-          )}
-        </div>
-      ) : null}
+      {activeTab === "related" ? <div class="study-aside-body">{relatedBody}</div> : null}
 
-      {tab === "annotations" ? (
-        <div class="study-aside-body">
-          {document ? (
-            <>
-              <p class="study-aside-lede">Highlights for “{document.title}”.</p>
-              <p class="study-empty">
-                You can select and copy text in the document. Saved highlights are not available yet; use the Notes tab to keep a quote or a page, slide or cell reference.
-              </p>
-            </>
-          ) : (
-            <p class="study-empty">Open a file to see its highlights.</p>
-          )}
+      {activeTab === "annotations" ? <div class="study-aside-body">{annotationsBody}</div> : null}
+
+      {activeTab === "info" ? (
+        <div class="study-aside-body study-aside-info">
+          <h4 class="study-info-head">Details</h4>
+          {detailsBody}
+          <h4 class="study-info-head">Cards and materials</h4>
+          {relatedBody}
+          <h4 class="study-info-head">Highlights</h4>
+          {annotationsBody}
         </div>
       ) : null}
     </aside>

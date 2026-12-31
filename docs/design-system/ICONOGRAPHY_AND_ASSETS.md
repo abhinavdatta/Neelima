@@ -36,7 +36,15 @@ rules for future assets clearly marked.
 `send`, `move`, `refresh`, `chevron-left`, `chevron-right`, `arrow-left`, `clock`, `check`,
 `alert`, `mail`, `compass`, `info`, `file`, `shield`, `activity`, `undo`, `redo`, `wrap`,
 `save`, `edit`, `copy`, `menu`, `lock`, `play`, `files`, `git-branch`, `blocks`,
-`panel-left-close`, `panel-left-open`, `pin`, `pin-off`, `chat`.
+`panel-left-close`, `panel-left-open`, `pin`, `pin-off`, `chat`,
+`chevron-up`, `chevron-down`, `paperclip`, `minus`, `download`, `keyboard`,
+`image`, `camera`, `scissors`, `pen`, `circle`, `rectangle`, `eraser`,
+`highlighter`, `text`, `arrow`, `cpu`, `drive`, `list`, `globe`, `pause`, `book`.
+
+**Verified v4.8.0 additions:** `cpu`, `drive`, `list`, `globe` and `pause`
+were added for the Task Manager remake section tabs and sampler controls, and
+`book` for the Study Mode interface setting; all six follow the shared 24
+grid / 1.7 stroke contract.
 
 ### Icon rules for new UI
 

@@ -6,10 +6,11 @@
 // persistent, searchable history across past conversations requires the AIQ-6
 // backend phase to expose stored records; until then this view says so
 // honestly instead of showing an empty table that implies completeness.
-import { useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useState } from "preact/hooks";
 import { Icon } from "../Icon";
 import { useStore } from "../../store";
 import { statusCounts, statusLabel } from "../../aiq/verification";
+import { loadVerificationHistory } from "../../aiq/store";
 import type { VerificationStatus } from "../../aiq/types";
 
 const STATUS_CLASS: Record<VerificationStatus, string> = {
@@ -25,6 +26,7 @@ const STATUS_CLASS: Record<VerificationStatus, string> = {
 export function QualityCenterPane() {
   const s = useStore();
   const [query, setQuery] = useState("");
+  useEffect(() => { void loadVerificationHistory(); }, []);
   const counts = useMemo(() => statusCounts(s.aiqRecords), [s.aiqRecords]);
   const q = query.trim().toLowerCase();
   const rows = useMemo(() => {

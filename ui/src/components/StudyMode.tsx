@@ -1599,7 +1599,12 @@ function StudyModeSurface({
   }
 
   return (
-    <main class="study-mode-surface" aria-label="Study Mode" data-study-route={view}>
+    <main
+      class="study-mode-surface"
+      aria-label="Study Mode"
+      data-study-route={view}
+      data-study-interface={store.settings?.appearance?.study_interface === "new" ? "new" : "classic"}
+    >
       <header class="mode-surface-header">
         <div class="mode-drag-region" data-tauri-drag-region aria-hidden="true" />
         <div class="mode-brand">
@@ -2074,6 +2079,7 @@ function StudyModeSurface({
             document={activeDocument}
             subjectName={activeSubjectForDoc?.name ?? ""}
             tab={rightTab}
+            newInterface={store.settings?.appearance?.study_interface === "new"}
             onTab={setRightTab}
             conversation={activeConversation}
             onNewChat={newChat}

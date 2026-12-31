@@ -45,6 +45,7 @@ import {
   withCustomCombination,
   withGlow,
   withPalette,
+  withStudyInterface,
   withThemeMode,
 } from "../appearance";
 import { SkillsPanel } from "./SkillsPanel";
@@ -980,6 +981,33 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             <div>
               <p class="palette-option-note">Current: {appearance.aurora_enabled === false ? "Off" : "On"} · {appearance.aurora_style === "bloom" ? "Bloom" : "Waves"} · {appearance.aurora_speed === "calm" ? "Calm" : appearance.aurora_speed === "lively" ? "Lively" : "Normal"} speed · {appearance.aurora_brightness === "dim" ? "Dim" : appearance.aurora_brightness === "bright" ? "Bright" : "Normal"} brightness.</p>
               <button type="button" class="ghost" onClick={() => setAppearanceSubTab("aurora")}>{t("appearance.openAuroraSettings")}</button>
+            </div>
+          </div>
+
+          <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="book" size={15} /></span>
+              <div class="opt-card-copy"><h4>Study Mode interface</h4><p>Choose the Study Mode layout. Applies the next time Study Mode opens — no restart, and stored files, notes and cards are untouched.</p></div>
+            </div>
+            <div class="study-interface-options" role="group" aria-label="Study Mode interface">
+              {([
+                { id: "classic" as const, label: "Classic", description: "Today's layout: five assistant panel tabs and the full reader bar." },
+                { id: "new" as const, label: "New", description: "The panel keeps Ask / Notes / Info — Details, Related and Annotations merge into Info — with compacted reader chrome." },
+              ]).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  class={`study-interface-option ${option.id} ${(appearance.study_interface ?? "classic") === option.id ? "selected" : ""}`}
+                  aria-pressed={(appearance.study_interface ?? "classic") === option.id}
+                  onClick={() => save(withStudyInterface(draft, option.id))}
+                >
+                  <span class="study-interface-diagram" aria-hidden="true">
+                    <i class="si-a" /><i class="si-b" /><i class={option.id === "new" ? "si-c si-c-new" : "si-c"} />
+                  </span>
+                  <b>{option.label}</b>
+                  <small>{option.description}</small>
+                </button>
+              ))}
             </div>
           </div>
 

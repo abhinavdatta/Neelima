@@ -396,6 +396,31 @@ export const cmd = {
   /** AIQ-6: cross-session verification history. */
   aiqVerificationHistory: () =>
     invoke<{ records: import("./aiq/types").VerificationRecord[] }>("aiq_verification_history"),
+  /** AIQ-5: raw usage events + pricing + budget for a period. The UI builds
+   *  the summary itself from the tested `aiq/usage.ts` aggregation. */
+  usage_summary: (period: string) =>
+    invoke<unknown>("usage_summary", { period }),
+  /** AIQ-7 repair decisions (the UI passes the conversation that owns the card). */
+  aiq_repair_propose: (proposal: import("./aiq/types").RepairProposal, conversationId: string) =>
+    invoke<import("./aiq/types").RepairProposal>("aiq_repair_propose", { proposal, conversationId }),
+  aiq_repair_approve: (id: string, conversationId: string) =>
+    invoke<import("./aiq/types").RepairProposal>("aiq_repair_approve", { id, conversationId }),
+  aiq_repair_decline: (id: string, conversationId: string) =>
+    invoke<import("./aiq/types").RepairProposal>("aiq_repair_decline", { id, conversationId }),
+  aiq_repair_outcome_from_verification: (verificationId: string, conversationId: string) =>
+    invoke<import("./aiq/types").RepairOutcome[]>("aiq_repair_outcome_from_verification", { verificationId, conversationId }),
+  /** AIQ-5 pricing store (user-declared entries; historical versions kept). */
+  aiq_pricing_set: (entry: unknown) =>
+    invoke<unknown>("aiq_pricing_set", { entry }),
+  aiq_pricing_list: () =>
+    invoke<{ entries: unknown[] }>("aiq_pricing_list"),
+  /** AIQ-6 / AIQ-7 command aliases used by the AIQ feature detection. */
+  aiq_verification_start: (args: { subject: string; conversationId: string }) =>
+    invoke<string>("aiq_verification_start", args),
+  aiq_verification_cancel: (id: string) =>
+    invoke<boolean>("aiq_verification_cancel", { id }),
+  aiq_verification_history: () =>
+    invoke<{ records: import("./aiq/types").VerificationRecord[] }>("aiq_verification_history"),
   checkpoints: () => invoke<CheckpointRecord[]>("ui_checkpoint_list"),
   checkpointCreate: (label: string) =>
     invoke<CheckpointRecord>("ui_checkpoint_create", { label }),

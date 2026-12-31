@@ -310,6 +310,12 @@ pub struct AppearanceSettings {
     /// profiles without this field load as normal through the struct default.
     #[serde(default, deserialize_with = "deserialize_aurora_brightness")]
     pub aurora_brightness: AuroraBrightness,
+    /// Study Mode interface choice (Settings → Appearance → Study Mode
+    /// interface). "classic" keeps the shipped layout; "new" merges the
+    /// assistant tabs to Ask / Notes / Info and compacts the reader chrome.
+    /// Missing on older profiles loads as classic through the None default.
+    #[serde(default)]
+    pub study_interface: Option<String>,
 }
 
 impl Default for AppearanceSettings {
@@ -324,6 +330,7 @@ impl Default for AppearanceSettings {
             aurora_speed: AuroraSpeed::Normal,
             aurora_style: AuroraStyle::Waves,
             aurora_brightness: AuroraBrightness::Normal,
+            study_interface: None,
         }
     }
 }
@@ -1085,6 +1092,11 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
     if let Some(color) = &next.appearance.wallpaper_color {
         if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("appearance.wallpaper_color must be a six-digit hex color".into());
+        }
+    }
+    if let Some(interface) = &next.appearance.study_interface {
+        if interface != "classic" && interface != "new" {
+            return Err("appearance.study_interface must be \"classic\" or \"new\"".into());
         }
     }
     if !REFRESHED_COMBINATIONS.contains(&next.appearance.combination.as_str())
@@ -1912,6 +1924,19 @@ mod tests {
             assert!(persisted.contains(json));
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn study_interface_defaults_to_classic_and_validates_choices() {
+        assert_eq!(Settings::default().appearance.study_interface, None);
+        let mut settings = Settings::default();
+        settings.appearance.study_interface = Some("new".into());
+        assert!(validate_settings(&settings).is_ok());
+        settings.appearance.study_interface = Some("compact".into());
+        assert!(validate_settings(&settings).is_err());
+        let file = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe", "study_interface": "new" } }"#;
+        let loaded: Settings = serde_json::from_str(file).unwrap();
+        assert_eq!(loaded.appearance.study_interface.as_deref(), Some("new"));
     }
 
     #[test]

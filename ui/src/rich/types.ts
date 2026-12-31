@@ -2,6 +2,7 @@
 // browser/API/local providers and Study Mode. Provider adapters map their real
 // payloads into these blocks; renderers never need to know the provider.
 import { parseMarkdown, type MarkdownBlock } from "../chatMarkdown";
+import { looksLikeSvg } from "./sanitize";
 
 export const RICH_SCHEMA_VERSION = 1 as const;
 
@@ -262,7 +263,7 @@ export function normalizeAssistantMessage(text: string, options: NormalizeOption
       if (ast.type === "code") {
         const lang = (ast.lang || "").toLowerCase();
         const trimmed = ast.text.trim();
-        if (lang === "svg" && /^<svg[\s>]/i.test(trimmed)) {
+        if ((lang === "svg" || lang === "xml" || lang === "image/svg+xml") && looksLikeSvg(ast.text)) {
           blocks.push({ ...base, type: "svg", svgSource: ast.text });
           return;
         }
@@ -354,8 +355,10 @@ export function normalizeStoredMessage(raw: any, fallback: { id?: string; role?:
       createdAt: typeof raw.createdAt === "number" ? raw.createdAt : undefined,
     };
   }
-  const role = fallback.role ?? "assistant";
+  const role = fallback.role ?? (raw && (raw.role === "user" || raw.role === "system") ? raw.role : "assistant");
+  const text = fallback.text ?? (raw && typeof raw.text === "string" ? raw.text : "");
+  const messageId = fallback.id ?? (raw && typeof raw.id === "string" ? raw.id : undefined);
   return role === "user"
-    ? normalizeUserMessage(fallback.text ?? "", [], { messageId: fallback.id })
-    : normalizeAssistantMessage(fallback.text ?? "", { messageId: fallback.id, source: "assistant" });
+    ? normalizeUserMessage(text, [], { messageId })
+    : normalizeAssistantMessage(text, { messageId, source: "assistant" });
 }

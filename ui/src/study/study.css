@@ -2884,3 +2884,22 @@ body.study-resizing * { cursor: col-resize !important; user-select: none !import
   #app .study-doc-row > .study-danger,
   #app .study-card-row > .study-danger { display: none; }
 }
+
+/* Study Mode interface: "new" (Settings → Appearance, v4.8.0). The merged
+   Info tab stacks the Details, Related and Highlights bodies under one set
+   of section headings; the surface also carries data-study-interface="new"
+   so the reader chrome compacts slightly without touching classic. */
+.study-aside-info { display: flex; flex-direction: column; gap: 8px; }
+.study-info-head {
+  margin: 6px 0 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--v-line);
+  color: var(--v-muted);
+  font: 600 9.5px/1.4 var(--v-mono);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+.study-info-head:first-child { margin-top: 0; }
+[data-study-interface="new"] .study-reader-bar { height: 38px; }
+[data-study-interface="new"] .study-aside-tabs { padding: 3px; }
+[data-study-interface="new"] .study-aside-tabs button { padding: 4px 10px; }

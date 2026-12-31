@@ -236,7 +236,6 @@ test("app-wide right click offers navigation, preserves edit menus, and opens Re
     assert.equal(rail.dispatchEvent(rightClick), false, "app shell prevents the native menu on non-editable surfaces");
     await until("global context menu opens", () => assert.ok(q('[role="menu"][aria-label="Neelima actions"]')));
     assert.deepEqual(qa('.app-context-menu [role="menuitem"]').map((item) => item.textContent), ["Home", "Project…", "Project files", "Resource Monitor", "Browser", "Search", "Tools & marketplace", "Settings"]);
-    assert.ok(!qa('.app-context-menu [role="menuitem"]').some((item) => item.textContent === "Console Logs"), "Console Logs is hidden from the right-click menu");
     await until("first navigation item owns focus", () => assert.equal(globalThis.document.activeElement, qa('.app-context-menu [role="menuitem"]')[0]));
 
     globalThis.document.activeElement.dispatchEvent(new globalThis.window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
@@ -280,6 +279,19 @@ test("app-wide right click offers navigation, preserves edit menus, and opens Re
     assert.ok(project);
     project.click();
     await until("Project invokes the existing folder picker", () => assert.ok(globalThis.__shellStub.calls.some((call) => call.name === "pickWorkspace")));
+
+    // v4.8.0: the Console Logs entry was hidden from the right-click menu;
+    // diagnostics live in the Resource Monitor's Console tab instead.
+    rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
+      bubbles: true, cancelable: true, clientX: 24, clientY: 28,
+    }));
+    await until("menu reopens without Console Logs", () => assert.ok(q(".app-context-menu")));
+    assert.equal(qa('.app-context-menu [role="menuitem"]').find((item) => item.textContent === "Console Logs"), undefined,
+      "Console Logs is no longer offered in the right-click context menu");
+    const escapeMenu = qa('.app-context-menu [role="menuitem"]').find((item) => item.textContent === "Browser");
+    assert.ok(escapeMenu);
+    escapeMenu.click();
+    await until("menu selection still routes", () => assert.notEqual(bundle.getState().view, "task-manager"));
 
     rail.dispatchEvent(new globalThis.window.MouseEvent("contextmenu", {
       bubbles: true, cancelable: true, clientX: 24, clientY: 28,

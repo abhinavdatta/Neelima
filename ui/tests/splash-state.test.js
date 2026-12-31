@@ -44,3 +44,15 @@ test("completed failure handoff is not shown as a splash error and stale snapsho
   assert.equal(projectStartupSnapshot(snapshot({ sequence: 4 }), 4), null);
   assert.equal(projectStartupSnapshot(snapshot({ sequence: 3 }), 4), null);
 });
+
+test("the boot stepper mirrors the real startup phases", () => {
+  const labels = () => projectStartupSnapshot(snapshot()).steps.map((step) => step.label);
+  assert.deepEqual(labels(), ["Initializing core", "Preparing the application window", "Loading your workspace"]);
+  const states = (phase) => projectStartupSnapshot(snapshot({ phase })).steps.map((step) => step.state);
+  assert.deepEqual(states("initializing"), ["active", "pending", "pending"]);
+  assert.deepEqual(states("native_ready"), ["done", "active", "pending"]);
+  assert.deepEqual(states("main_loading"), ["done", "active", "pending"]);
+  assert.deepEqual(states("booting"), ["done", "done", "active"]);
+  assert.deepEqual(states("ready"), ["done", "done", "done"]);
+  assert.deepEqual(states("failed"), ["pending", "pending", "pending"]);
+});

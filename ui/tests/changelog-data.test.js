@@ -97,24 +97,26 @@ test("historical releases are classified as released, newest first", () => {
   // (AIQ-4 consent enforcement) = 44, v4.0.0 (AIQ-5 usage/cost backend,
   // major rollover per the phase mapping) = 45, v4.2.0 (AIQ-6 in-chat
   // verification engine) = 46, v4.4.0 (AIQ-7 controlled repair) = 47,
-  // v4.6.0 (AIQ-8 integrated acceptance) = 48.
-  assert.equal(released.length, 48);
-  assert.equal(released[0].version, "v4.6.0");
-  assert.equal(released[1].version, "v4.4.0");
-  assert.equal(released[2].version, "v4.2.0");
-  assert.equal(released[3].version, "v4.0.0");
-  assert.equal(released[4].version, "v3.8.0");
-  assert.equal(released[5].version, "v3.6.0");
-  assert.equal(released[6].version, "v3.4.0");
-  assert.equal(released[7].version, "v3.2.0");
-  assert.equal(released[8].version, "v3.0.0");
-  assert.equal(released[9].version, "v2.11.3");
-  assert.equal(released[10].version, "v2.11.2");
-  assert.equal(released[11].version, "v2.11.1");
-  assert.equal(released[12].version, "v2.11.0");
-  assert.equal(released[13].version, "v2.10.0");
-  assert.equal(released[14].version, "v2.9.0");
-  assert.equal(released[15].version, "v2.8.2");
+  // v4.8.0 (applied remake mockups) = 49.
+  assert.equal(released.length, 49);
+  assert.equal(released[0].version, "v4.8.0");
+  assert.equal(released[1].version, "v4.6.0");
+  assert.equal(released[2].version, "v4.4.0");
+  assert.equal(released[3].version, "v4.2.0");
+  assert.equal(released[4].version, "v4.0.0");
+  assert.equal(released[5].version, "v3.8.0");
+  assert.equal(released[6].version, "v3.6.0");
+  assert.equal(released[7].version, "v3.4.0");
+  assert.equal(released[8].version, "v3.2.0");
+  assert.equal(released[9].version, "v3.0.0");
+  assert.equal(released[10].version, "v2.11.3");
+  assert.equal(released[11].version, "v2.11.2");
+  assert.equal(released[12].version, "v2.11.1");
+  assert.equal(released[13].version, "v2.11.0");
+  assert.equal(released[14].version, "v2.10.0");
+  assert.equal(released[15].version, "v2.9.0");
+  assert.equal(released[16].version, "v2.8.2");
+
   assert.equal(released[released.length - 1].version, "v0.2.53");
   for (const entry of released) {
     assert.match(entry.heading, /^v\d/);

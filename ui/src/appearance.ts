@@ -1,7 +1,7 @@
 // Small, pure appearance helpers shared by Settings and the application shell.
 // Keeping these independent of the DOM lets the palette/mode/glow contract be
 // tested without a browser and keeps the Settings draft logic explicit.
-import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, GlowIntensity, Settings, ThemeMode } from "./types";
+import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, GlowIntensity, Settings, StudyInterface, ThemeMode } from "./types";
 import { normalizeAppearance, resolvedCombination, refreshedColorHex, CUSTOM_COMBINATION_ID } from "./refreshedPalette";
 
 export function appearanceOf(settings: Settings): AppearanceSettings {
@@ -49,6 +49,15 @@ export function withCustomCombination(
       combination: CUSTOM_COMBINATION_ID,
       custom: { ...appearance.custom, ...custom },
     },
+  };
+}
+
+/** Study Mode interface choice is orthogonal to palette and mode. Classic is
+ *  the shipped layout; "new" applies the next time Study Mode opens. */
+export function withStudyInterface(settings: Settings, studyInterface: StudyInterface): Settings {
+  return {
+    ...settings,
+    appearance: { ...appearanceOf(settings), study_interface: studyInterface },
   };
 }
 

@@ -137,7 +137,13 @@ export async function decideRepair(id: string, decision: "approved" | "declined"
   const fn = decision === "approved" ? anyCmd.aiq_repair_approve : anyCmd.aiq_repair_decline;
   if (typeof fn !== "function") return false;
   try {
-    await (fn as (id: string) => Promise<unknown>)(id);
+    const state = getState();
+    const card = state.aiqRepairs.find((c) => c.kind === "proposal" && c.proposal.id === id);
+    const conversationId =
+      (card && card.kind === "proposal" ? card.proposal.conversation_id : null) ??
+      state.taskId ?? state.openTask?.id ?? null;
+    if (!conversationId) return false;
+    await (fn as (id: string, conversationId: string) => Promise<unknown>)(id, conversationId);
     setState((s) => ({
       aiqRepairs: s.aiqRepairs.map((card) =>
         card.kind === "proposal" && card.proposal.id === id
@@ -148,6 +154,26 @@ export async function decideRepair(id: string, decision: "approved" | "declined"
     return true;
   } catch {
     return false;
+  }
+}
+
+/** AIQ-6: load stored verification records (cross-session history) into the
+ *  session registry used by the Quality Center. Feature-detected; a missing
+ *  or failed read leaves the current registry untouched. */
+export async function loadVerificationHistory(): Promise<void> {
+  const anyCmd = cmd as unknown as Record<string, unknown>;
+  if (typeof anyCmd.aiq_verification_history !== "function") return;
+  try {
+    const raw = await (anyCmd.aiq_verification_history as () => Promise<unknown>)();
+    const records = (raw as { records?: unknown })?.records;
+    if (!Array.isArray(records)) return;
+    for (const record of records) {
+      if (record && typeof record === "object" && typeof (record as VerificationRecord).id === "string") {
+        upsertRecord(record as VerificationRecord);
+      }
+    }
+  } catch {
+    // Keep the current registry; never invent records.
   }
 }
 
