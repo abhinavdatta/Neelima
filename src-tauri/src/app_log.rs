@@ -20,6 +20,11 @@ pub const ROTATED_LOG_FILE: &str = "neelima.log.1";
 /// user request. These accumulated without bound before log retention existed.
 pub const REPORT_PREFIX: &str = "neelima-error-report-";
 pub const REPORT_SUFFIX: &str = ".json";
+/// The provider bridge's own delivery trace. It is a diagnostics sink like
+/// the main log, so the retention sweep deletes expired copies too (AIQ-1
+/// Track D: it previously accumulated without expiry). The filename is also
+/// referenced by `bridge.rs`, which persists the ring buffer.
+pub const BRIDGE_LOG_FILE: &str = "provider-bridge.log";
 /// Default automatic expiry: diagnostic logs and local error reports older
 /// than this many days are deleted at startup and hourly afterwards.
 pub const DEFAULT_LOG_RETENTION_DAYS: u32 = 14;
@@ -389,6 +394,7 @@ pub fn is_deletable_log_file(name: &str) -> bool {
 
 fn is_log_expiry_file(name: &str) -> bool {
     name == ROTATED_LOG_FILE
+        || name == BRIDGE_LOG_FILE
         || (name.starts_with(REPORT_PREFIX) && name.ends_with(REPORT_SUFFIX))
 }
 
@@ -677,7 +683,10 @@ fn safe_area(area: &str) -> String {
         .collect()
 }
 
-fn redact(value: &str) -> String {
+/// Redact credential-bearing fragments from one log line. `pub(crate)` so
+/// other diagnostics sinks (the provider bridge log) apply the same policy
+/// instead of persisting raw page-controlled strings (AIQ-1 Track D).
+pub(crate) fn redact(value: &str) -> String {
     let rules = REDACTORS.get_or_init(|| {
         [
             (r#"(?i)(api[_ -]?key|authorization|access[_ -]?token|refresh[_ -]?token|password|secret)\s*[:=]\s*[\"']?[^\s,;\"'}]+"#, "$1=[redacted]"),
@@ -686,6 +695,11 @@ fn redact(value: &str) -> String {
             (r#"(?i)([A-Z]:\\Users\\)[^\\/:*?"<>|\s]+"#, "$1[redacted]"),
             (r"(/Users/)[^/\s]+", "$1[redacted]"),
             (r"(/home/)[^/\s]+", "$1[redacted]"),
+            // Additional vendor key shapes (AIQ-1 Track D): Google AI Studio,
+            // Groq, Hugging Face, Slack bot/user tokens.
+            (r"\b(?:AIza[0-9A-Za-z_-]{30,}|gsk_[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9_-]{10,})\b", "[redacted-key]"),
+            // JSON form: quoted key names whose bare form is already covered.
+            (r#"(?i)"(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|password|secret|token)"\s*:\s*"[^"]*""#, "\"$1\": \"[redacted]\""),
         ]
         .into_iter()
         .filter_map(|(pattern, _)| Regex::new(pattern).ok())
@@ -701,6 +715,8 @@ fn redact(value: &str) -> String {
         (3, "$1[redacted]"),
         (4, "$1[redacted]"),
         (5, "$1[redacted]"),
+        (6, "[redacted-key]"),
+        (7, "\"$1\": \"[redacted]\""),
     ] {
         if let Some(regex) = rules.get(pattern) {
             sanitized = regex.replace_all(&sanitized, replacement).into_owned();
@@ -839,5 +855,36 @@ mod tests {
         // Single-file deletion refuses anything that is not a log asset.
         assert!(delete_log_file("settings.json").is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // AIQ-1 Track D: vendor key shapes and JSON token assignments that the
+    // original rule set missed. The same shapes are mirrored in
+    // ui/src/diagnostics.ts (frontend console capture).
+    #[test]
+    fn redacts_vendor_key_shapes() {
+        assert_eq!(
+            redact("connect AIza0123456789ABCDEFGHIJKLMNOPQRSTUVw please"),
+            "connect [redacted-key] please"
+        );
+        assert_eq!(redact("key=gsk_0123456789abcdefghijklmnop"), "key=[redacted-key]");
+        assert_eq!(redact("hf_0123456789abcdefghijklmnop"), "[redacted-key]");
+        assert_eq!(redact("xoxb-1234567890123-abcdef"), "[redacted-key]");
+        // Short look-alike words are not touched.
+        assert_eq!(redact("token: abc123"), "token=[redacted]");
+        assert_eq!(redact("plain text stays plain"), "plain text stays plain");
+    }
+
+    #[test]
+    fn redacts_json_token_assignments() {
+        assert_eq!(
+            redact("{\"token\": \"abc123def456ghijk\"}"),
+            "{\"token\": \"[redacted]\"}"
+        );
+        assert_eq!(
+            redact("{\"api_key\": \"sk-abc123def456ghi\"}"),
+            "{\"api_key\": \"[redacted]\"}"
+        );
+        // Non-string JSON values are left alone (nothing to leak).
+        assert_eq!(redact("{\"token\": 42}"), "{\"token\": 42}");
     }
 }

@@ -580,21 +580,40 @@ function sanitizeFileName(name: string): string {
 
 /* ---------------------------------- SVG --------------------------------- */
 
+let svgScopeCounter = 0;
+
+function withSvgNamespace(source: string): string {
+  if (/<svg\b[^>]*\bxmlns\s*=/i.test(source)) return source;
+  return source.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+}
+
 function RichSvgBlockView({ block }: { block: RichSvgBlock }) {
-  const result = useMemo(() => sanitizeSvg(block.svgSource), [block.svgSource]);
+  const scopeRef = useRef<string>("");
+  if (!scopeRef.current) scopeRef.current = `s${++svgScopeCounter}`;
+  const result = useMemo(() => sanitizeSvg(block.svgSource, { scope: scopeRef.current }), [block.svgSource]);
   const [view, setView] = useState<"preview" | "source">("preview");
   const [expanded, setExpanded] = useState(false);
+  const [zoom, setZoom] = useState(1);
   const [copied, setCopied] = useState(false);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const save = () => {
-    if (!result.ok || !result.markup) return;
-    const blob = new Blob([result.markup], { type: "image/svg+xml" });
+    if (!result.ok) return;
+    // Save exports the original, unsanitized source: a clean file that keeps
+    // every style, class and viewBox exactly as the author wrote it.
+    const blob = new Blob([withSvgNamespace(block.svgSource)], { type: "image/svg+xml;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "diagram.svg";
+    a.download = `${sanitizeFileName(block.title || "diagram")}.svg`;
+    a.rel = "noopener";
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+  const toggleExpanded = () => {
+    setExpanded((value) => !value);
+    setZoom(1);
   };
   return (
     <div class={`rich-svg ${expanded ? "is-expanded" : ""}`}>
@@ -603,9 +622,9 @@ function RichSvgBlockView({ block }: { block: RichSvgBlock }) {
         <span class="rich-artifact-actions">
           <button type="button" class="rich-mini-btn" aria-pressed={view === "preview"} onClick={() => setView("preview")}>Preview</button>
           <button type="button" class="rich-mini-btn" aria-pressed={view === "source"} onClick={() => setView("source")}>Source</button>
-          <button type="button" class="rich-mini-btn" onClick={() => { copyText(block.svgSource); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>
+          <button type="button" class="rich-mini-btn" aria-label="Copy SVG source" onClick={() => { copyText(block.svgSource); setCopied(true); setTimeout(() => setCopied(false), 1500); }}>{copied ? "Copied" : "Copy"}</button>
           {result.ok && <button type="button" class="rich-mini-btn" onClick={save}>Save SVG</button>}
-          <button type="button" class="rich-mini-btn" aria-expanded={expanded} onClick={() => setExpanded((value) => !value)}>{expanded ? "Collapse" : "Expand"}</button>
+          <button type="button" class="rich-mini-btn" aria-expanded={expanded} onClick={toggleExpanded}>{expanded ? "Collapse" : "Expand"}</button>
         </span>
       </div>
       {view === "source" || !result.ok ? (
@@ -616,7 +635,21 @@ function RichSvgBlockView({ block }: { block: RichSvgBlock }) {
       ) : (
         <>
           {result.error && <div class="rich-artifact-note" role="note">{result.error}</div>}
-          <div class="rich-svg-canvas" ref={hostRef} dangerouslySetInnerHTML={{ __html: result.markup || "" }} />
+          {expanded && (
+            <div class="rich-svg-zoom" role="group" aria-label="SVG zoom">
+              <button type="button" class="rich-mini-btn" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}>−</button>
+              <span class="rich-svg-zoom-value">{Math.round(zoom * 100)}%</span>
+              <button type="button" class="rich-mini-btn" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.25) * 100) / 100))}>+</button>
+              <button type="button" class="rich-mini-btn" onClick={() => setZoom(1)}>Reset zoom</button>
+            </div>
+          )}
+          <div
+            class="rich-svg-canvas"
+            ref={hostRef}
+            data-svg-scope={scopeRef.current}
+            style={{ "--rich-svg-zoom": String(zoom) } as any}
+            dangerouslySetInnerHTML={{ __html: result.markup || "" }}
+          />
         </>
       )}
     </div>

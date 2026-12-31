@@ -5,6 +5,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { setState, toast, useStore } from "../store";
 import { cmd } from "../tauri";
 import type { AppearanceSettings, AuroraBrightness, AuroraSpeed, AuroraStyle, ColorPalette, CustomCombination, GlowIntensity, Settings } from "../types";
+import { BrowserAiSection } from "./aiq/BrowserAiSection";
+import type { BrowserAiSettings } from "../aiq/browserAi";
 import { Icon } from "./Icon";
 import { SegmentedControl } from "./ui/SegmentedControl";
 import { DataControlsPane } from "./DataControlsPane";
@@ -44,6 +46,7 @@ import {
   withCustomCombination,
   withGlow,
   withPalette,
+  withStudyInterface,
   withThemeMode,
 } from "../appearance";
 import { SkillsPanel } from "./SkillsPanel";
@@ -297,6 +300,23 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
       toast("success", ms === 0 ? "Navigation will stay visible." : `Navigation hides after ${ms / 1000} s.`);
     } catch (error) {
       toast("error", `The navigation delay was not saved: ${String(error)}`);
+    }
+  };
+  // Browser AI permissions and policy acknowledgements take effect at once:
+  // the backend gate re-reads them before every send, so a change that waited
+  // for the Save button would still refuse the next browser chat.
+  const applyBrowserAi = async (browserAi: BrowserAiSettings) => {
+    const ackChanged =
+      JSON.stringify(browserAi.policy_ack ?? {}) !== JSON.stringify(draft.browser_ai?.policy_ack ?? {});
+    setDraft((current) => (current ? { ...current, browser_ai: browserAi } : current));
+    if (!s.settings) return;
+    try {
+      const saved = await cmd.settingsSet({ ...s.settings, browser_ai: browserAi });
+      syncedSettings.current = saved;
+      setState({ settings: saved });
+      if (ackChanged) toast("success", "Provider policy acknowledged. Browser sends are allowed when the permissions are on.");
+    } catch (error) {
+      toast("error", `Browser AI settings were not saved: ${String(error)}`);
     }
   };
   // Function declaration (hoisted) so the tab effect above can call it.
@@ -724,7 +744,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
   };
 
   const activeTabLabel = settingsTabs.find((tab) => tab.id === activeTab)?.label ?? t("settings.title");
-  const appVersion = appInfo?.version || "2.11.0";
+  const appVersion = appInfo?.version || "4.6.0";
   const appPlatform = appInfo?.os ? appInfo.os.toUpperCase() : "Desktop";
 
   const moveTab = (event: KeyboardEvent) => {
@@ -981,6 +1001,33 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               <button type="button" class="ghost" onClick={() => setAppearanceSubTab("aurora")}>{t("appearance.openAuroraSettings")}</button>
             </div>
           </div>
+
+          {mode === "study" ? <div class="opt-card opt-card-wide">
+            <div class="opt-card-head">
+              <span class="opt-icon" aria-hidden="true"><Icon name="book" size={15} /></span>
+              <div class="opt-card-copy"><h4>Study Mode interface</h4><p>Choose the Study Mode layout. Applies the next time Study Mode opens — no restart, and stored files, notes and cards are untouched.</p></div>
+            </div>
+            <div class="study-interface-options" role="group" aria-label="Study Mode interface">
+              {([
+                { id: "classic" as const, label: "Classic", description: "Today's layout: five assistant panel tabs and the full reader bar." },
+                { id: "new" as const, label: "New", description: "The panel keeps Ask / Notes / Info — Details, Related and Annotations merge into Info — with compacted reader chrome." },
+              ]).map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  class={`study-interface-option ${option.id} ${(appearance.study_interface ?? "classic") === option.id ? "selected" : ""}`}
+                  aria-pressed={(appearance.study_interface ?? "classic") === option.id}
+                  onClick={() => save(withStudyInterface(draft, option.id))}
+                >
+                  <span class="study-interface-diagram" aria-hidden="true">
+                    <i class="si-a" /><i class="si-b" /><i class={option.id === "new" ? "si-c si-c-new" : "si-c"} />
+                  </span>
+                  <b>{option.label}</b>
+                  <small>{option.description}</small>
+                </button>
+              ))}
+            </div>
+          </div> : null}
 
           {draft.theme === "custom" && appearance.palette === "cosmic" ? <div class="opt-card opt-card-wide">
             <div class="opt-card-head">
@@ -1591,7 +1638,7 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
               <span class="opt-icon" aria-hidden="true"><Icon name="grid" size={15} /></span>
               <div class="opt-card-copy">
                 <h4>{t("safety.browserBridge")}</h4>
-                <p>Let the Neelima browser extension propose file changes from AI chat pages. Off by default: the local listener starts only when this is on, and every proposal still goes through the permission mode above.</p>
+                <p>Let the Neelima browser extension propose file changes from AI chat pages. Off by default: the local listener starts only when this is on, and every proposal still goes through the permission mode above. This toggle is only for the browser extension, not the in-app Browser AI providers.</p>
               </div>
               <button
                 type="button"
@@ -1605,6 +1652,15 @@ export function SettingsModal({ wallpaperColor, mode = "coding" }: { wallpaperCo
             </div>
             <p class="opt-hint">{t("safety.restartAfterChange")}</p>
           </div>
+          {/* AIQ-4: six independent, separately revocable browser AI
+              permissions with subscription detection OFF by default, plus
+              per-provider policy acknowledgement status. Persisted through
+              the same save() as every other settings card. */}
+          <BrowserAiSection
+            value={draft.browser_ai}
+            onChange={(browserAi) => void applyBrowserAi(browserAi)}
+            webProviders={draft.providers.web.map((profile) => ({ id: profile.id, name: profile.name, adapter_id: profile.adapter_id }))}
+          />
           <div class="opt-card opt-card-wide">
             <div class="opt-card-head">
               <span class="opt-icon" aria-hidden="true"><Icon name="terminal" size={15} /></span>

@@ -13,7 +13,8 @@ export type IconName =
   | "pin" | "pin-off" | "chat" | "keyboard"
   | "image" | "camera" | "scissors" | "pen" | "circle" | "rectangle"
   | "eraser" | "highlighter" | "text" | "arrow" | "save" | "copy"
-  | "chevron-up" | "chevron-down" | "paperclip" | "minus" | "download";
+  | "chevron-up" | "chevron-down" | "paperclip" | "minus" | "download"
+  | "cpu" | "drive" | "list" | "globe" | "pause" | "book";
 
 const paths: Record<IconName, JSX.Element> = {
   add: <path d="M12 5v14M5 12h14" />,
@@ -100,6 +101,14 @@ const paths: Record<IconName, JSX.Element> = {
   paperclip: <path d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />,
   minus: <path d="M5 12h14" />,
   download: <><path d="M12 3v12" /><path d="m6 10 6 6 6-6" /><path d="M4 21h16" /></>,
+  // Task Manager remake (v4.8.0): monitor, storage, list and globe glyphs on
+  // the shared 24 grid / 1.7 stroke so the section tabs keep one optical size.
+  cpu: <><rect x="7" y="7" width="10" height="10" rx="1.5" /><rect x="10.2" y="10.2" width="3.6" height="3.6" rx="0.6" /><path d="M12 3v2.4M12 18.6V21M3 12h2.4M18.6 12H21M6 6l1.7 1.7M18 6l-1.7 1.7M6 18l1.7-1.7M18 18l-1.7-1.7" /></>,
+  drive: <><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 12h18" /><path d="M7 15.5h.01M10.5 15.5h.01" /></>,
+  list: <><path d="M9 6h11M9 12h11M9 18h11" /><path d="M4.5 6h.01M4.5 12h.01M4.5 18h.01" /></>,
+  globe: <><circle cx="12" cy="12" r="9" /><path d="M3 12h18" /><path d="M12 3c2.4 2.4 3.7 5.4 3.7 9s-1.3 6.6-3.7 9c-2.4-2.4-3.7-5.4-3.7-9S9.6 5.4 12 3Z" /></>,
+  pause: <><rect x="6.5" y="5" width="3.6" height="14" rx="1" /><rect x="13.9" y="5" width="3.6" height="14" rx="1" /></>,
+  book: <><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" /><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" /></>,
 };
 
 export function Icon({ name, size = 20, class: className, ...props }: { name: IconName; size?: number; class?: string } & SVGAttributes<SVGSVGElement>) {

@@ -1782,6 +1782,12 @@ body,
 #app .background-coding-notice button:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 3px; }
 #app .mode-choice:disabled { opacity: .7; cursor: wait; }
 #app .mode-choice-continue { border-color: var(--v-accent); }
+#app .mode-choice-ttl-row { display: flex; align-items: center; gap: 11px; width: 100%; }
+#app .mode-choice-tile { display: grid; flex: none; place-items: center; width: 34px; height: 34px; border: 1px solid var(--v-mint-line); border-radius: 10px; color: var(--v-accent); background: var(--v-mint); }
+#app .mode-choice-go { display: grid; flex: none; place-items: center; margin-left: auto; color: var(--v-faint); transition: color var(--v-dur-quick) var(--v-ease); }
+#app .mode-choice:hover .mode-choice-go { color: var(--v-accent); }
+#app .mode-activity-copy { display: inline-flex; align-items: center; gap: 9px; color: var(--v-ink-2); }
+#app .mode-activity-copy svg { flex: none; color: var(--v-accent); }
 #app .mode-choice-kicker { color: var(--v-accent-deep); font: 600 9px/1.4 var(--v-mono); letter-spacing: .09em; }
 #app .mode-choice-title { font: 600 20px/1.2 var(--v-display); }
 #app .mode-choice-description { color: var(--v-muted); line-height: 1.5; }
@@ -4512,6 +4518,33 @@ body,
 #app .about-changelog ul { margin: 6px 0 14px; padding-left: 17px; }
 #app .about-changelog li { margin: 3px 0; }
 #app .about-changelog .release-row:not(:first-child) { margin-top: 14px; }
+/* Changelog body structure (v4.8.0 formatting): status notes, sub-headings and
+   inline code render from the verbatim entry text with Verde styling. */
+#app .about-changelog .release-body .release-note {
+  margin: 8px 0 10px;
+  padding: 7px 10px;
+  border: 1px dashed var(--v-line-2);
+  border-radius: 8px;
+  background: var(--v-surface-2);
+  color: var(--v-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+#app .about-changelog .release-body .release-subhead {
+  margin: 12px 0 4px;
+  color: var(--v-ink);
+  font: 600 12px/1.4 var(--v-ui);
+  letter-spacing: -.01em;
+}
+#app .about-changelog .release-body code {
+  padding: 1px 5px;
+  border: 1px solid var(--v-line);
+  border-radius: 5px;
+  background: var(--v-surface-2);
+  color: var(--v-accent-deep);
+  font: 500 10.5px/1.4 var(--v-mono);
+}
+#app .about-changelog .release-body b { color: var(--v-ink); font-weight: 600; }
 #app .about-meta {
   display: grid;
   grid-template-columns: 1fr 2fr;
@@ -4894,6 +4927,23 @@ body,
   min-width: var(--v-target-min);
   min-height: var(--v-target-min);
 }
+
+/* Study Mode interface choice (Settings → Appearance, v4.8.0 mockup): two
+   option cards with tiny layout previews, Verde tokens only. */
+#app .study-interface-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#app .study-interface-option { display: flex; flex-direction: column; gap: 6px; padding: 13px; border: 1px solid var(--v-line); border-radius: var(--v-r-md); background: var(--v-surface); color: var(--v-ink); text-align: left; cursor: pointer; }
+#app .study-interface-option:hover { border-color: var(--v-line-2); background: var(--v-surface-2); }
+#app .study-interface-option.selected { border-color: var(--v-accent); box-shadow: 0 0 0 1px var(--v-accent); }
+#app .study-interface-option b { font: 600 13px/1.2 var(--v-display); }
+#app .study-interface-option small { color: var(--v-muted); font-size: 11px; line-height: 1.5; }
+#app .study-interface-diagram { position: relative; display: flex; gap: 3px; height: 56px; padding: 5px; border: 1px solid var(--v-line); border-radius: 9px; background: var(--v-stage); overflow: hidden; margin-bottom: 6px; }
+#app .study-interface-diagram i { display: block; border: 1px solid var(--v-line); border-radius: 3px; background: var(--v-surface-2); }
+#app .study-interface-diagram .si-a { width: 20%; }
+#app .study-interface-diagram .si-b { flex: 1; }
+#app .study-interface-diagram .si-c { width: 26%; }
+#app .study-interface-option.new .si-a { width: 13%; }
+#app .study-interface-option.new .si-c { width: 30%; background: var(--v-mint); border-color: var(--v-mint-line); }
+@media (max-width: 620px) { #app .study-interface-options { grid-template-columns: minmax(0, 1fr); } }
 
 #app .btn-ok,
 #app .btn-yes,

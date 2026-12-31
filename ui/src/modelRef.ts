@@ -59,6 +59,23 @@ export function withModeSlug(
   return models;
 }
 
+/** Write one mode's thinking profile, preserving that mode's slug and the
+ *  other mode entirely. Null clears the profile only. A mode with no model
+ *  selected yet is left untouched — a profile without a model is meaningless. */
+export function withModeThinking(
+  host: ModelMapHost,
+  mode: "coding" | "study",
+  thinking: string | null,
+): ModelMap {
+  const models: ModelMap = {
+    ...(host?.models && typeof host.models === "object" ? host.models : {}),
+  };
+  const current = models[mode];
+  if (!current || !current.slug) return models;
+  models[mode] = { slug: current.slug, thinking };
+  return models;
+}
+
 /** One slug for both modes — used by single-input forms (new provider, the
  *  connection test draft) where no mode context exists yet. */
 export function modelMapFromSlug(slug: string): ModelMap {

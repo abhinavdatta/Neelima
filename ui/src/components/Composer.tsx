@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { t, BUNDLED_LOCALES, installedTags } from "../i18n";
+import { t } from "../i18n";
 import { getState, refreshTasks, resetTask, setState, toast, useStore } from "../store";
-import { modelSlug } from "../modelRef";
+import { startVerification } from "../aiq/store";
+import { modelSlug, withModeThinking } from "../modelRef";
 import { cmd } from "../tauri";
 import { Icon, type IconName } from "./Icon";
-import { StudyModelPicker } from "../study/StudyModelPicker";
+import { ChatModelPicker, type EffortLevel, type PickerOption } from "./aiq/ChatModelPicker";
 import { ConfirmDialog } from "./ui";
 import { contextPreviewRequestKey, formatBytes, type ContextPreview } from "../contextPreview";
 import { ContextPicker } from "./ContextPicker";
@@ -76,11 +77,7 @@ const MAX_FIELD_ROWS = 8;
 export function Composer() {
   const s = useStore();
   const ref = useRef<HTMLTextAreaElement>(null);
-  const [menu, setMenu] = useState<null | "mode" | "editor" | "project" | "ideas" | "replyLang">(null);
-  // Localization Phase 4: an explicit per-message reply-language request.
-  // Empty string means the saved preferences apply; a tag here overrides
-  // every mode for THIS message only and is never persisted.
-  const [replyLangOverride, setReplyLangOverride] = useState<string>("");
+  const [menu, setMenu] = useState<null | "mode" | "editor" | "project" | "ideas">(null);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [skillsError, setSkillsError] = useState<string | null>(null);
   // Persistent selection (Skills popover). Survives sends and workspace reloads.
@@ -499,6 +496,26 @@ export function Composer() {
     const selectedEditorContexts = contextsForWorkspace(current.editorContexts ?? [], current.activeWorkspacePath);
     const text = currentText;
     if (!text && selectedAttachments.length === 0 && selectedEditorContexts.length === 0) return;
+    // AIQ-6: "/verify <subject>" runs the verification engine in THIS
+    // conversation instead of starting an agent task. Feature-detected: a
+    // build without the backend falls through and sends the text normally.
+    if (text.startsWith("/verify ")) {
+      const subject = text.slice("/verify ".length).trim();
+      if (subject) {
+        const conversationId = current.taskId ?? current.openTask?.id;
+        if (!conversationId) {
+          toast("warn", "Open or start a conversation first — verification reports land in the current chat.");
+          return;
+        }
+        const runId = await startVerification(subject, conversationId);
+        if (runId) {
+          setState({ composerText: "" });
+        } else {
+          toast("warn", "The verification engine is not connected in this build.");
+        }
+        return;
+      }
+    }
     // Live-coding routing (v2.6.0): with the chat's Live-coding chip on, the
     // chatbox prompts stream code from the API provider into THIS chat via the
     // session engine — no agent task starts, so no approvals/conversation
@@ -617,8 +634,8 @@ export function Composer() {
     setState({ composerText: message, taskStartPending: true, taskStartRequestId: requestId });
     try {
       const taskId = sourceTaskId
-        ? await cmd.taskContinue(sourceTaskId, fresh.providerSelected, message, requestId, context, outgoingSkills, skillBudget, replyLangOverride || null)
-        : await cmd.taskStart(message, fresh.providerSelected, requestId, outgoingSkills, skillBudget, context, replyLangOverride || null);
+        ? await cmd.taskContinue(sourceTaskId, fresh.providerSelected, message, requestId, context, outgoingSkills, skillBudget, null)
+        : await cmd.taskStart(message, fresh.providerSelected, requestId, outgoingSkills, skillBudget, context, null);
       // Optimistic echo: the user's message appears in the conversation the
       // moment the start command resolves — never gated on the baseline
       // snapshot or the AI response. The reconciler in App.handleEvent swaps
@@ -877,26 +894,6 @@ export function Composer() {
             {menu === "mode" ? <ModeMenu value={s.settings?.permission_mode} onPick={async (mode) => { closeMenuAndRefocus(); await applyMode(mode, ask); }} /> : null}
           </div>
           <div class="composer-menu-anchor">
-            <button class="capsule-chip" title={t("composer.replyLanguage")} aria-haspopup="menu" aria-expanded={menu === "replyLang"} onClick={() => setMenu(menu === "replyLang" ? null : "replyLang")}>
-              <Icon name="compass" size={12} />
-              <span class="capsule-chip-label">{replyLangOverride ? replyLangLabel(replyLangOverride) : t("composer.replyLanguage.auto")}</span>
-              <Icon name="chevron" class="select-chevron" size={11} />
-            </button>
-            {menu === "replyLang" ? (
-              <div class="menu capsule-menu" role="menu" aria-label={t("composer.replyLanguage")}>
-                <div class="menu-head">{t("composer.replyLanguage")}</div>
-                <button type="button" role="menuitem" class={replyLangOverride === "" ? "active" : ""} onClick={() => { setReplyLangOverride(""); closeMenuAndRefocus(); }}>
-                  {t("composer.replyLanguage.auto")}
-                </button>
-                {[...BUNDLED_LOCALES.map((l) => ({ tag: l.tag, name: l.nativeName })), ...installedTags().map((tag) => ({ tag, name: tag }))].map((locale) => (
-                  <button type="button" role="menuitem" key={locale.tag} class={replyLangOverride === locale.tag ? "active" : ""} onClick={() => { setReplyLangOverride(locale.tag); closeMenuAndRefocus(); }}>
-                    {locale.name} <span class="dim">({locale.tag})</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-          </div>
-          <div class="composer-menu-anchor">
             <button class="capsule-chip" title={t("composer.promptStartersTemplates")} aria-haspopup="menu" aria-expanded={menu === "ideas"} onClick={() => setMenu(menu === "ideas" ? null : "ideas")}>
               <Icon name="spark" size={12} />
               <span class="capsule-chip-label">{t("composer.ideas")}</span>
@@ -928,12 +925,19 @@ export function Composer() {
             ) : null}
           </div>
           <span class="capsule-grow" />
-          <StudyModelPicker
-            providers={codingProviderOptions(s.providers)}
+          {/* AIQ-3E: searchable, provider-grouped picker with provenance
+              badges, per-mode memory and the reasoning-effort control where
+              a real control exists. Same send-pipeline contract as the
+              listbox it replaces: value + onChange(providerSelected). */}
+          <ChatModelPicker
+            options={codingProviderOptions(s.providers)}
             value={s.providerSelected}
             disabled={taskBusy}
+            mode="coding"
             onRefresh={loadProviderMenu}
             onChange={(provider) => { closeMenuAndRefocus(); setState({ providerSelected: provider }); }}
+            onSetEffort={(effort) => setComposerEffort(effort)}
+            ask={ask}
           />
           {taskBusy ? (
             <button
@@ -996,14 +1000,21 @@ function providerIsExternal(id: string): boolean {
   return id.startsWith("web:") || id.startsWith("api:") || id === "manual";
 }
 
-function codingProviderOptions(list: any): any[] {
-  const options: any[] = [];
+function codingProviderOptions(list: any): PickerOption[] {
+  const options: PickerOption[] = [];
   for (const api of Array.isArray(list?.api) ? list.api : []) {
     if (!api || typeof api.id !== "string" || api.has_key !== true) continue;
     const model = modelSlug(api, "coding");
     if (!model) continue;
     const name = typeof api.name === "string" && api.name.trim() ? api.name.trim() : "API provider";
-    options.push({ id: `api:${api.id}`, label: name, model });
+    options.push({
+      id: `api:${api.id}`,
+      label: name,
+      model,
+      class: "api",
+      max_tokens: typeof api.max_tokens === "number" ? api.max_tokens : null,
+      thinking: api?.models?.coding?.thinking ?? null,
+    });
   }
   const adapters = Array.isArray(list?.adapters) ? list.adapters : [];
   for (const web of Array.isArray(list?.web) ? list.web : []) {
@@ -1014,16 +1025,53 @@ function codingProviderOptions(list: any): any[] {
       : typeof adapter?.name === "string" && adapter.name.trim()
         ? adapter.name.trim()
         : "Browser chat";
-    options.push({ id: `web:${web.id}`, label, model: "Browser chat" });
+    options.push({ id: `web:${web.id}`, label, model: "Browser chat", class: "web" });
   }
   for (const kind of ["ollama", "lmstudio"] as const) {
     const cfg = list?.[kind];
     const model = cfg ? modelSlug(cfg, "coding") : "";
     if (!cfg || !model) continue;
-    options.push({ id: kind, label: kind === "ollama" ? "Ollama" : "LM Studio", model });
+    options.push({
+      id: kind,
+      label: kind === "ollama" ? "Ollama" : "LM Studio",
+      model,
+      class: "local",
+      num_ctx: typeof cfg.num_ctx === "number" ? cfg.num_ctx : null,
+      thinking: cfg?.models?.coding?.thinking ?? null,
+    });
   }
-  options.push({ id: "manual", label: "Manual relay", model: "Copy/paste" });
+  options.push({ id: "manual", label: "Manual relay", model: "Copy/paste", class: "manual" });
   return options;
+}
+
+/** AIQ-3: persist the reasoning-effort profile for the coding mode's current
+ *  provider. Only API and local providers carry a profile — browser adapters
+ *  expose no such control, and the picker never offers it there. */
+async function setComposerEffort(effort: EffortLevel) {
+  const s = getState();
+  if (!s.settings) return;
+  const selected = s.providerSelected;
+  // Clone before editing: the store's settings object is never mutated in place.
+  const providers = { ...s.settings.providers };
+  if (selected.startsWith("api:")) {
+    const id = selected.slice(4);
+    providers.api = (providers.api ?? []).map((p) =>
+      p.id === id ? { ...p, models: withModeThinking(p, "coding", effort) } : p,
+    );
+  } else if (selected === "ollama" || selected === "lmstudio") {
+    const cfg = providers[selected];
+    if (!cfg) return;
+    providers[selected] = { ...cfg, models: withModeThinking(cfg, "coding", effort) };
+  } else {
+    return;
+  }
+  try {
+    const next = await cmd.settingsSet({ ...s.settings, providers });
+    setState({ settings: next });
+    toast("success", `Reasoning effort for Coding set to ${effort} — forwarded where the provider supports it.`);
+  } catch (e) {
+    toast("error", `Could not save the effort profile: ${String(e)}`);
+  }
 }
 
 function IdeasMenu(props: { onPick: (text: string) => void; onBrowseFiles: () => void }) {
@@ -1105,9 +1153,3 @@ function ModeMenu({ value, onPick }: { value?: string; onPick: (mode: string) =>
 
 
 export default Composer;
-
-
-/** Native name for a reply-language override tag (bundled or pack). */
-function replyLangLabel(tag: string): string {
-  return BUNDLED_LOCALES.find((l) => l.tag === tag)?.nativeName ?? tag;
-}

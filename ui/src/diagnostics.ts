@@ -94,10 +94,15 @@ function formatValue(value: unknown): string {
 
 function redact(value: string): string {
   return value
-    .replace(/(api[_ -]?key|authorization|access[_ -]?token|refresh[_ -]?token|password|secret)\s*[:=]\s*["']?[^\s,;"'}]+/gi, "$1=[redacted]")
+    .replace(/(api[_ -]?key|authorization|access[_ -]?token|refresh[_ -]?token|password|secret|token)\s*[:=]\s*["']?[^\s,;"'}]+/gi, "$1=[redacted]")
     .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "Bearer [redacted]")
     .replace(/\bsk-[A-Za-z0-9_-]{16,}\b/g, "[redacted-key]")
     .replace(/([A-Z]:\\Users\\)[^\\/:*?"<>|\s]+/gi, "$1[redacted]")
     .replace(/(\/Users\/)[^/\s]+/g, "$1[redacted]")
-    .replace(/(\/home\/)[^/\s]+/g, "$1[redacted]");
+    .replace(/(\/home\/)[^/\s]+/g, "$1[redacted]")
+    // AIQ-1 Track D: additional vendor key shapes (Google AI Studio, Groq,
+    // Hugging Face, Slack) — mirrors the Rust redactor in app_log.rs.
+    .replace(/\b(?:AIza[0-9A-Za-z_-]{30,}|gsk_[A-Za-z0-9_-]{16,}|hf_[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9_-]{10,})\b/g, "[redacted-key]")
+    // JSON form: quoted key names whose bare form is already covered.
+    .replace(/"(api[_ -]?key|access[_ -]?token|refresh[_ -]?token|password|secret|token)"\s*:\s*"[^"]*"/gi, "\"$1\": \"[redacted]\"");
 }

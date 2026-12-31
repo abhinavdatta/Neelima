@@ -122,10 +122,34 @@ impl BridgeHub {
         self.origin_allowed(url, true)
     }
 
+    /// Upper bound for one persisted bridge line. The ring is 200 lines, so
+    /// the whole file stays below ~400 KiB even with hostile page input.
+    const MAX_NOTE_CHARS: usize = 2048;
+
     pub(crate) fn note(&self, line: String) {
+        // AIQ-1 Track D: the bridge log is a persisted diagnostics sink, so
+        // every line passes the same redaction as the main log before it is
+        // stored, and no line can exceed the per-line cap. Page-controlled
+        // text (login reasons, watch notes) previously landed here raw.
+        let stamped = format!(
+            "[{}] {}",
+            crate::history::now_ms(),
+            crate::app_log::redact(&line)
+        );
         {
             let mut log = self.log.lock().unwrap();
-            log.push(format!("[{}] {}", crate::history::now_ms(), line));
+            let mut bounded = stamped;
+            if bounded.len() > Self::MAX_NOTE_CHARS {
+                // Truncate on a char boundary; fall back to a byte cut that is
+                // checked against the string's length, never a raw index.
+                let mut cut = Self::MAX_NOTE_CHARS;
+                while cut > 0 && !bounded.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                bounded.truncate(cut);
+                bounded.push('…');
+            }
+            log.push(bounded);
             if log.len() > 200 {
                 let over = log.len() - 200;
                 log.drain(..over);
@@ -279,6 +303,10 @@ struct BridgeMsg {
     request_id: Option<String>,
     #[serde(default)]
     text: Option<String>,
+    /// AIQ-2: monotonic page delivery marks (extract/completion/push),
+    /// metadata only. Sanitized against a fixed stage allowlist before use.
+    #[serde(default)]
+    marks: Option<Vec<crate::delivery::DeliveryMarkRaw>>,
     // watch_state extra fields (metadata only).
     #[serde(default)]
     phase: Option<String>,
@@ -326,7 +354,7 @@ pub async fn lb_bridge(
             .app_handle()
             .path()
             .app_data_dir()
-            .map(|dir| dir.join("provider-bridge.log"))
+            .map(|dir| dir.join(crate::app_log::BRIDGE_LOG_FILE))
         {
             hub.set_log_path(path);
         }
@@ -407,8 +435,11 @@ pub async fn lb_bridge(
             let url = parsed.url.clone().unwrap_or_default();
             let reason = parsed.reason.clone().unwrap_or_default();
             hub.note(format!(
-                "login_state {st} url={} reason={reason}",
-                safe_url_origin(&url)
+                "login_state {st} url={} reason={}",
+                safe_url_origin(&url),
+                // Page-controlled text: bounded before it reaches the log
+                // ring even though note() applies a line-wide cap too.
+                bounded_note(&reason)
             ));
             crate::webprov::on_login_state(
                 &webview,
@@ -420,6 +451,9 @@ pub async fn lb_bridge(
             Ok(Value::Null)
         }
         "assistant_message" => {
+            // AIQ-2: receipt timestamp starts the Rust clock domain for the
+            // delivery timeline (validation + seq gate + transcript emit).
+            let received = std::time::Instant::now();
             let text = parsed.text.clone().unwrap_or_default();
             let seq = parsed.seq.unwrap_or(0);
             let runtime_id = parsed
@@ -440,12 +474,26 @@ pub async fn lb_bridge(
                 ));
                 return Err("lb_bridge: assistant_message rejected (bad or missing nonce)".into());
             }
+            // AIQ-2: page delivery marks are metadata only and sanitized
+            // before anything downstream sees them.
+            let (marks, retries) = crate::delivery::sanitize_marks(parsed.marks.clone().unwrap_or_default());
             hub.note(format!(
-                "assistant_message request={} seq={seq} len={}",
+                "assistant_message request={} seq={} len={} retries={received_retries} marks={marks_len}",
                 short_id(request_id),
-                text.len()
+                seq,
+                text.len(),
+                received_retries = retries,
+                marks_len = marks.len(),
             ));
-            crate::webprov::on_assistant_message(&webview, runtime_id, request_id, text, seq);
+            crate::webprov::on_assistant_message_timed(
+                &webview,
+                runtime_id,
+                request_id,
+                text,
+                seq,
+                received,
+                marks,
+            );
             Ok(Value::Null)
         }
         // Display-only preview of an in-progress reply. Carries no completion
@@ -546,7 +594,11 @@ pub async fn lb_bridge(
                 "watch_state request={} phase={} note={} reply_seen={}",
                 short_id(parsed.request_id.as_deref().unwrap_or("")),
                 parsed.phase.as_deref().unwrap_or("?"),
-                parsed.note.as_deref().unwrap_or(""),
+                parsed
+                    .note
+                    .as_deref()
+                    .map(|n| bounded_note(n))
+                    .unwrap_or_default(),
                 parsed.reply_seen.unwrap_or(false)
             ));
             Ok(Value::Null)
@@ -572,6 +624,26 @@ fn safe_url_origin(value: &str) -> String {
 /// First 8 characters of an opaque correlation ID for logs; never the full ID.
 fn short_id(id: &str) -> String {
     id.chars().take(8).collect()
+}
+
+/// Bound page-controlled diagnostic text (`reason`, `note`) before it is
+/// written into the persisted bridge log. The line-wide cap in `note()` is
+/// the hard guarantee; this keeps the individual fields readable instead of
+/// letting one hostile page fill a line with junk (AIQ-1 Track D).
+fn bounded_note(text: &str) -> String {
+    const MAX_NOTE_FIELD_CHARS: usize = 300;
+    if text.chars().count() <= MAX_NOTE_FIELD_CHARS {
+        return text.to_string();
+    }
+    let mut cut = text
+        .char_indices()
+        .nth(MAX_NOTE_FIELD_CHARS)
+        .map(|(i, _)| i)
+        .unwrap_or(text.len());
+    while cut > 0 && !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}…", &text[..cut])
 }
 
 fn nonce_matches(expected: &str, provided: Option<&str>) -> bool {

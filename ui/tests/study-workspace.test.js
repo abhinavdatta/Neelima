@@ -126,15 +126,15 @@ test("Study header tabs show a fade cue when they overflow", () => {
   assert.match(mode, /ResizeObserver/);
 });
 
-test("2.11.2 is the current version and earlier changelog entries stay", () => {
+test("4.8.0 is the current version and earlier changelog entries stay", () => {
   const pkg = JSON.parse(read("ui/package.json"));
-  assert.equal(pkg.version, "2.11.2");
+  assert.equal(pkg.version, "4.8.0");
   const lock = JSON.parse(read("ui/package-lock.json"));
-  assert.equal(lock.version, "2.11.2");
-  assert.equal(lock.packages[""].version, "2.11.2");
-  assert.equal(JSON.parse(read("src-tauri/tauri.conf.json")).version, "2.11.2");
+  assert.equal(lock.version, "4.8.0");
+  assert.equal(lock.packages[""].version, "4.8.0");
+  assert.equal(JSON.parse(read("src-tauri/tauri.conf.json")).version, "4.8.0");
   assert.match(read("Cargo.toml"), /^version = "1\.0\.0"$/m);
-  assert.match(read("src-tauri/Cargo.toml"), /^version = "2\.11\.2"$/m);
+  assert.match(read("src-tauri/Cargo.toml"), /^version = "4\.8\.0"$/m);
   const changelog = read("CHANGELOG.md");
   assert.match(changelog, /^## v2\.5\.0 — /m);
   assert.match(changelog, /^## v2\.4\.0 — /m);

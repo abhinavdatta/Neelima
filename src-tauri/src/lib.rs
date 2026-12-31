@@ -16,6 +16,8 @@ pub mod action;
 pub mod adapters;
 pub mod agent;
 pub mod ai_language;
+pub mod aiq_repair;
+pub mod aiq_verify;
 pub mod api_providers;
 pub mod app_log;
 pub mod bridge;
@@ -27,6 +29,9 @@ pub mod confirm;
 pub mod context;
 pub mod datacontrols;
 pub mod diag_dedupe;
+pub mod capability_registry;
+pub mod context_manager;
+pub mod delivery;
 pub mod exec;
 pub mod history;
 pub mod language_packs;
@@ -57,6 +62,7 @@ pub mod task_manager;
 pub mod tools;
 pub mod translation;
 pub mod ui;
+pub mod usage;
 pub mod webprov;
 pub mod workspace;
 pub mod wallpaper_color;
@@ -222,6 +228,23 @@ pub fn run() {
             ui::ui_diagnostics_log,
             ui::ui_diagnostics_read,
             ui::ui_diagnostics_report,
+            ui::ui_delivery_timelines,
+            ui::aiq_capability_get,
+            ui::aiq_capability_set,
+            ui::aiq_capability_list,
+            ui::aiq_capability_note_models,
+            ui::aiq_context_plan,
+            ui::aiq_context_summary_preview,
+            aiq_repair::aiq_repair_propose,
+            aiq_repair::aiq_repair_approve,
+            aiq_repair::aiq_repair_decline,
+            aiq_repair::aiq_repair_outcome_from_verification,
+                        aiq_verify::aiq_verification_start,
+            aiq_verify::aiq_verification_cancel,
+            aiq_verify::aiq_verification_history,
+                        usage::usage_summary,
+            usage::aiq_pricing_set,
+            usage::aiq_pricing_list,
             ui::ui_issue_reporter_open,
             ui::ui_checkpoint_list,
             ui::ui_checkpoint_create,
@@ -454,11 +477,39 @@ pub fn run() {
             // SEC-002: single-use, provider/workspace/digest-bound consent for
             // automatic project context leaving the machine.
             app.manage(Arc::new(context::ConsentStore::default()));
+            // AIQ-2: bounded, text-free delivery-timeline ring for browser-AI
+            // rounds (page marks + Rust legs; p50/p95/max via the diagnostics
+            // command).
+            app.manage(Arc::new(delivery::DeliveryTimelineStore::default()));
+            // AIQ-3A: provider capability registry (per-field provenance,
+            // persisted to capability-registry.json; nothing fabricated).
+            app.manage(Arc::new(capability_registry::RegistryStore::default()));
+            // AIQ-5: local usage event store + versioned pricing (no
+            // telemetry — the events are user-owned local data).
+            app.manage(Arc::new(usage::UsageStore::default()));
+            // AIQ-6: in-chat verification engine (cancel registry + record
+            // persistence; reports land in the existing chat renderer).
+            app.manage(Arc::new(aiq_verify::VerificationEngine::default()));
+            // AIQ-7: controlled repair store (validated proposals, scoped
+            // approvals, evidence-derived outcomes).
+            app.manage(Arc::new(aiq_repair::RepairStore::default()));
             let history_store = Arc::new(history::HistoryStore::new(data_dir.clone()));
             match history_store.recover_running_tasks() {
                 Ok((recovered, warnings)) if recovered > 0 || !warnings.is_empty() => {
                     if recovered > 0 {
                     let _ = app_log::write("history", &format!("marked {recovered} task(s) interrupted by a previous process exit; uncertain work was not resumed"));
+                    // AIQ-1 Track E: surface the interruption explicitly instead
+                    // of silently closing the tasks as errors. The boot gate
+                    // buffers events until the UI is ready, so this toast is
+                    // delivered on first paint.
+                    let _ = app.handle().emit(
+                        crate::agent::EVT,
+                        serde_json::json!({
+                            "kind": "notify",
+                            "level": "warn",
+                            "text": format!("{recovered} task(s) were interrupted by a previous exit and were not resumed (status: error). Review History, and restore a checkpoint if you need the earlier workspace state."),
+                        }),
+                    );
                     }
                     for warning in warnings {
                         let _ = app_log::write("history", &warning);
@@ -472,6 +523,8 @@ pub fn run() {
             app.manage(history_store);
             app.manage(Arc::new(providers::RelaySlot::default()));
             app.manage(agent::ActiveAgent::default());
+            // AIQ-1 Track C: replay guard for duplicate task-start request IDs.
+            app.manage(Arc::new(ui::RequestDedupe::default()));
             // Serializes checkpoint Git work (now on a blocking worker) and
             // makes "no task during a checkpoint" one atomic decision with
             // task start. See checkpoints::CheckpointGate.

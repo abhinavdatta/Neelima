@@ -2,6 +2,31 @@ import type { AppMode } from "../modeState";
 import { t } from "../i18n";
 import { isMobilePlatform } from "../platform";
 import ModeWindowControls from "./ModeWindowControls";
+import { Icon, type IconName } from "./Icon";
+
+const MODE_ICONS: Record<AppMode, IconName> = { coding: "terminal", study: "book" };
+
+function ChoiceCard({ mode, kicker, title, description, pending, onSelect, continue: isContinue }: {
+  mode: AppMode;
+  kicker: string;
+  title: string;
+  description: string;
+  pending: boolean;
+  onSelect: (mode: AppMode) => void;
+  continue?: boolean;
+}) {
+  return (
+    <button class={`mode-choice${isContinue ? " mode-choice-continue" : ""}`} type="button" disabled={pending} onClick={() => onSelect(mode)}>
+      <span class="mode-choice-kicker">{kicker}</span>
+      <span class="mode-choice-ttl-row">
+        <span class="mode-choice-tile" aria-hidden="true"><Icon name={MODE_ICONS[mode]} size={17} /></span>
+        <span class="mode-choice-title">{title}</span>
+        <span class="mode-choice-go" aria-hidden="true"><Icon name="arrow-up-right" size={15} /></span>
+      </span>
+      <span class="mode-choice-description">{description}</span>
+    </button>
+  );
+}
 
 export function ModeSelection({
   lastMode,
@@ -37,43 +62,41 @@ export function ModeSelection({
 
         {!mobile && codingActivity ? (
           <div class="mode-activity" role="status" aria-live="polite">
-            <span>{codingActivity === "approval" ? "A Coding task is waiting for your approval." : "A Coding task is continuing in the background."}</span>
+            <span class="mode-activity-copy">
+              <Icon name={codingActivity === "approval" ? "alert" : "play"} size={14} />
+              <span>{codingActivity === "approval" ? "A Coding task is waiting for your approval." : "A Coding task is continuing in the background."}</span>
+            </span>
             <button type="button" onClick={onReturnToCoding}>{t("app.mode.returnToCoding")}</button>
           </div>
         ) : null}
 
         <div class="mode-choices">
           {mobile ? (
-            <button class="mode-choice mode-choice-continue" type="button" disabled={pending} onClick={() => onSelect("study")}>
-              <span class="mode-choice-kicker">{t("app.mode.study.eyebrow")}</span>
-              <span class="mode-choice-title">{lastMode === "study" ? "Continue in Study Mode" : "Open Study Mode"}</span>
-              <span class="mode-choice-description">Read material, ask questions, review cards and keep track of study time.</span>
-            </button>
+            <ChoiceCard mode="study" continue pending={pending} onSelect={onSelect}
+              kicker={t("app.mode.study.eyebrow")}
+              title={lastMode === "study" ? "Continue in Study Mode" : "Open Study Mode"}
+              description="Read material, ask questions, review cards and keep track of study time." />
           ) : lastMode ? (
             <>
-              <button class="mode-choice mode-choice-continue" type="button" disabled={pending} onClick={() => onSelect(lastMode)}>
-                <span class="mode-choice-kicker">{t("app.mode.lastUsed")}</span>
-                <span class="mode-choice-title">Continue in {rememberedLabel}</span>
-                <span class="mode-choice-description">Return to your {lastMode === "coding" ? "coding workspace and tasks" : "subjects, materials and study sessions"}.</span>
-              </button>
-              <button class="mode-choice" type="button" disabled={pending} onClick={() => onSelect(lastMode === "coding" ? "study" : "coding")}>
-                <span class="mode-choice-kicker">{t("app.mode.switchEyebrow")}</span>
-                <span class="mode-choice-title">Open {lastMode === "coding" ? "Study Mode" : "Coding Mode"}</span>
-                <span class="mode-choice-description">{t("app.mode.chooseOther")}</span>
-              </button>
+              <ChoiceCard mode={lastMode} continue pending={pending} onSelect={onSelect}
+                kicker={t("app.mode.lastUsed")}
+                title={`Continue in ${rememberedLabel}`}
+                description={lastMode === "coding" ? "Return to your coding workspace and tasks" : "Return to your subjects, materials and study sessions"} />
+              <ChoiceCard mode={lastMode === "coding" ? "study" : "coding"} pending={pending} onSelect={onSelect}
+                kicker={t("app.mode.switchEyebrow")}
+                title={`Open ${lastMode === "coding" ? "Study Mode" : "Coding Mode"}`}
+                description={t("app.mode.chooseOther")} />
             </>
           ) : (
             <>
-              <button class="mode-choice" type="button" disabled={pending} onClick={() => onSelect("coding")}>
-                <span class="mode-choice-kicker">{t("app.mode.coding.eyebrow")}</span>
-                <span class="mode-choice-title">{t("app.mode.coding.title")}</span>
-                <span class="mode-choice-description">{t("app.mode.coding.desc")}</span>
-              </button>
-              <button class="mode-choice" type="button" disabled={pending} onClick={() => onSelect("study")}>
-                <span class="mode-choice-kicker">{t("app.mode.study.eyebrow")}</span>
-                <span class="mode-choice-title">{t("app.mode.study.title")}</span>
-                <span class="mode-choice-description">{t("app.mode.study.desc")}</span>
-              </button>
+              <ChoiceCard mode="coding" pending={pending} onSelect={onSelect}
+                kicker={t("app.mode.coding.eyebrow")}
+                title={t("app.mode.coding.title")}
+                description={t("app.mode.coding.desc")} />
+              <ChoiceCard mode="study" pending={pending} onSelect={onSelect}
+                kicker={t("app.mode.study.eyebrow")}
+                title={t("app.mode.study.title")}
+                description={t("app.mode.study.desc")} />
             </>
           )}
         </div>

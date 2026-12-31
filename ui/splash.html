@@ -9,15 +9,40 @@
   <body>
     <main id="splash" aria-live="polite" aria-busy="true">
       <button id="dismiss" aria-label="Close Neelima" title="Close Neelima">×</button>
-      <div class="brand-mark" aria-hidden="true"><span></span></div>
+      <div class="flower" aria-hidden="true">
+        <svg viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="2.4">
+          <ellipse cx="50" cy="25" rx="12" ry="21" opacity=".5"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(45 50 50)" opacity=".28"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(90 50 50)" opacity=".5"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(135 50 50)" opacity=".28"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(180 50 50)" opacity=".5"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(225 50 50)" opacity=".28"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(270 50 50)" opacity=".5"/>
+          <ellipse cx="50" cy="25" rx="12" ry="21" transform="rotate(315 50 50)" opacity=".28"/>
+        </svg>
+        <span class="flower-core">N</span>
+      </div>
       <p class="eyebrow">AI WORKSPACE</p>
       <h1>Neelima</h1>
+      <ol id="boot-steps" aria-live="polite">
+        <li id="boot-step-core"><span class="bstep-ic" aria-hidden="true"><span class="bstep-dot"></span></span>Initializing core</li>
+        <li id="boot-step-window"><span class="bstep-ic" aria-hidden="true"><span class="bstep-dot"></span></span>Preparing the application window</li>
+        <li id="boot-step-workspace"><span class="bstep-ic" aria-hidden="true"><span class="bstep-dot"></span></span>Loading your workspace</li>
+      </ol>
       <p id="stage" class="stage">Starting Neelima</p>
       <div class="progress" aria-hidden="true"><span></span></div>
       <p id="support" class="support">Preparing your workspace</p>
+      <div class="splash-foot">
+        <span class="vchip" id="version-chip">Neelima</span>
+        <span class="vchip">Windows</span>
+      </div>
       <section id="failure" hidden role="alert">
-        <p id="error"></p>
-        <button id="close">Close Neelima</button>
+        <h2>Neelima could not finish initializing</h2>
+        <code id="error"></code>
+        <div class="fail-row">
+          <button id="close">Close Neelima</button>
+          <button id="copy-diag">Copy diagnostics</button>
+        </div>
       </section>
     </main>
     <script type="module" src="/src/splash.ts"></script>

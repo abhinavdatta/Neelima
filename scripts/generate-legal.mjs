@@ -46,7 +46,7 @@ const TEXT_FILES = {
   "CC0-1.0": "CC0-1.0.txt",
   "CDLA-Permissive-2.0": "CDLA-Permissive-2.0.txt",
   "PSF-2.0": "PSF-2.0.txt",
-  "LicenseRef-MITNC-1.0": "LICENSE-Neelima.txt",
+  "LicenseRef-MITNC-1.1": "LICENSE-Neelima.txt",
 };
 
 /** Titles used for the in-app licence filter and text headings. */
@@ -64,7 +64,7 @@ const TEXT_TITLES = {
   "CC0-1.0": "CC0 1.0 Universal",
   "CDLA-Permissive-2.0": "Community Data License Agreement — Permissive 2.0",
   "PSF-2.0": "Python Software Foundation License 2.0",
-  "LicenseRef-MITNC-1.0": "MIT + NO CLAUDE License (MITNC-1.0)",
+  "LicenseRef-MITNC-1.1": "MIT + No Capture License (MITNC-1.1)",
 };
 
 // Preference order used when an expression offers a choice (OR). MIT first, so
@@ -265,8 +265,8 @@ function cargoPackages(lock) {
       throw new Error(`Cargo metadata lists ${key} which Cargo.lock does not; regenerate the lockfile first.`);
     }
     // Neelima itself declares its licence with Cargo's `license-file` (the
-    // MIT + NO CLAUDE License, MITNC-1.0) instead of an SPDX `license` field.
-    const declared = pkg.license || (pkg.license_file ? "LicenseRef-MITNC-1.0" : "");
+    // MIT + No Capture License, MITNC-1.1) instead of an SPDX `license` field.
+    const declared = pkg.license || (pkg.license_file ? "LicenseRef-MITNC-1.1" : "");
     const { texts, notes } = resolveLicence(declared);
     packages.push({
       ecosystem: "cargo",

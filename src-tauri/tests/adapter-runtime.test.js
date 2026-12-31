@@ -646,3 +646,61 @@ test("an unconfirmed click is accepted (not a hard failure) and is never retried
 	  assert.notEqual(reply.submission_confirmed, true, "unconfirmed must not be reported as confirmed");
 	  assert.notEqual(page.messages.some((m) => m.t === "assistant_message"), true, "no assistant message was pushed; the adapter does not fabricate success");
 	});
+
+// AIQ-2: the completion push carries monotonic, sanitized delivery marks so
+// Rust can build the per-round delivery timeline without any page text.
+test("the completed reply push carries ordered delivery marks", async () => {
+  const page = createPage({ composer: true, onSend: ({ users, assistantMessages, notify }) => {
+    users.push({ innerText: "make a file", textContent: "make a file" });
+    assistantMessages.push({ innerText: "Done with the requested work.", textContent: "Done with the requested work.", querySelectorAll() { return []; } });
+    notify();
+  } });
+  await sendOnMockPage(page);
+  await drain(page, replyPushed);
+  const replies = page.messages.filter((m) => m.t === "assistant_message");
+  assert.equal(replies.length, 1);
+  const marks = replies[0].marks;
+  assert.ok(Array.isArray(marks), "marks must ride the assistant_message push");
+  const stages = marks.map((m) => m.s);
+  assert.deepEqual(stages, ["extract_start", "extract_end", "completion", "push"]);
+  for (let i = 1; i < marks.length; i += 1) {
+    assert.ok(marks[i].t >= marks[i - 1].t, "marks are monotonic");
+  }
+  // Marks are bounded and stage names are from the fixed set.
+  assert.ok(marks.length <= 16);
+  // The next round must not inherit the previous round's marks (reset per
+  // watch), verified implicitly: a second reply pushes fresh marks starting
+  // at extract_start again.
+});
+
+// AIQ-2: a transport-lost push is retried (same seq — Rust's seq gate makes
+// retries duplicate-safe); a retry of an already-delivered push stays a no-op
+// on the Rust side, so at most one reply is ever recorded per round.
+test("a rejected assistant push is retried with the same seq", async () => {
+  const page = createPage({ composer: true, onSend: ({ users, assistantMessages, notify }) => {
+    users.push({ innerText: "make a file", textContent: "make a file" });
+    assistantMessages.push({ innerText: "Done with the requested work.", textContent: "Done with the requested work.", querySelectorAll() { return []; } });
+    notify();
+  } });
+  let dropped = 0;
+  const recorded = [];
+  const originalInvoke = page.window.__TAURI_INTERNALS__.invoke;
+  page.window.__TAURI_INTERNALS__.invoke = (_command, args) => {
+    const message = JSON.parse(args.msg);
+    if (message.t === "assistant_message" && dropped === 0) {
+      dropped += 1;
+      return Promise.reject(new Error("transport lost"));
+    }
+    recorded.push(message);
+    return originalInvoke(_command, args);
+  };
+  await sendOnMockPage(page);
+  await drain(page, () => recorded.some((m) => m.t === "assistant_message"));
+  const delivered = recorded.filter((m) => m.t === "assistant_message");
+  assert.equal(delivered.length, 1, "exactly one delivered push despite the retry");
+  assert.equal(dropped, 1, "the first attempt was rejected");
+  const retryMarks = delivered[0].marks.map((m) => m.s);
+  assert.ok(retryMarks.includes("push_retry_1"), "the retry is marked: " + retryMarks.join(","));
+  const seqs = delivered.map((m) => m.seq);
+  assert.equal(new Set(seqs).size, 1, "retries keep the same seq (Rust dedupes)");
+});

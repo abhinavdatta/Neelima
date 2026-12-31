@@ -1,5 +1,6 @@
 // Shared frontend types mirroring the Rust core.
 import type { ModelMap } from "./modelRef";
+import type { BrowserAiSettings } from "./aiq/browserAi";
 
 export interface WorkspaceEntry { id: string; name: string; path: string }
 export interface WebProfile { id: string; adapter_id: string; name: string; url?: string | null }
@@ -42,6 +43,10 @@ export interface CustomCombination {
 /** Appearance is deliberately independent of `theme`: choosing a palette must
  *  not reset the user's light/dark/system preference, and glow is independent
  *  of both. */
+/** Study Mode interface choice. "classic" keeps the shipped layout; "new"
+ *  merges the assistant tabs to Ask / Notes / Info (v4.8.0 mockup). */
+export type StudyInterface = "classic" | "new";
+
 export interface AppearanceSettings {
   palette: ColorPalette;
   combination: string;
@@ -59,6 +64,8 @@ export interface AppearanceSettings {
   aurora_style?: AuroraStyle;
   /** Aurora brightness scale. Missing on older profiles loads as "normal". */
   aurora_brightness?: AuroraBrightness;
+  /** Study Mode interface (Settings → Appearance). Missing loads as classic. */
+  study_interface?: StudyInterface;
 }
 export type SoundEventId = "task_complete" | "task_failed" | "task_stopped" | "approval_required" | "timer_alarm";
 /** Chat-event sounds. A choice is "off", "builtin:<tone>" or a plain file
@@ -151,6 +158,12 @@ export interface Settings {
   /** LOC-3: translation engine preferences. Missing on older profiles; Rust
    *  fills the documented defaults (local-only routing, consent off). */
   translation?: TranslationSettings;
+  /** AIQ-4: browser AI consent state — six independent permissions plus
+   *  per-provider policy acknowledgements. Missing on older profiles; Rust
+   *  fills the documented defaults (detect_subscription, page context, files
+   *  and UI automation all OFF; connecting and sending prompts preserve the
+   *  behavior that existed before this field). */
+  browser_ai?: BrowserAiSettings;
 }
 
 /** LOC-3: translation engine preferences. Matches Rust

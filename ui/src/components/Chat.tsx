@@ -22,6 +22,9 @@ import { LiveCodingPane } from "./LiveCodingPane";
 import { resetLiveSessionForChatSwitch } from "../liveCodingSession";
 import { summarizeToolCall } from "../approvalSummary";
 import { parseVerdict } from "../verdict";
+import { parseVerificationRecord } from "../aiq/verification";
+import { parseRepairOutcome, parseRepairProposal } from "../aiq/repair";
+import { VerificationBlock, RepairProposalCard, RepairOutcomeCard, DeliveryTimelineCard } from "./aiq/ChatBlocks";
 import { streamPreviewChars } from "../optimizations";
 import type { CallRecord, TranscriptEntry } from "../types";
 import { providerStateLabel } from "../providerStatus";
@@ -306,6 +309,33 @@ function Entry({ e, taskId, readOnly }: { e: TranscriptEntry; taskId: string; re
   }
   if (e.kind === "error") {
     return <div class="err-row"><Icon name="close" size={14} /> {e.text}</div>;
+  }
+  // AIQ layer (ui/src/aiq): verification reports, repair proposals/outcomes
+  // and delivery timelines are structural transcript events, so they render
+  // as cards, not message text. Parsing is strict: an entry this build does
+  // not understand falls through to the plain system row below instead of
+  // being shaped into a card that guesses.
+  if (e.kind === "verification_report") {
+    const record = parseVerificationRecord(e.text);
+    if (record) return <VerificationBlock record={record} readOnly={readOnly} />;
+  }
+  if (e.kind === "repair_proposal") {
+    const proposal = parseRepairProposal(e.text);
+    if (proposal) return <RepairProposalCard proposal={proposal} readOnly={readOnly} />;
+  }
+  if (e.kind === "repair_outcome") {
+    const outcome = parseRepairOutcome(e.text);
+    if (outcome) return <RepairOutcomeCard outcome={outcome} />;
+  }
+  if (e.kind === "delivery_timeline") {
+    let timeline: import("../aiq/types").DeliveryTimeline | null = null;
+    try {
+      const raw = JSON.parse(e.text);
+      if (raw && typeof raw === "object" && !Array.isArray(raw) && Array.isArray((raw as any).stages)) {
+        timeline = raw as import("../aiq/types").DeliveryTimeline;
+      }
+    } catch { timeline = null; }
+    if (timeline) return <DeliveryTimelineCard timeline={timeline} />;
   }
   // system
   // An execution check is the product's trust signal, not chatter: render it

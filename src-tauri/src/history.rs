@@ -1,7 +1,7 @@
 //! Per-task transcript persistence: append-only JSONL on disk, never held fully
 //! in memory. Task metadata lives in a small meta.json per task directory.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -111,6 +111,14 @@ pub struct TaskMeta {
     /// keeps legacy meta.json files byte-compatible.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub import: Option<ImportInfo>,
+    /// AIQ-1 Track C: execution grounding of the final summary. `Some(false)`
+    /// means the provider declared completion while at least one claimed file
+    /// write had NO matching successful ledger operation — the task closed as
+    /// done, but its completion is NOT execution-verified and must never be
+    /// presented as such. `None` = no unverified write claims were detected
+    /// (or the record predates this field).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_writes: Option<bool>,
 }
 
 /// Provenance of a task imported from a portable conversation archive.
@@ -124,6 +132,33 @@ pub struct ImportInfo {
 
 pub fn valid_task_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// AIQ-1 Track E: write `meta.json` atomically (temp file + fsync + rename)
+/// so a crash mid-write can no longer corrupt task metadata — previously a
+/// truncated meta.json produced startup warnings and an unreadable task
+/// record. Mirrors the credential-file pattern in `api_providers.rs`.
+fn write_meta_atomic(dir: &std::path::Path, meta: &TaskMeta) -> Result<(), String> {
+    let bytes = serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("meta.json.{}.tmp", uuid::Uuid::new_v4().simple()));
+    let write = || -> Result<(), String> {
+        use std::io::Write;
+        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        f.write_all(&bytes).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        Ok(())
+    }();
+    if let Err(e) = write {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    match std::fs::rename(&tmp, dir.join("meta.json")) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e.to_string())
+        }
+    }
 }
 
 pub fn now_ms() -> u64 {
@@ -141,7 +176,20 @@ pub struct HistoryStore {
     /// tombstoned id cannot be recreated by transcript appends or lifecycle
     /// metadata writes (the resurrection paths); see `delete_task`.
     deleted: Mutex<HashSet<String>>,
+    /// BUG-0016 (AIQ-2): per-task seen entry ids for `append_once`. The old
+    /// implementation re-read the whole transcript.jsonl on EVERY append —
+    /// O(n²) over a conversation and a lock held across the whole scan. The
+    /// scan now runs once per task per process and the result is cached here;
+    /// the file itself stays the source of truth (the cache is purged on
+    /// delete and rebuilt from the file on first touch). Bounded per task:
+    /// past MAX_SEEN_IDS entries the cache stops growing and append_once
+    /// falls back to the file scan for ids beyond the cache window.
+    seen_ids: Mutex<HashMap<String, HashSet<u64>>>,
 }
+
+/// Cache bound per task (ids per conversation; 200k entries ≈ 2 MB worst
+/// case, far beyond any real transcript).
+const MAX_SEEN_IDS: usize = 200_000;
 
 /// A conversation opened as one history: its task records (oldest first) and
 /// the merged transcript. Returned by `ui_history_open_conversation`.
@@ -160,6 +208,7 @@ impl HistoryStore {
             next_id: Mutex::new(next_id),
             transcript_lock: Mutex::new(()),
             deleted: Mutex::new(HashSet::new()),
+            seen_ids: Mutex::new(HashMap::new()),
         }
     }
 
@@ -246,13 +295,10 @@ impl HistoryStore {
             iterations: 0,
             updated_ms: None,
             import: None,
+            verified_writes: None,
         };
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(
-            dir.join("meta.json"),
-            serde_json::to_vec_pretty(&meta).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        write_meta_atomic(&dir, &meta)?;
         Ok(meta)
     }
 
@@ -272,11 +318,7 @@ impl HistoryStore {
         }
         let dir = self.task_dir(&meta.id);
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-        std::fs::write(
-            dir.join("meta.json"),
-            serde_json::to_vec_pretty(meta).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())
+        write_meta_atomic(&dir, meta)
     }
 
     /// Close an interrupted task without overwriting a terminal status written
@@ -356,19 +398,70 @@ impl HistoryStore {
             return Err("invalid task ID".into());
         }
         let _lock = self.transcript_lock.lock().unwrap();
-        let path = self.task_dir(task_id).join("transcript.jsonl");
-        if let Ok(file) = std::fs::File::open(&path) {
-            for line in BufReader::new(file).lines() {
-                let line = line.map_err(|e| e.to_string())?;
-                if let Ok(existing) = serde_json::from_str::<TranscriptEntry>(&line) {
-                    if existing.id == entry.id {
+        // BUG-0016 (AIQ-2): the file was previously scanned per append —
+        // O(n²) over a conversation with the lock held across every scan.
+        // The id set is cached per task after one scan; the exact file scan
+        // only runs again when the cache is saturated.
+        {
+            let mut seen = self.seen_ids.lock().unwrap();
+            let cached_len = seen.get(task_id).map(|ids| ids.len());
+            match cached_len {
+                Some(len) if len < MAX_SEEN_IDS => {
+                    if seen.get(task_id).map(|ids| ids.contains(&entry.id)) == Some(true) {
+                        return Ok(false);
+                    }
+                }
+                Some(_) => {
+                    // Cache saturated: fall back to the exact file scan.
+                    if Self::file_contains_id(&self.task_dir(task_id), entry.id) {
+                        return Ok(false);
+                    }
+                }
+                None => {
+                    let ids = Self::scan_file_ids(&self.task_dir(task_id));
+                    let duplicate = ids.contains(&entry.id);
+                    seen.insert(task_id.to_string(), ids);
+                    if duplicate {
                         return Ok(false);
                     }
                 }
             }
         }
         self.append_unlocked(task_id, entry)?;
+        // Record the new id so a retried append is still deduped in-memory.
+        if let Some(ids) = self.seen_ids.lock().unwrap().get_mut(task_id) {
+            if ids.len() < MAX_SEEN_IDS {
+                ids.insert(entry.id);
+            }
+        }
         Ok(true)
+    }
+
+    /// One-time transcript id scan (cache warm-up).
+    fn scan_file_ids(dir: &std::path::Path) -> HashSet<u64> {
+        let mut ids = HashSet::new();
+        if let Ok(file) = std::fs::File::open(dir.join("transcript.jsonl")) {
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                if let Ok(existing) = serde_json::from_str::<TranscriptEntry>(&line) {
+                    ids.insert(existing.id);
+                }
+            }
+        }
+        ids
+    }
+
+    /// Exact, cache-bypassing id scan (used when the cache is saturated).
+    fn file_contains_id(dir: &std::path::Path, id: u64) -> bool {
+        if let Ok(file) = std::fs::File::open(dir.join("transcript.jsonl")) {
+            for line in BufReader::new(file).lines().map_while(Result::ok) {
+                if let Ok(existing) = serde_json::from_str::<TranscriptEntry>(&line) {
+                    if existing.id == id {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Append one transcript line. Caller MUST hold `transcript_lock` (both
@@ -546,6 +639,10 @@ impl HistoryStore {
         }
         let _lock = self.transcript_lock.lock().unwrap();
         self.deleted.lock().unwrap().insert(id.to_string());
+        // BUG-0016 cache hygiene: a deleted task's transcript is gone; its
+        // cached id set must go too, so a same-id record created later by a
+        // legitimate flow cannot inherit stale "already seen" ids.
+        self.seen_ids.lock().unwrap().remove(id);
         std::fs::remove_dir_all(&dir).map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -554,6 +651,71 @@ impl HistoryStore {
         let mut n = self.next_id.lock().unwrap();
         *n += 1;
         *n
+    }
+
+    /// AIQ-3B: total transcript size of one conversation (all task records
+    /// sharing the conversation id): (total chars, total entries). Used by the
+    /// context plan; bounded by what is on disk. Corrupt lines are skipped.
+    pub fn conversation_stats(&self, conversation_id: &str) -> (usize, usize) {
+        if !valid_task_id(conversation_id) {
+            return (0, 0);
+        }
+        let mut chars = 0usize;
+        let mut entries = 0usize;
+        if let Ok(rd) = std::fs::read_dir(&self.root) {
+            for dir in rd.flatten() {
+                let meta_path = dir.path().join("meta.json");
+                let Ok(bytes) = std::fs::read(&meta_path) else { continue };
+                let Ok(meta) = serde_json::from_slice::<TaskMeta>(&bytes) else { continue };
+                if meta.conversation_id != conversation_id {
+                    continue;
+                }
+                if let Ok(file) = std::fs::File::open(dir.path().join("transcript.jsonl")) {
+                    for line in BufReader::new(file).lines().map_while(Result::ok) {
+                        if let Ok(entry) = serde_json::from_str::<TranscriptEntry>(&line) {
+                            chars += entry.text.chars().count();
+                            for call in &entry.calls {
+                                chars += call.output.chars().count();
+                            }
+                            entries += 1;
+                        }
+                    }
+                }
+            }
+        }
+        (chars, entries)
+    }
+
+    /// AIQ-3B: the kind+text pairs of one conversation across all its task
+    /// records, oldest task first (for the extractive summary preview). Text
+    /// only — used for summarization, never for logging.
+    pub fn conversation_entries(&self, conversation_id: &str) -> Vec<(String, String)> {
+        if !valid_task_id(conversation_id) {
+            return Vec::new();
+        }
+        let mut ids: Vec<(String, u64)> = Vec::new();
+        if let Ok(rd) = std::fs::read_dir(&self.root) {
+            for dir in rd.flatten() {
+                let Ok(bytes) = std::fs::read(dir.path().join("meta.json")) else { continue };
+                let Ok(meta) = serde_json::from_slice::<TaskMeta>(&bytes) else { continue };
+                if meta.conversation_id == conversation_id {
+                    ids.push((dir.file_name().to_string_lossy().into_owned(), meta.started_ms));
+                }
+            }
+        }
+        ids.sort_by_key(|(_, started)| *started);
+        let mut out = Vec::new();
+        for (task_id, _) in ids {
+            if let Ok(entries) = self.read_transcript(&task_id, 5000) {
+                for entry in entries {
+                    if entry.text.trim().is_empty() {
+                        continue;
+                    }
+                    out.push((entry.kind, entry.text));
+                }
+            }
+        }
+        out
     }
 
     /// Aggregate stats for the "N files changed +X -Y" card.
@@ -1136,6 +1298,94 @@ mod tests {
         assert_eq!(entries[0].text, "new task works");
         assert!(history.contains_task(fresh_id));
         assert!(!history.contains_task(deleted_id));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // AIQ-1 Track E: meta.json writes are atomic (temp + fsync + rename), so
+    // an update can never leave a truncated record and no temp sibling
+    // survives. The execution-grounding flag round-trips with it.
+    #[test]
+    fn meta_writes_are_atomic_and_verified_writes_roundtrip() {
+        let (history, root) = store("atomic-meta");
+        let task_id = "77777777777777777777777777777777";
+        history
+            .create_task(task_id, "atomic meta", "workspace", "manual")
+            .unwrap();
+        let mut meta = history.read_task_meta(task_id).unwrap();
+        assert_eq!(meta.verified_writes, None);
+        meta.status = "done".into();
+        meta.ended_ms = Some(42);
+        meta.verified_writes = Some(false);
+        history.update_task(&meta).unwrap();
+        let reread = history.read_task_meta(task_id).unwrap();
+        assert_eq!(reread.status, "done");
+        assert_eq!(reread.verified_writes, Some(false));
+        let leftovers: Vec<String> = std::fs::read_dir(root.join(task_id))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files may survive: {leftovers:?}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // AIQ-1 Track E: a corrupt meta.json (crash during a historical non-atomic
+    // write) is reported as a warning by the startup sweep instead of
+    // panicking or resurrecting the task.
+    #[test]
+    fn corrupt_meta_is_reported_not_fatal() {
+        let (history, root) = store("corrupt-meta");
+        let task_id = "66666666666666666666666666666666";
+        history
+            .create_task(task_id, "corrupt", "workspace", "manual")
+            .unwrap();
+        std::fs::write(root.join(task_id).join("meta.json"), b"{ not json").unwrap();
+        let (recovered, warnings) = history.recover_running_tasks().unwrap();
+        assert_eq!(recovered, 0);
+        assert!(
+            !warnings.is_empty(),
+            "corrupt metadata must produce a warning"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    // BUG-0016 (AIQ-2): append_once stays idempotent with the in-memory id
+    // cache — duplicates are rejected on BOTH the cold path (cache rebuilt
+    // from the file) and the warm path (cache hit), and a NEW store instance
+    // (cold process) still sees the persisted duplicate.
+    #[test]
+    fn append_once_dedupe_survives_the_id_cache() {
+        let (history, root) = store("append-cache");
+        let task_id = "55555555555555555555555555555555";
+        history
+            .create_task(task_id, "append cache", "workspace", "manual")
+            .unwrap();
+        let make = |id: u64| TranscriptEntry {
+            id,
+            ts: 1,
+            kind: "system".into(),
+            text: format!("entry {id}"),
+            calls: Vec::new(),
+            diff: None,
+            injection_warning: None,
+        };
+        // Cold cache: first append scans the (missing) file, then writes.
+        assert!(history.append_once(task_id, &make(1)).unwrap());
+        // Warm cache: duplicate id rejected without touching the file again.
+        assert!(!history.append_once(task_id, &make(1)).unwrap());
+        // Warm cache: fresh id appended and recorded in the cache.
+        assert!(history.append_once(task_id, &make(2)).unwrap());
+        assert!(!history.append_once(task_id, &make(2)).unwrap());
+        // A NEW store instance (process restart) rebuilds the cache from the
+        // file and still rejects the persisted duplicate.
+        let history2 = HistoryStore::new(root.clone());
+        assert!(!history2.append_once(task_id, &make(1)).unwrap());
+        assert!(history2.append_once(task_id, &make(3)).unwrap());
+        // Cache purge on delete: the same store deleting the task cannot
+        // resurrect it (tombstone), which is the behavior pinned by BUG-0008.
+        history.delete_task(task_id).unwrap();
+        assert!(history.append_once(task_id, &make(4)).is_err());
         std::fs::remove_dir_all(root).ok();
     }
 }

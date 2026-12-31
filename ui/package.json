@@ -1,8 +1,7 @@
 {
   "name": "neelima-ui",
   "private": true,
-  "license": "SEE LICENSE IN ../LICENSE",
-  "version": "2.11.3",
+  "version": "4.8.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

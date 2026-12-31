@@ -4,7 +4,7 @@ version: 1.0-draft.2
 status: Draft — pending legal review
 effective: Not yet in force
 updated: 2026-12-26
-changes: Initial draft (2026-12-02); added screenshot engine references (2026-12-19); noted Neelima's own MIT + NO CLAUDE licence (2026-12-26).
+changes: Initial draft (2026-12-02); added screenshot engine references (2026-12-19); noted Neelima's own MIT + NO CLAUDE licence (2026-12-26); updated to MIT + No Capture licence (MITNC-1.1) (2026-12-31).
 ---
 
 # Third-Party Services and Credits
@@ -16,10 +16,11 @@ changes: Initial draft (2026-12-02); added screenshot engine references (2026-12
 Neelima is not affiliated with, endorsed by, or sponsored by any of the
 services listed here. Names and marks belong to their owners.
 
-Neelima's own licence is the MIT + NO CLAUDE License (MITNC-1.0): an MIT-style
-licence that excludes Anthropic, PBC and its affiliates (Section 2). The full
-text is in the `LICENSE` file in the repository and ships with the app as
-`LICENSE-Neelima.txt`.
+Neelima's own licence is the MIT + No Capture License (MITNC-1.1): an MIT-style
+licence that excludes entities training general-purpose or foundation AI
+models on publicly available third-party works with asymmetric access
+restrictions (Section 2). The full text is in the `LICENSE` file in the
+repository and ships with the app as `LICENSE-Neelima.txt`.
 
 ## 1. External AI providers (API)
 

@@ -58,15 +58,28 @@ test("the global Task Manager entry uses its own route while Tasks stays executi
   assert.doesNotMatch(sidebar, /aria-label="Task Manager"/);
 });
 
-test("the Resource Monitor renders shared CPU, memory, storage, network, and searchable process telemetry", () => {
+test("the Resource Monitor renders the remake section tabs with shared telemetry", () => {
   const component = readFileSync(join(here, "../src/components/TaskManagerPane.tsx"), "utf8");
-  assert.match(component, /System resources/);
+  assert.match(component, /"overview" \| "hardware" \| "storage" \| "processes" \| "system" \| "pages" \| "console"/);
   assert.match(component, /Physical memory/);
   assert.match(component, /Storage volumes/);
   assert.match(component, /Network interfaces/);
   assert.match(component, /Search system processes/);
   assert.match(component, /Sort system processes/);
   assert.match(component, /process\.executable_path/);
+});
+
+test("the remake adds sampler controls, a status strip and the Console tab", () => {
+  const component = readFileSync(join(here, "../src/components/TaskManagerPane.tsx"), "utf8");
+  assert.match(component, /Pause sampling/);
+  assert.match(component, /aria-label="Sampling interval"/);
+  assert.match(component, /INTERVALS = \[1000, 2000, 5000\]/);
+  assert.match(component, /aria-label="Sampler status"/);
+  assert.match(component, /<ConsoleLogsPane \/>/);
+  assert.match(component, /id="task-panel-console"/);
+  // The sampling effect honours pause and the interval choice.
+  assert.match(component, /if \(paused\) return;/);
+  assert.match(component, /window\.setInterval\(\(\) => void load\(\), intervalMs\)/);
 });
 
 test("only a managed terminal-session identifier reaches the existing kill command", () => {

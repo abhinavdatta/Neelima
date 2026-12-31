@@ -405,6 +405,15 @@ impl LocalTarget {
             LocalTarget::Test { registry, .. } => registry.clone(),
         }
     }
+    /// The app handle when running against the real application (AIQ-5
+    /// usage capture and other managed-state writers use it). Silent/test
+    /// targets return None — usage is never recorded from test harnesses.
+    pub(crate) fn app_handle(&self) -> Option<&tauri::AppHandle> {
+        match self {
+            LocalTarget::App(app) => Some(app),
+            _ => None,
+        }
+    }
     pub(crate) fn emit(&self, payload: Value) {
         match self {
             LocalTarget::App(app) => {

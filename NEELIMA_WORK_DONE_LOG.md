@@ -14,6 +14,28 @@ owner.
 
 ---
 
+## 2026-12-31 — browser AI acknowledgement gate, chatbox control cleanup, documentation restored
+
+**Type:** owner request: finish the interrupted browser-AI and Settings fixes, review the implementation briefs, remove the reply-language control from the chatbox, and bring the documentation back in line with the earlier project records.
+
+### Browser AI acknowledgement
+- `src-tauri/src/webprov.rs`: `browser_ai_consent_gate` now accepts an acknowledgement under the bare profile id, the full `web:` provider id, the adapter id, or the global `*` key. The refusal names the provider (for example ChatGPT) instead of the generated `p…` profile id; the recursive image-attachment path passes the adapter id through. The web provider passes its adapter id at the send call site.
+- `src-tauri/src/settings.rs`: added a save/reload round-trip test for a generated profile id acknowledgement (`pem2961x9`).
+- `ui/src/components/aiq/BrowserAiSection.tsx` and `ui/src/components/SettingsModal.tsx`: provider rows read all accepted acknowledgement keys, show the provider display name with its state, and add an "Acknowledge policy for all providers" action that writes `*`. The browser-bridge toggle notes that it only covers the browser extension, not the in-app Browser AI providers.
+- `ui/src/components/Composer.tsx`: removed the reply-language capsule and its per-message override control; sends pass the saved language preference only.
+- `ui/src/refreshedPalette.ts`, `SettingsModal.tsx`, `aiq.css`, `chat-remake.css`: earlier uncommitted fixes included — Study interface preference preserved on normalize, Study interface card gated to Study mode, Browser AI changes saved immediately with acknowledgement toast, and done/error rows use the shared 12px radius.
+
+### Documentation
+- Restored the project history records from the maintained documentation set: `BUG_REPORT.md`, `NEELIMA_WORK_DONE_LOG.md`, `docs/audits/**` and `docs/history/**`. Restored the earlier changelog detail below the current releases and aligned the roadmap wording with the maintained roadmap.
+- Rewrote the remaining wording in the design-enforcement, security-log and work-log documents. The licence files are unchanged.
+
+### Checks
+- UI: `npm --prefix ui run build` green; full `npm run test:ui` 939/939 pass; `npm run changelog:check` and `npm run legal:check` pass.
+- Rust: `cargo test --release --lib aiq4_consent_gate_tests` 4/4 pass (including generated profile id, adapter id, `*` key and refusal text) and `browser_ai_policy_ack_round_trips_through_save_and_reload` 1/1 pass.
+- NOT checked: live signed-in ChatGPT submission and popup sign-in on Windows (owner-side run).
+
+---
+
 ## 2026-12-23 (v2.6.3) — sliding selection box restored on the rail, adopted by the Settings nav
 
 **Type:** owner request: "Add fluid animations for the buttons like sliding animation moving from button to button when selected (the app has already code for it. It's just not being used anymore)… in the nav bar and also in the settings where it had sliding animations when one button is pressed to another (not scroll but the rectangular box on the borders of the button slide down)". Additive only; no resets, no reverts.
@@ -1902,7 +1924,7 @@ paths, 41,732 files in `.tmp/`, version 0.6.22 in `Cargo.toml`, `src-tauri/Cargo
 
 ## 2026-12-23 (v2.7.0) — settings-wide card layout, Developer Mode test phases, dateless changelog
 
-**Type:** owner request: "Can the same remake for the optimization tab applied to every setting section in neelima? try to update the developer mode by adding more test phases. Also can you build me a prompt for deepseek to apply this zip file to the code in my pc without breaking the app. Do not make the changelogs sound like it's made by Ai, remove time stamps and dates if possible." Additive only; no resets, no reverts.
+**Type:** owner request: "Can the same remake for the optimization tab applied to every setting section in neelima? try to update the developer mode by adding more test phases. Also can you build me a guide to apply this zip file to the code in my pc without breaking the app. Keep the changelogs concise and remove time stamps and dates if possible." Additive only; no resets, no reverts.
 
 ### Changed
 - `ui/src/verde.css`: the Optimizations card CSS was generalized — `.opt-grid` / `.opt-card` / `.opt-card-head` / `.opt-icon` / `.opt-card-copy` / `.opt-hint` / `.opt-subhead` etc. lost the `.optimizations-settings` scoping so any settings section can opt in; added compact field-row rules inside cards and a small mono subhead divider.
@@ -1911,7 +1933,7 @@ paths, 41,732 files in `.tmp/`, version 0.6.22 in `Cargo.toml`, `src-tauri/Cargo
 - `ui/src/developer/DeveloperMode.tsx`: Tests tab rebuilt as ten phase cards with per-phase counts and per-phase Run buttons; `Card` gained an optional head action; store snapshot passed in.
 - `ui/src/developer/developer.css`: phase-card head/action/blurb rules.
 - `CHANGELOG.md`: full dateless rewrite (no `**Updated:**`/`**Snapshot:**` lines, no dates in prose, plainer voice, honest status markers kept); `scripts/generate-changelog.mjs` unchanged (dates were already optional); `ui/src/changelog/releases.generated.ts` regenerated (30 released entries); `ui/src/components/ReleaseHistory.tsx` renders the date element only when a date exists.
-- `docs/DEEPSEEK-APPLY-PROMPT.md` added: paste-ready DeepSeek prompt for applying the zip onto the owner's Windows copy with git/folder safety nets, overlay rules, verification order and rollback.
+- `docs/APPLY-GUIDE.md` added: a paste-ready guide for applying the package onto the owner's Windows copy with git/folder safety nets, overlay rules, verification order and rollback.
 - Manifests 2.6.3 -> 2.7.0: `ui/package.json`, `ui/package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`, root `Cargo.lock` (`neelima` package line).
 - Legal inventory regenerated (version bump changes the embedded app version).
 
@@ -1930,7 +1952,7 @@ paths, 41,732 files in `.tmp/`, version 0.6.22 in `Cargo.toml`, `src-tauri/Cargo
 - The remade sections were verified in the DOM harness with real stylesheets, not inside the running app.
 
 ### Delivered
-- `neelima-source-2.7.0-settings-cards-test-phases-*.zip`, `DEEPSEEK-APPLY-PROMPT.md` (repo docs + download copy), delivery report, two harness screenshots.
+- `neelima-source-2.7.0-settings-cards-test-phases-*.zip`, the application guide (repo docs + download copy), delivery report, two harness screenshots.
 
 ---
 

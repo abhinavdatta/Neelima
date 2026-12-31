@@ -29,7 +29,13 @@ fn registered_app_commands() -> BTreeSet<String> {
         if module == "native_host" || module.is_empty() || name.is_empty() {
             continue;
         }
-        if name.starts_with("ui_") || name.starts_with("browser_bridge_") {
+        // AIQ-3: the aiq_* command family is registered from the ui module
+        // and must stay grant-covered in lock-step like the ui_* family.
+        if name.starts_with("ui_")
+            || name.starts_with("browser_bridge_")
+            || name.starts_with("aiq_")
+            || name.starts_with("usage_")
+        {
             set.insert(name.to_string());
         }
     }
@@ -46,7 +52,12 @@ fn granted_ui_commands() -> BTreeSet<String> {
     let end = block.find(']').expect("commands.allow list ends");
     block[..end]
         .split('"')
-        .filter(|token| token.starts_with("ui_") || token.starts_with("browser_bridge_"))
+        .filter(|token| {
+            token.starts_with("ui_")
+                || token.starts_with("browser_bridge_")
+                || token.starts_with("aiq_")
+                || token.starts_with("usage_")
+        })
         .map(str::to_string)
         .collect()
 }

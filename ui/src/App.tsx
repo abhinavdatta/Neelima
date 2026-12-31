@@ -23,6 +23,9 @@ import MarketplacePane from "./components/MarketplacePane";
 import SearchPane from "./components/SearchPane";
 import TasksPane from "./components/TasksPane";
 import TaskManagerPane from "./components/TaskManagerPane";
+import { UsagePane } from "./components/aiq/UsagePane";
+import QualityCenterPane from "./components/aiq/QualityCenterPane";
+import { registerFromEntry } from "./aiq/store";
 import { isDesktopPlatform, isTauriHost } from "./platform";
 import { syncLocaleFromSettings, isRtl, t } from "./i18n";
 import { installWindowDragFix } from "./windowDrag";
@@ -85,6 +88,7 @@ import "./study/study.css";
 import "./study/shot.css";
 import "./study/mobile/study-mobile.css";
 import "./chat-remake.css";
+import "./aiq/aiq.css";
 
 let earlyTaskEvents: any[] = [];
 
@@ -107,6 +111,11 @@ export function App() {
   // make the window permanently unmovable; this installs the drag-to-restore
   // behaviour instead (and is a no-op when not maximized).
   useEffect(() => installWindowDragFix(), []);
+  // AIQ: keep the session registry (Quality Center) in sync with every
+  // transcript entry shown or loaded in the chat (live events and history).
+  useEffect(() => {
+    for (const entry of s.entries) registerFromEntry(entry);
+  }, [s.entries]);
   const editorContextWorkspace = useRef<string | null>(null);
   const bootRef = useRef<BootController<BootState> | null>(null);
   const handoffSent = useRef(false);
@@ -610,6 +619,8 @@ function CodingExperience({
               {s.view === "tasks" ? <TasksPane /> : null}
               {s.view === "task-manager" && isDesktopPlatform() ? <TaskManagerPane /> : null}
               {s.view === "console-logs" ? <ConsoleLogsPane /> : null}
+              {s.view === "usage" ? <UsagePane /> : null}
+              {s.view === "quality" ? <QualityCenterPane /> : null}
             </>}
           </section>
           {showComposer ? <Composer /> : null}

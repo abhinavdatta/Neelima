@@ -310,6 +310,12 @@ pub struct AppearanceSettings {
     /// profiles without this field load as normal through the struct default.
     #[serde(default, deserialize_with = "deserialize_aurora_brightness")]
     pub aurora_brightness: AuroraBrightness,
+    /// Study Mode interface choice (Settings → Appearance → Study Mode
+    /// interface). "classic" keeps the shipped layout; "new" merges the
+    /// assistant tabs to Ask / Notes / Info and compacts the reader chrome.
+    /// Missing on older profiles loads as classic through the None default.
+    #[serde(default)]
+    pub study_interface: Option<String>,
 }
 
 impl Default for AppearanceSettings {
@@ -324,6 +330,7 @@ impl Default for AppearanceSettings {
             aurora_speed: AuroraSpeed::Normal,
             aurora_style: AuroraStyle::Waves,
             aurora_brightness: AuroraBrightness::Normal,
+            study_interface: None,
         }
     }
 }
@@ -716,6 +723,65 @@ pub fn is_valid_locale_tag(tag: &str) -> bool {
     true
 }
 
+/// AIQ-4: browser AI consent state. Six independent, separately revocable
+/// permissions — they are never combined into one broad consent. Defaults
+/// preserve the behavior that existed before this field was introduced
+/// (connecting web providers and sending prompts stay available), while every
+/// capability the AIQ-4 phase ADDS defaults to OFF: subscription detection,
+/// page context, files, and provider UI automation. Missing on older settings
+/// files; the container-level serde(default) loads the documented defaults.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct BrowserAiSettings {
+    /// Allows Neelima to talk to the browser extension for a provider.
+    pub connect_provider: bool,
+    /// AIQ-4B: reads only the visible plan text in the provider's own UI.
+    /// OFF by default; a detected label is never API access, quota, or
+    /// permission to bypass provider limits.
+    pub detect_subscription: bool,
+    /// Typed prompts may be sent through the logged-in provider session.
+    pub send_prompts: bool,
+    /// Current page text may be attached to prompts when the user asks.
+    pub send_page_context: bool,
+    /// Files may be sent when this is on AND the user attaches them.
+    pub send_files: bool,
+    /// AIQ-4C: operating the provider's UI. Restricted by provider policies;
+    /// human-verification walls always pause automation and are never bypassed.
+    pub automate_ui: bool,
+    /// AIQ-4C: emergency stop. When true, EVERY browser-AI action is refused
+    /// regardless of the other permissions, and the status bar shows the
+    /// halted state. Revocable instantly from Settings → Safety & Data.
+    #[serde(default)]
+    pub emergency_stop: bool,
+    /// Per-provider policy acknowledgements, keyed by provider id, keeping the
+    /// acknowledged policy version and the unix-ms time. Locally stored only.
+    pub policy_ack: std::collections::BTreeMap<String, BrowserAiPolicyAck>,
+}
+
+impl Default for BrowserAiSettings {
+    fn default() -> Self {
+        BrowserAiSettings {
+            connect_provider: true,
+            detect_subscription: false,
+            send_prompts: true,
+            send_page_context: false,
+            send_files: false,
+            automate_ui: false,
+            emergency_stop: false,
+            policy_ack: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+/// One provider policy acknowledgement record (AIQ-4C).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BrowserAiPolicyAck {
+    /// The provider policy version that was acknowledged, e.g. "v2026-09-01".
+    pub version: String,
+    /// Unix milliseconds when the user acknowledged that version.
+    pub at: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -806,6 +872,20 @@ pub struct Settings {
     pub ai_language: AiLanguageSettings,
     /// LOC-3: translation engine preferences (routing, consent, cache).
     pub translation: TranslationSettings,
+    /// AIQ-4: browser AI consent state — six independent permissions plus
+    /// per-provider policy acknowledgements. Older settings.json files load
+    /// the documented defaults via the container serde(default).
+    pub browser_ai: BrowserAiSettings,
+    /// AIQ-2: when true, every completed browser-AI round also appends a
+    /// measured `delivery_timeline` transcript entry (page + Rust segments).
+    /// Default OFF so transcripts stay clean; the ring and the
+    /// `ui_delivery_timelines` diagnostics command are always active.
+    #[serde(default)]
+    pub delivery_diagnostics: bool,
+    /// AIQ-5: optional soft budget for estimated costs (USD). None = no
+    /// budget configured; the Usage view shows the thresholds only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_budget_soft: Option<f64>,
 }
 
 impl Default for Settings {
@@ -844,6 +924,9 @@ impl Default for Settings {
             language: DEFAULT_LANGUAGE.into(),
             ai_language: AiLanguageSettings::default(),
             translation: crate::translation::TranslationSettings::default(),
+            browser_ai: BrowserAiSettings::default(),
+            delivery_diagnostics: false,
+            usage_budget_soft: None,
         }
     }
 }
@@ -1009,6 +1092,11 @@ fn validate_settings(next: &Settings) -> Result<(), String> {
     if let Some(color) = &next.appearance.wallpaper_color {
         if color.len() != 7 || !color.starts_with('#') || !color[1..].bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("appearance.wallpaper_color must be a six-digit hex color".into());
+        }
+    }
+    if let Some(interface) = &next.appearance.study_interface {
+        if interface != "classic" && interface != "new" {
+            return Err("appearance.study_interface must be \"classic\" or \"new\"".into());
         }
     }
     if !REFRESHED_COMBINATIONS.contains(&next.appearance.combination.as_str())
@@ -1839,6 +1927,19 @@ mod tests {
     }
 
     #[test]
+    fn study_interface_defaults_to_classic_and_validates_choices() {
+        assert_eq!(Settings::default().appearance.study_interface, None);
+        let mut settings = Settings::default();
+        settings.appearance.study_interface = Some("new".into());
+        assert!(validate_settings(&settings).is_ok());
+        settings.appearance.study_interface = Some("compact".into());
+        assert!(validate_settings(&settings).is_err());
+        let file = r#"{ "appearance": { "palette": "cosmic", "combination": "tanzanite_luxe", "study_interface": "new" } }"#;
+        let loaded: Settings = serde_json::from_str(file).unwrap();
+        assert_eq!(loaded.appearance.study_interface.as_deref(), Some("new"));
+    }
+
+    #[test]
     fn aurora_style_and_brightness_survive_profiles_and_unknown_values_fall_back() {
         // A settings.json written before the fields existed loads as waves at
         // normal brightness, and unrecognised hand-edited values also fall
@@ -2004,6 +2105,33 @@ mod tests {
         next.ai_language.preferred_response_language = "ja-JP".into();
         assert!(store.set(next).is_ok(), "valid tags must save");
         assert_eq!(store.get().language, "hi-IN");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn browser_ai_policy_ack_round_trips_through_save_and_reload() {
+        let dir = std::env::temp_dir().join(format!(
+            "neelima-browser-ai-ack-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir).unwrap();
+        let mut next = store.get();
+        next.browser_ai.policy_ack.insert(
+            "pem2961x9".into(),
+            BrowserAiPolicyAck {
+                version: crate::webprov::BROWSER_AI_POLICY_VERSION.into(),
+                at: 1_767_225_600_000,
+            },
+        );
+        assert!(store.set(next).is_ok(), "a profile-keyed acknowledgement must save");
+        drop(store);
+        let reloaded = SettingsStore::load(&dir).unwrap();
+        let ack = reloaded.get().browser_ai.policy_ack.get("pem2961x9").cloned();
+        assert_eq!(
+            ack.map(|a| (a.version, a.at)),
+            Some((crate::webprov::BROWSER_AI_POLICY_VERSION.to_string(), 1_767_225_600_000))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -335,11 +335,92 @@ export const cmd = {
     previous_session_ended_uncleanly: boolean;
   }>("ui_diagnostics_read"),
   diagnosticsReport: () => invoke<{ path: string; content: string; log_lines: number }>("ui_diagnostics_report"),
+  /** AIQ-2: measured delivery timelines for recent browser-AI rounds plus
+   *  p50/p95/max per delivery path. Metadata only; missing legs come back
+   *  null and stay displayed as unavailable (never fabricated). */
+  deliveryTimelines: () =>
+    invoke<{
+      timelines: Array<{
+        request_id: string;
+        seq: number;
+        adapter: string;
+        received_ms: number;
+        page_marks: Array<{ s: string; t: number }>;
+        accept_ms: number | null;
+        delivered_ms: number | null;
+        via: string;
+        text_len: number;
+        push_retries: number;
+      }>;
+      stats: {
+        push: { path: string; rounds: number; page_p50: number | null; page_p95: number | null; page_max: number | null; rust_p50: number | null; rust_p95: number | null; rust_max: number | null };
+        backstop: { path: string; rounds: number; page_p50: number | null; page_p95: number | null; page_max: number | null; rust_p50: number | null; rust_p95: number | null; rust_max: number | null };
+        rejected_rounds: number;
+      };
+      goal_ms: number;
+    }>("ui_delivery_timelines"),
   /** Opens the Neelima GitHub issue form with a prefilled title/body. The URL
    *  is assembled inside Rust (fixed tracker, encoded params) and returned so
    *  the UI can show or copy it if no browser opened. */
   issueReporterOpen: (title: string, detail: string) =>
     invoke<string>("ui_issue_reporter_open", { title, detail }),
+  /** AIQ-3A: capabilities for one (provider, model) — all fields carry
+   *  provenance; absent evidence stays unknown, never fabricated. */
+  aiqCapabilityGet: (providerId: string, model: string) =>
+    invoke<import("./aiq/types").AiqCapabilityRecord>("aiq_capability_get", { providerId, model }),
+  /** AIQ-3A: record user-declared capabilities (provenance forced to
+   *  user-declared inside Rust). */
+  aiqCapabilitySet: (providerId: string, model: string, patch: Record<string, unknown>) =>
+    invoke<import("./aiq/types").AiqCapabilityRecord>("aiq_capability_set", { providerId, model, patch }),
+  /** AIQ-3A: the whole registry with per-record staleness flags. */
+  aiqCapabilityList: () =>
+    invoke<{ records: Array<import("./aiq/types").AiqCapabilityRecord & { may_be_stale?: boolean }>; stale_after_days: number }>("aiq_capability_list"),
+  /** AIQ-3A: record model existence learned from a provider's own listing. */
+  aiqCapabilityNoteModels: (providerId: string, models: string[]) =>
+    invoke<{ noted: number }>("aiq_capability_note_models", { providerId, models }),
+  /** AIQ-3B: measurable context plan (capacity from the registry only;
+   *  token numbers are local estimates). */
+  aiqContextPlan: (providerId: string, model: string, conversationId: string | null, systemChars: number | null, thinkingLevel: string | null) =>
+    invoke<unknown>("aiq_context_plan", { providerId, model, conversationId, systemChars, thinkingLevel }),
+  /** AIQ-3B: inspect the deterministic extractive summary (preview only —
+   *  the original text always stays in History). */
+  aiqContextSummaryPreview: (conversationId: string, keepRecent: number | null) =>
+    invoke<{ summary: string; entries_seen: number; keep_recent: number; estimate_tokens: number; source: string }>("aiq_context_summary_preview", { conversationId, keepRecent }),
+  /** AIQ-6: start a verification run in a conversation. Returns the run id;
+   *  the report lands as a verification_report transcript entry. */
+  aiqVerificationStart: (subject: string, conversationId: string) =>
+    invoke<string>("aiq_verification_start", { subject, conversationId }),
+  /** AIQ-6: cancel a running verification (checked between stages). */
+  aiqVerificationCancel: (id: string) =>
+    invoke<boolean>("aiq_verification_cancel", { id }),
+  /** AIQ-6: cross-session verification history. */
+  aiqVerificationHistory: () =>
+    invoke<{ records: import("./aiq/types").VerificationRecord[] }>("aiq_verification_history"),
+  /** AIQ-5: raw usage events + pricing + budget for a period. The UI builds
+   *  the summary itself from the tested `aiq/usage.ts` aggregation. */
+  usage_summary: (period: string) =>
+    invoke<unknown>("usage_summary", { period }),
+  /** AIQ-7 repair decisions (the UI passes the conversation that owns the card). */
+  aiq_repair_propose: (proposal: import("./aiq/types").RepairProposal, conversationId: string) =>
+    invoke<import("./aiq/types").RepairProposal>("aiq_repair_propose", { proposal, conversationId }),
+  aiq_repair_approve: (id: string, conversationId: string) =>
+    invoke<import("./aiq/types").RepairProposal>("aiq_repair_approve", { id, conversationId }),
+  aiq_repair_decline: (id: string, conversationId: string) =>
+    invoke<import("./aiq/types").RepairProposal>("aiq_repair_decline", { id, conversationId }),
+  aiq_repair_outcome_from_verification: (verificationId: string, conversationId: string) =>
+    invoke<import("./aiq/types").RepairOutcome[]>("aiq_repair_outcome_from_verification", { verificationId, conversationId }),
+  /** AIQ-5 pricing store (user-declared entries; historical versions kept). */
+  aiq_pricing_set: (entry: unknown) =>
+    invoke<unknown>("aiq_pricing_set", { entry }),
+  aiq_pricing_list: () =>
+    invoke<{ entries: unknown[] }>("aiq_pricing_list"),
+  /** AIQ-6 / AIQ-7 command aliases used by the AIQ feature detection. */
+  aiq_verification_start: (args: { subject: string; conversationId: string }) =>
+    invoke<string>("aiq_verification_start", args),
+  aiq_verification_cancel: (id: string) =>
+    invoke<boolean>("aiq_verification_cancel", { id }),
+  aiq_verification_history: () =>
+    invoke<{ records: import("./aiq/types").VerificationRecord[] }>("aiq_verification_history"),
   checkpoints: () => invoke<CheckpointRecord[]>("ui_checkpoint_list"),
   checkpointCreate: (label: string) =>
     invoke<CheckpointRecord>("ui_checkpoint_create", { label }),

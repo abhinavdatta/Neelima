@@ -9,6 +9,7 @@ import { t } from "../i18n";
 import { workspaceName, viewLabel } from "../shell";
 import { Icon } from "./Icon";
 import { LiquidGlassLayer } from "./LiquidGlassLayer";
+import { normalizeBrowserAi } from "../aiq/browserAi";
 import {
   editorPositionText,
   languageLabel,
@@ -26,6 +27,14 @@ export function StatusBar() {
   const task = taskActivityLabel(s.agentState, s.pendingCalls.length);
   const provider = providerLabel(s.providerSelected, s.providers, s.settings);
   const terminal = terminalStateLabel(s.terminalState, s.terminalOpen);
+  // AIQ-4C: persistent, state-driven browser-AI indicator. Shown whenever a
+  // web provider is the selected target and the integration is connected —
+  // with the emergency stop state shown honestly ("halted"), never hidden.
+  const browserAi = normalizeBrowserAi(s.settings?.browser_ai);
+  const browserAiActive = s.providerSelected.startsWith("web:")
+    && browserAi.connect_provider
+    && !browserAi.emergency_stop;
+  const browserAiHalted = s.providerSelected.startsWith("web:") && browserAi.emergency_stop;
 
   return (
     <footer class="status-bar" aria-label={t("status.applicationStatus")}>
@@ -36,6 +45,18 @@ export function StatusBar() {
           <span>{project ?? "No project"}</span>
         </span>
         <span class="status-item status-view">{viewLabel(s.view)}</span>
+        {browserAiActive ? (
+          <span class="status-item status-activity status-running" role="status" title="Browser AI integration active (selected target is a web provider; consent granted)">
+            <span class="status-dot" aria-hidden="true" />
+            Browser AI active
+          </span>
+        ) : null}
+        {browserAiHalted ? (
+          <span class="status-item status-activity status-error" role="alert" title="Browser AI emergency stop is active — every browser-AI action is refused">
+            <span class="status-dot" aria-hidden="true" />
+            Browser AI halted
+          </span>
+        ) : null}
       </div>
       <div class="status-group status-right">
         {task ? (

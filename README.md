@@ -6,7 +6,7 @@
 
 An AI workspace that brings conversations, coding, studying and intelligent workflows together in one desktop application. It runs on your own computer. There is no Neelima account, no telemetry and nothing phones home.
 
-**Current version:** v2.11.3 · Windows 10 / 11 (x64) · Free and source-available (MIT + NO CLAUDE)
+**Current version:** v2.11.3 · Windows 10 / 11 (x64) · Free and source-available (MIT + No Capture)
 
 ![Neelima home: the aurora workspace and one composer](neelima-website/assets/screenshots/home.png)
 
@@ -58,7 +58,7 @@ Neelima is published on [GitHub Releases](https://github.com/abhinavdatta/Neelim
 - **Operating system:** Windows 10 / 11 (x64)
 - **Package:** NSIS installer (`Neelima_2.11.3_x64-setup.exe`)
 - **Runtime:** Microsoft WebView2 (downloaded by the installer when missing)
-- **Licence:** MIT + NO CLAUDE (MITNC-1.0)
+- **Licence:** MIT + No Capture (MITNC-1.1)
 
 1. Open the GitHub Releases page.
 2. Download the latest `Neelima_<version>_x64-setup.exe` installer.
@@ -71,7 +71,7 @@ Neelima is published on [GitHub Releases](https://github.com/abhinavdatta/Neelim
 A desktop AI workspace for coding and study. It runs on your own computer. There is no Neelima account, no telemetry and nothing phones home.
 
 **Is Neelima free?**
-The source code is published on GitHub under the MIT + NO CLAUDE licence (MITNC-1.0). AI providers you connect yourself may charge their own fees.
+The source code is published on GitHub under the MIT + No Capture licence (MITNC-1.1). AI providers you connect yourself may charge their own fees.
 
 **Which operating systems does it support?**
 Windows 10 and 11 (x64) is the supported desktop target today. The installer is an NSIS `.exe`. A mobile Study layout exists in the web layer, but there is no Android or iOS build yet.
@@ -166,7 +166,7 @@ The website source is in [neelima-website/](neelima-website/).
 
 ## License
 
-MIT + NO CLAUDE License (MITNC-1.0). See [LICENSE](LICENSE) for the full text and [mitnc.net](https://mitnc.net/license) for the licence home page. The licence is MIT-style, with one exclusion: Anthropic, PBC and its affiliates get no rights to use, copy, train on or evaluate the Work (Section 2). Neelima is source-available, not OSI open source. A copy of the licence ships with the app as `LICENSE-Neelima.txt` under `src-tauri/licenses/`, together with the third-party notices in **Settings → Legal & Open Source**. After changing dependencies, regenerate the inventory:
+MIT + No Capture License (MITNC-1.1). See [LICENSE](LICENSE) for the full text and [mitnc.net](https://mitnc.net/mitnc-1-1) for the licence home page. The licence is MIT-style, with one exclusion: entities that train general-purpose or foundation AI models on publicly available third-party works and asymmetrically restrict or gate access get no rights to use, copy, train on or evaluate the Work (Section 2). Neelima is source-available, not OSI open source. A copy of the licence ships with the app as `LICENSE-Neelima.txt` under `src-tauri/licenses/`, together with the third-party notices in **Settings → Legal & Open Source**. After changing dependencies, regenerate the inventory:
 
 ```
 npm run legal:generate   # rewrite ui/src/legal/*.generated.ts

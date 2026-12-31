@@ -322,7 +322,7 @@ export function Sidebar() {
     resetTask();
   };
 
-  const go = (view: "files" | "automations" | "marketplace") => {
+  const go = (view: "files" | "automations" | "marketplace" | "usage" | "quality") => {
     closePanel(false);
     setState({ view });
   };
@@ -475,6 +475,10 @@ export function Sidebar() {
               <button class="rail-action" onClick={() => go("files")}>{t("nav.browseProjectFiles")}</button>
               <button class="rail-action" onClick={() => go("automations")}>{t("nav.automations")}</button>
               <button class="rail-action" onClick={() => go("marketplace")}>{t("nav.marketplace")}</button>
+              {/* AIQ-5 / AIQ-6: read-only AIQ views. Usage shows an honest
+                  "not connected" state until the backend phase lands. */}
+              <button class="rail-action" onClick={() => go("usage")}>Usage &amp; billing</button>
+              <button class="rail-action" onClick={() => go("quality")}>Quality Center</button>
             </>
           )}
         </div>
