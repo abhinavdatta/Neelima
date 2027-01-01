@@ -69,6 +69,11 @@ test("the Resource Monitor renders the remake section tabs with shared telemetry
   assert.match(component, /process\.executable_path/);
 });
 
+test("inactive Resource Monitor tab panels stay hidden", () => {
+  const css = readFileSync(join(here, "../src/workspace.css"), "utf8");
+  assert.match(css, /#app \.task-manager-panel\[hidden\] \{ display: none !important; \}/);
+});
+
 test("the remake adds sampler controls, a status strip and the Console tab", () => {
   const component = readFileSync(join(here, "../src/components/TaskManagerPane.tsx"), "utf8");
   assert.match(component, /Pause sampling/);
