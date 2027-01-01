@@ -190,9 +190,10 @@ test("the rail shows labels and marks the current view", async () => {
     // control on Windows desktop, and the assertions below cover it separately.
     // v2.6.0: Live coding and Checkpoints have NO rail entries — live coding
     // is an option in the chatbox and checkpoints live inside each chat.
+    // Task B: the Learning Centre catalogue joined the primary rail.
     assert.deepEqual(
       qa(".rail-nav .rail-label").map((el) => el.textContent),
-      ["Home", "Project", "Browser", "Search", "Tools", "Tasks"],
+      ["Home", "Project", "Browser", "Search", "Learning Centre", "Tools", "Tasks"],
     );
     assert.ok(!byLabel("Live coding workspace"), "live coding is not a navigation destination");
     assert.ok(!byLabel("Checkpoints"), "checkpoints are not a navigation destination");
