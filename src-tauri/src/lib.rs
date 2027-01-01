@@ -41,6 +41,7 @@ pub mod outbound;
 pub mod preview;
 pub mod procspawn;
 pub mod protocol;
+pub mod popup;
 pub mod providers;
 pub mod request;
 pub mod sec;
@@ -157,7 +158,16 @@ pub fn run() {
                 })
                 .build(),
         )
+        // A6: inject the provider-page window.open interception on every
+        // provider page load. The engine-level new-window handler stays
+        // deny-all; this turns an OAuth sign-in popup into a managed one.
+        .on_page_load(|webview, _payload| {
+            if webview.label() == webprov::PROVIDER_LABEL {
+                let _ = webview.eval(include_str!("popup_intercept.js").to_string());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
+            popup::ui_open_signin_popup,
             ui::ui_pick_workspace,
             ui::ui_workspace_add,
             ui::ui_workspace_list,            ui::ui_workspace_use,

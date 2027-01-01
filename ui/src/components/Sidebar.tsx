@@ -391,6 +391,18 @@ export function Sidebar() {
             <Icon name="search" />
             <span class="rail-label">{t("nav.search")}</span>
           </button>
+          {/* Learning Centre (Task B): English-only with its component for now;
+              the catalogue ships its strings in the same pass as the i18n sweep. */}
+          <button
+            class={`rail-button ${s.view === "learn" ? "active" : ""}`}
+            title="Learning Centre"
+            aria-label="Learning Centre"
+            aria-current={s.view === "learn" ? "page" : undefined}
+            onClick={() => { setPanel(null); setState({ view: "learn" }); }}
+          >
+            <Icon name="play" />
+            <span class="rail-label">Learning Centre</span>
+          </button>
           <button
             class={`rail-button ${panel === "tools" || s.view === "marketplace" ? "active" : ""}`}
             title={t("nav.toolsAndFiles")}
