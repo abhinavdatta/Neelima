@@ -71,6 +71,16 @@ export function ApiProvidersPane({ disabled, mode = "coding" }: { disabled: bool
   const [draftProbe, setDraftProbe] = useState<{ level: "warn" | "ok" | "error"; text: string } | null>(null);
   const [draftModels, setDraftModels] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
+  // C: the prefilled form is the baseline for "unsaved" — a fresh add form is
+  // not dirty until the user actually types something.
+  const [formBaseline, setFormBaseline] = useState(emptyForm);
+  const [discardAsk, setDiscardAsk] = useState(false);
+  const draftDirty =
+    adding !== null &&
+    (form.name !== formBaseline.name ||
+      form.baseUrl !== formBaseline.baseUrl ||
+      form.model !== formBaseline.model ||
+      form.key !== formBaseline.key);
 
   const load = async () => {
     try {
@@ -106,12 +116,14 @@ export function ApiProvidersPane({ disabled, mode = "coding" }: { disabled: bool
     setDraftProbe(null);
     setDraftModels([]);
     setAdding(entry);
-    setForm({
+    const initial = {
       name: entry.kind === "custom" ? "" : entry.name,
       baseUrl: entry.base_url,
       model: "",
       key: "",
-    });
+    };
+    setForm(initial);
+    setFormBaseline(initial);
   };
 
   const saveProvider = async (config: any, key: string | null) => {
@@ -385,10 +397,15 @@ export function ApiProvidersPane({ disabled, mode = "coding" }: { disabled: bool
           Save or cancel your other Settings changes before editing API providers.
         </p>
       ) : null}
-      {loadError ? <p class="api-status error" role="alert">Could not load API providers: {loadError}</p> : null}
+      {loadError ? (
+        <div class="api-status error" role="alert">
+          <span>Could not load API providers: {loadError} — check that the Neelima data folder is readable, then retry.</span>{" "}
+          <button type="button" class="ghost" onClick={() => void load()}>Retry</button>
+        </div>
+      ) : null}
       {data?.storage_error ? (
         <p class="api-status error" role="alert">
-          The encrypted credential file could not be read: {data.storage_error}
+          The encrypted credential file could not be read: {data.storage_error} Saved keys stay sealed — check the file permissions or restart Neelima, then retry.
         </p>
       ) : null}
 
@@ -565,7 +582,7 @@ export function ApiProvidersPane({ disabled, mode = "coding" }: { disabled: bool
               title="Check this key without saving it"
               onClick={() => void testDraft()}
             >{testing ? "Testing…" : "Test connection"}</button>
-            <button class="ghost" disabled={busy !== null || testing} onClick={() => { setAdding(null); setForm(emptyForm); setDraftProbe(null); setDraftModels([]); }}>Cancel</button>
+            <button class="ghost" disabled={busy !== null || testing} onClick={() => { if (draftDirty) { setDiscardAsk(true); return; } setAdding(null); setForm(emptyForm); setDraftProbe(null); setDraftModels([]); }}>Cancel</button>
           </div>
         </div>
       )}
@@ -582,6 +599,24 @@ export function ApiProvidersPane({ disabled, mode = "coding" }: { disabled: bool
             return true;
           }}
           onCancel={() => setRemoving(null)}
+        />
+      ) : null}
+      {discardAsk ? (
+        <ConfirmDialog
+          open
+          title="Discard this provider setup?"
+          message="The name, endpoint, model or key you typed has not been saved. Discarding clears the form; your saved providers are not changed."
+          danger
+          confirmLabel="Discard draft"
+          cancelLabel="Keep editing"
+          onConfirm={() => {
+            setAdding(null);
+            setForm(emptyForm);
+            setDraftProbe(null);
+            setDraftModels([]);
+            return true;
+          }}
+          onCancel={() => setDiscardAsk(false)}
         />
       ) : null}
     </section>
