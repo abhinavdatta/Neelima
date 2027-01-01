@@ -42,6 +42,13 @@
   // window.opener (a postMessage or a location assignment). Both are relayed
   // to Rust, which delivers them on the real provider page with the popup's
   // own origin, so the page's origin checks still hold.
+  var locationShim = {
+    get href() { return "about:blank"; },
+    set href(value) { navigateOpener(value); },
+    assign: navigateOpener,
+    replace: navigateOpener,
+    toString: function () { return "about:blank"; },
+  };
   var opener = {
     get closed() { return openerClosed; },
     close: function () { openerClosed = true; window.close(); },
@@ -56,13 +63,16 @@
     post({ t: "popup_relay", kind: "navigate", url: String(value), nonce: nonce() });
     return String(value);
   }
-  opener.location = {
-    get href() { return "about:blank"; },
-    set href(value) { navigateOpener(value); },
-    assign: navigateOpener,
-    replace: navigateOpener,
-    toString: function () { return "about:blank"; },
-  };
+  // `opener.location` must be an accessor, NOT a data property: a callback
+  // page writes `window.opener.location = "https://..."` (a plain string), and
+  // only a setter on the opener object can intercept that assignment. Reads
+  // (`window.opener.location.href = ...`, `.assign(...)`) go through the
+  // shim object with its own href setter.
+  Object.defineProperty(opener, "location", {
+    configurable: false,
+    get: function () { return locationShim; },
+    set: function (value) { navigateOpener(value); },
+  });
   try {
     Object.defineProperty(window, "opener", {
       configurable: false,

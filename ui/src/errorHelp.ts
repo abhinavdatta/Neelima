@@ -77,6 +77,25 @@ const RULES: Rule[] = [
       "Finish the sign-in inside its timeout window; the window closes if the flow is left waiting too long.",
     ],
   },
+  // ---- browser-AI consent gate (a refusal, not a defect: the gate names its
+  //      switch in every message; NCR-1c Task C) -----------------------------
+  {
+    category: "browser-ai-consent",
+    any: [
+      "browser ai emergency stop",
+      "policy acknowledgement required",
+      "browser ai connect permission",
+      "browser ai send-prompts permission",
+      "browser ai automation permission",
+      "browser ai send-files permission",
+      "browser ai send-page-context permission",
+    ],
+    friendly: "Neelima's browser-AI safety gate paused this task before the prompt was sent. Nothing left the app.",
+    fix: [
+      "Open Settings, Safety & Data, Browser AI, and acknowledge the integration policy for this provider (the acknowledgement is separate from the switches).",
+      "Turn on the switches the message names (connect, send prompts, automation, and files or page context when attachments are used), then save Settings and send the prompt again.",
+    ],
+  },
   // ---- archives / import (before internal: a bad archive is the user's file) -----
   {
     category: "archive-version",
