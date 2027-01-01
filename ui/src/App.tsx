@@ -23,6 +23,7 @@ import MarketplacePane from "./components/MarketplacePane";
 import SearchPane from "./components/SearchPane";
 import TasksPane from "./components/TasksPane";
 import TaskManagerPane from "./components/TaskManagerPane";
+import LearningCentre, { LearningCentreHost } from "./components/LearningCentre";
 import { UsagePane } from "./components/aiq/UsagePane";
 import QualityCenterPane from "./components/aiq/QualityCenterPane";
 import { registerFromEntry } from "./aiq/store";
@@ -516,6 +517,9 @@ export function App() {
       {(modeSession.activeMode === "coding" || bootFailed) ? <DiffModal /> : null}
       {/* Shared image viewer for Main Chat, provider chat and Study Mode. */}
       <ImageLightboxHost />
+      {/* Learning Centre walkthrough host: always mounted (like the image
+          lightbox) so a tutorial survives view changes mid-walkthrough. */}
+      <LearningCentreHost />
       {/* Screen-reader only: announces each newly pending approval once (3Q-4B). */}
       <ApprovalAnnouncer />
       {/* Developer-only: absent unless the lab opt-in is present (see host). */}
@@ -619,6 +623,7 @@ function CodingExperience({
               {s.view === "tasks" ? <TasksPane /> : null}
               {s.view === "task-manager" && isDesktopPlatform() ? <TaskManagerPane /> : null}
               {s.view === "console-logs" ? <ConsoleLogsPane /> : null}
+              {s.view === "learn" ? <LearningCentre /> : null}
               {s.view === "usage" ? <UsagePane /> : null}
               {s.view === "quality" ? <QualityCenterPane /> : null}
             </>}
