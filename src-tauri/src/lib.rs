@@ -507,19 +507,19 @@ pub fn run() {
             match history_store.recover_running_tasks() {
                 Ok((recovered, warnings)) if recovered > 0 || !warnings.is_empty() => {
                     if recovered > 0 {
-                        let _ = app_log::write("history", &format!("marked {recovered} task(s) interrupted by a previous process exit; uncertain work was not resumed"));
-                        // AIQ-1 Track E: surface the interruption explicitly instead
-                        // of silently closing the tasks as errors. The boot gate
-                        // buffers events until the UI is ready, so this toast is
-                        // delivered on first paint.
-                        let _ = app.handle().emit(
-                            crate::agent::EVT,
-                            serde_json::json!({
-                                "kind": "notify",
-                                "level": "warn",
-                                "text": format!("{recovered} task(s) were interrupted by a previous exit and were not resumed (status: error). Review History, and restore a checkpoint if you need the earlier workspace state."),
-                            }),
-                        );
+                    let _ = app_log::write("history", &format!("marked {recovered} task(s) interrupted by a previous process exit; uncertain work was not resumed"));
+                    // AIQ-1 Track E: surface the interruption explicitly instead
+                    // of silently closing the tasks as errors. The boot gate
+                    // buffers events until the UI is ready, so this toast is
+                    // delivered on first paint.
+                    let _ = app.handle().emit(
+                        crate::agent::EVT,
+                        serde_json::json!({
+                            "kind": "notify",
+                            "level": "warn",
+                            "text": format!("{recovered} task(s) were interrupted by a previous exit and were not resumed (status: error). Review History, and restore a checkpoint if you need the earlier workspace state."),
+                        }),
+                    );
                     }
                     for warning in warnings {
                         let _ = app_log::write("history", &warning);
