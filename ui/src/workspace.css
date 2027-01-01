@@ -190,6 +190,9 @@
 #app .task-manager-tabs button.active { color: var(--v-ink); background: color-mix(in srgb, var(--v-accent) 16%, transparent); }
 #app .task-manager-tabs button:focus-visible { outline: 2px solid var(--v-accent); outline-offset: 2px; }
 #app .task-manager-panel { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+/* The author display rule above overrides the user-agent [hidden] rule, so
+   every tab panel would show at once. Keep inactive panels hidden. */
+#app .task-manager-panel[hidden] { display: none !important; }
 #app .task-manager-panel--console { min-height: 480px; }
 #app .task-manager-panel--console .diagnostics-page { flex: 1; min-height: 0; padding: 0; overflow: hidden; background: transparent; }
 #app .task-manager-panel--console .diagnostics-header { display: none; }
