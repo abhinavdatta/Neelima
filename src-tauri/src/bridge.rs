@@ -46,7 +46,7 @@ pub const ALLOWED_TYPES: &[&str] = &[
     "attachment_progress",
 ];
 
-/// A6: the managed sign-in popup (webprov::POPUP_LABEL) may ONLY speak the
+/// A6: the managed sign-in popup (popup::POPUP_LABEL) may ONLY speak the
 /// popup protocol. The popup page is untrusted auth content: it can never
 /// report ready / login_state / assistant pushes, so a captured popup page
 /// cannot forge provider traffic even if it guesses the popup nonce.
@@ -59,7 +59,7 @@ pub const POPUP_TYPES: &[&str] = &["popup_close", "open_popup", "popup_relay"];
 pub fn types_for_label(label: &str) -> Option<&'static [&'static str]> {
     match label {
         "provider" => Some(ALLOWED_TYPES),
-        crate::webprov::POPUP_LABEL => Some(POPUP_TYPES),
+        crate::popup::POPUP_LABEL => Some(POPUP_TYPES),
         _ => None,
     }
 }
@@ -123,6 +123,26 @@ impl BridgeHub {
 
     pub fn clear_origin(&self) {
         *self.origin.lock().unwrap() = None;
+        // A6: the sign-in popup belongs to the provider session — revoking the
+        // mount's origin policy revokes the popup protocol with it, so a
+        // popup outliving its provider mount cannot keep speaking.
+        self.clear_popup();
+    }
+
+    /// A6: the live provider mount's origin policy, so the managed sign-in
+    /// popup can share the same allowlist. None while no provider is mounted.
+    pub fn provider_policy(&self) -> Option<(String, String, Vec<String>)> {
+        self.origin
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|origin| {
+                (
+                    origin.adapter_url.clone(),
+                    origin.primary_host.clone(),
+                    origin.auth_domains.clone(),
+                )
+            })
     }
 
     /// A6: rotate the popup nonce. Called when a managed popup opens.
@@ -170,7 +190,10 @@ impl BridgeHub {
             .unwrap_or(false)
     }
 
-    fn origin_allowed(&self, url: &tauri::Url, primary_only: bool) -> bool {
+    /// A6: caller policy check for the managed-popup command — same allowlist
+    /// the bridge applies to provider messages. Public so the dedicated
+    /// `ui_open_signin_popup` command can validate its engine-truth caller.
+    pub fn origin_allowed(&self, url: &tauri::Url, primary_only: bool) -> bool {
         self.origin
             .lock()
             .unwrap()
@@ -431,7 +454,7 @@ pub async fn lb_bridge(
     };
     // A6: popup pages speak ONLY the popup protocol; the provider page
     // speaks the runtime protocol. The two sets are disjoint.
-    let from_popup = label == crate::webprov::POPUP_LABEL;
+    let from_popup = label == crate::popup::POPUP_LABEL;
     if hub.log_path().is_none() {
         if let Ok(path) = webview
             .app_handle()
@@ -718,7 +741,7 @@ pub async fn lb_bridge(
         // for the relay, never the page-claimed source_origin.
         "popup_close" => {
             hub.note("popup_close".into());
-            crate::webprov::popup_close_requested(&webview.app_handle().clone());
+            crate::popup::popup_close_requested(&webview.app_handle().clone());
             Ok(Value::Null)
         }
         "open_popup" => {
@@ -730,7 +753,7 @@ pub async fn lb_bridge(
                 "open_popup {}",
                 safe_url_origin(&target)
             ));
-            crate::webprov::popup_open_requested(&webview.app_handle().clone(), &target);
+            crate::popup::popup_open_requested(&webview.app_handle().clone(), &target);
             Ok(Value::Null)
         }
         "popup_relay" => match parsed.kind.as_deref() {
@@ -740,7 +763,7 @@ pub async fn lb_bridge(
                     bounded_note(parsed.source_origin.as_deref().unwrap_or_default())
                 ));
                 let data = parsed.data.clone().unwrap_or(Value::Null);
-                crate::webprov::popup_relay_message(&webview, data);
+                crate::popup::popup_relay_message(&webview, data);
                 Ok(Value::Null)
             }
             Some("navigate") => {
@@ -752,7 +775,7 @@ pub async fn lb_bridge(
                     "popup_relay navigate {}",
                     safe_url_origin(&target)
                 ));
-                crate::webprov::popup_relay_navigate(&webview.app_handle().clone(), &target);
+                crate::popup::popup_relay_navigate(&webview.app_handle().clone(), &target);
                 Ok(Value::Null)
             }
             other => Err(format!(
@@ -868,7 +891,7 @@ mod tests {
         );
         assert_eq!(types_for_label("provider"), Some(ALLOWED_TYPES));
         assert_eq!(
-            types_for_label(crate::webprov::POPUP_LABEL),
+            types_for_label(crate::popup::POPUP_LABEL),
             Some(POPUP_TYPES)
         );
         assert_eq!(types_for_label("ui"), None);
